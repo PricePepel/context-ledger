@@ -7035,8 +7035,89 @@ RTX 4090 Laptop GPU, 16 GiB, WSL, torch 2.14, bf16. Per-item files stay on the G
 
 Verdict by the rule fixed before the run: **Pass**, both intervals far above zero. Against the text summary: better. Against reading the passage: higher F1 and a lower hit rate, both with intervals clear of zero. The mapper answers in SQuAD's short style, which F1 rewards; it finds the answer less often than the receiver reading the passage, by 6.5 points [0.5, 12.5]. M2b-S's claim "finds the answer as often as reading it, within 5 points" does not hold for this shorter-trained mapper on these items. Mean end to end: `swat` 311 ms, `t2t_m2b` 3,553 ms.
 
-**Cost of this mapper.** Training 2.61 hours of wall time (stage 1 0.615 s per step and stage 2 0.433 s per step, both including the dev evaluations and the slow stretches named above), one measurement about 9.5 minutes. Peak GPU memory in training 13.24 GiB reserved, 12.87 GiB in use, of which the two models' weights are 10.4 GiB. So training needs about 2.9 GiB on top of the weights, which confirms from a measurement that no Mistral-7B pair fits (14 GiB of weights before a partner).
+**Cost of this mapper.** Training 2.61 hours of wall time (stage 1 0.615 s per step and stage 2 0.433 s per step, both including the dev evaluations and the slow stretches named above), one measurement about 9.5 minutes. Peak GPU memory in training 13.24 GiB reserved, 12.87 GiB in use, of which the two models and the mapper, as loaded, are 10.4 GiB. So training needs about 2.9 GiB on top of what is loaded, which confirms from a measurement that no Mistral-7B pair fits (14 GiB of weights before a partner).
 
 **The recipe check.** Retrained minus the registered M2b-S checkpoint (`ade79c34041fd529`), `swat` F1 on the same 200 items: **−0.026 [−0.064, +0.011]**. The interval includes zero, so no difference is detected, but its lower end is below the −0.05 margin fixed before the run. By that rule the recipe is **not adequate**: every pair after run 1 is trained with the full M2b-S step counts (15,000 and 20,000). The comparison bounds two changes together, half the steps and alignment rule 2; it does not say which one costs the 0.026.
 
 What that does to the batch: the estimate from run 1 is 5.5 hours per pair at the full step counts against 3.1 at half, so the 24-hour budget reaches about four more pairs, not seven. The order does not change. Pairs not reached are listed with the final table.
+
+### L5 results: the batch (2026-11-28, paused before pair 7 finished)
+
+Five pairs are trained and measured, one failed for memory, one was stopped while training and one was not started. The batch was paused on 2026-11-28 at 23:03 UTC at Ruslan's request, to give the GPU to another card; 18.5 of the 24 budget hours had been used. Same machine, items and method as run 1 above. Pairs 2 to 6 use the full M2b-S step counts (15,000 and 20,000), as the recipe decision requires; pair 1 is the half-recipe run.
+
+| # | Pair | `swat` (mapper) | `mismatched` | `zeroed` | `t2t_m2b` (text summary) | `text_m2b` (passage) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Phi-3.5-mini to Qwen2.5-1.5B (half recipe) | 0.833 [0.784, 0.876] | 0.077 [0.047, 0.110] | 0.001 [0.000, 0.003] | 0.445 [0.385, 0.503] | 0.755 [0.708, 0.801] |
+| 2 | Qwen2.5-3B to Qwen2.5-1.5B | 0.842 [0.794, 0.885] | 0.106 [0.073, 0.142] | 0.039 [0.025, 0.055] | 0.448 [0.389, 0.506] | 0.755 [0.708, 0.801] |
+| 3 | Qwen2.5-1.5B to Qwen2.5-3B | 0.859 [0.817, 0.898] | 0.122 [0.086, 0.163] | 0.101 [0.071, 0.133] | 0.489 [0.424, 0.553] | 0.867 [0.826, 0.903] |
+| 5 | Granite-3.1-2B to Qwen2.5-1.5B | 0.836 [0.789, 0.881] | 0.098 [0.065, 0.133] | 0.065 [0.042, 0.090] | 0.537 [0.478, 0.597] | 0.755 [0.708, 0.801] |
+| 6 | Qwen2.5-3B to Qwen2.5-0.5B | 0.795 [0.743, 0.846] | 0.076 [0.050, 0.103] | 0.112 [0.081, 0.145] | 0.435 [0.374, 0.497] | 0.729 [0.676, 0.780] |
+
+F1 with its bootstrap 95% interval, 200 main items, every arm on all 200 with no failed item. Paired differences with their 95% intervals:
+
+| Pair | `swat − mismatched` | `swat − zeroed` | `swat − t2t_m2b` | `swat − text_m2b` | `swat − text` (harness, receiver's own template) |
+| --- | --- | --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | +0.756 [+0.701, +0.808] | +0.832 [+0.783, +0.875] | +0.388 [+0.318, +0.457] | +0.077 [+0.026, +0.129] | +0.126 [+0.070, +0.181] |
+| 2 Qwen-3B to Qwen-1.5B | +0.736 [+0.681, +0.790] | +0.803 [+0.753, +0.849] | +0.394 [+0.323, +0.462] | +0.087 [+0.034, +0.140] | +0.136 [+0.078, +0.194] |
+| 3 Qwen-1.5B to Qwen-3B | +0.737 [+0.682, +0.789] | +0.758 [+0.709, +0.806] | +0.370 [+0.300, +0.440] | −0.007 [−0.047, +0.030] | +0.033 [−0.003, +0.071] |
+| 5 Granite-2B to Qwen-1.5B | +0.739 [+0.681, +0.793] | +0.772 [+0.720, +0.819] | +0.299 [+0.237, +0.363] | +0.081 [+0.029, +0.133] | +0.130 [+0.072, +0.188] |
+| 6 Qwen-3B to Qwen-0.5B | +0.720 [+0.661, +0.777] | +0.683 [+0.624, +0.742] | +0.360 [+0.286, +0.431] | +0.066 [+0.006, +0.126] | +0.189 [+0.129, +0.249] |
+
+| Pair | Hit rate: `swat` / `text_m2b` | hit: `swat − text_m2b` | hit: `swat − text` (harness) | `swat` ms | `t2t_m2b` ms |
+| --- | --- | --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | 0.785 / 0.850 | −0.065 [−0.125, −0.005] | −0.075 [−0.135, −0.010] | 311 | 3,553 |
+| 2 Qwen-3B to Qwen-1.5B | 0.800 / 0.850 | −0.050 [−0.110, +0.010] | −0.060 [−0.115, −0.005] | 284 | 2,990 |
+| 3 Qwen-1.5B to Qwen-3B | 0.875 / 0.865 | +0.010 [−0.035, +0.055] | +0.000 [−0.045, +0.045] | 376 | 2,777 |
+| 5 Granite-2B to Qwen-1.5B | 0.820 / 0.850 | −0.030 [−0.085, +0.025] | −0.040 [−0.100, +0.020] | 305 | 5,504 |
+| 6 Qwen-3B to Qwen-0.5B | 0.775 / 0.700 | +0.075 [+0.000, +0.150] | +0.085 [+0.015, +0.155] | 290 | 2,925 |
+
+**Verdicts by the rule fixed before any run.**
+
+| Pair | Carries the passage | Against the text summary | Against reading the passage |
+| --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | **Pass** | better | F1 better, hit rate worse (both arms) |
+| 2 Qwen-3B to Qwen-1.5B | **Pass** | better | F1 better; hit rate no detectable difference against `text_m2b`, worse against the harness `text` |
+| 3 Qwen-1.5B to Qwen-3B | **Pass** | better | no detectable difference, F1 and hit rate, both arms |
+| 4 Phi-3.5 to Qwen-3B | **Fail: does not fit in memory** | not measured | not measured |
+| 5 Granite-2B to Qwen-1.5B | **Pass** | better | F1 better, hit rate no detectable difference (both arms) |
+| 6 Qwen-3B to Qwen-0.5B | **Pass** | better | F1 better; hit rate no detectable difference against `text_m2b` (the interval's lower end is 0.000), better against the harness `text` |
+| 7 Qwen-1.5B to Phi-3.5 | not finished | | |
+| 8 Qwen-1.5B to Granite-2B | not started | | |
+
+Five of five measured pairs pass, each by about 0.7 F1 over both controls. Every one also beats the sender's text summary, by 0.30 to 0.39 F1, at 284 to 376 ms end to end against 2.8 to 5.5 s.
+
+**What the batch says about the three axes, and what it does not.**
+
+- **Same family against cross family.** No difference shows. With the receiver held at Qwen2.5-1.5B, a Qwen sender (0.842), a Phi-3.5 sender (0.833 at half the steps; the registered full-length mapper has 0.859 on these items) and a Granite sender (0.836) are within each other's intervals. Tokenizer overlap of 99% and of 0.17 to 0.33 gave the same result. The published link between tokenizer overlap and transfer quality (arXiv 2603.18908) is not seen here; that paper's method is not this one, and three senders are not a test of a correlation.
+- **Receiver below 2B against above.** The prediction that receivers under 2B fail does not hold for a trained mapper: Qwen2.5-0.5B passes (0.795) and so does Qwen2.5-1.5B, three times. F1 does fall with the receiver: 0.795 for 0.5B, 0.833 to 0.842 for 1.5B, 0.859 for 3B. The receiver's own reading of the passage falls the same way (0.729, 0.755, 0.867), so this looks like the receiver's own ability, not a loss in the transfer.
+- **Zeroed cache.** It scores 0.001 with the Phi sender and 0.04 to 0.11 with a Qwen or Granite sender, in every case at about the level of the receiver with no passage at all or below it (L2's `closed` arm: 0.110, 0.171 and 0.166 for the 0.5B, 1.5B and 3B receivers). A mapper with the receiver's own token embeddings and no sender carries almost nothing.
+- **What is missing.** No pair with a receiver that is not Qwen was measured: pair 7 was stopped and pair 8 not started. So the batch does not say whether a mapper works into Phi-3.5 or Granite, and the one cross-family pair with a receiver above 2B (pair 4) did not fit. Every "pass" here has a Qwen2.5 receiver.
+- **Reading the passage.** The claim that stands for every measured pair is "beats the text summary and carries the passage". "Finds the answer as often as reading the passage" holds for pair 3 only as no detectable difference, and fails for pair 1 (6.5 points lower, interval clear of zero). The higher F1 is the short answer style stage 2 trains, as in M2b-S.
+
+**Edge groups** (answerable items; `swat` hit rate, with `text_m2b` in brackets): long passages, cut to 384 tokens by the mapper path, 0.40 to 0.55 (0.45 to 0.50) on 20 items; tiny passages 1.00 (1.00) on 10; non-English and emoji 0.92 to 1.00 (1.00) on 12. No errors in any group.
+
+**Pair 4, Phi-3.5-mini to Qwen2.5-3B: failed, does not fit.** The two models' weights are about 12.9 GiB. Sigma calibration peaked at 14.6 GiB in use, and the first stage 1 step ran out of memory under the 14.7 GiB cap (92% of the card). The one retry at batches 2 and 1 calibrated in prefills of 8 documents (13.9 GiB peak) and ran out of memory at the first step too. 78 seconds of GPU time in all. By the rule this is a failed pair, and the reason is the card, not the method: no training step ran. L4 had this pair loaded for inference at batch 1 with 15.4 GiB in use; training needs the mapper, its optimizer state and the receiver's backward pass on top.
+
+**Pair 7, Qwen2.5-1.5B to Phi-3.5-mini: stopped.** Killed at stage 1 step 2,100 of 15,000, 20 minutes in, before any checkpoint, when the GPU was handed over. Stage 1 was running at 0.50 s per step with 13.7 GiB reserved, so the pair does fit. It starts from zero when the batch is resumed; nothing of it is a result.
+
+**Cost per mapper.**
+
+| Pair | Steps | Stage 1 s/step | Stage 2 s/step | Training h | Measuring min | Peak GPU GiB (reserved / in use) | Mapper parameters | Kept checkpoint: dev F1 (stage 2 step) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | 8,000 + 10,000 | 0.615 | 0.433 | 2.61 | 9.5 | 13.24 / 12.87 | 100.5M | 0.8198 (8,500) |
+| 2 Qwen-3B to Qwen-1.5B | 15,000 + 20,000 | 0.381 | 0.352 | 3.57 | 8 | 10.28 / 10.10 | 32.1M | 0.8079 (6,000) |
+| 3 Qwen-1.5B to Qwen-3B | 15,000 + 20,000 | 0.372 | 0.390 | 3.74 | 7 | 10.56 / 10.31 | 32.3M | 0.8675 (7,000) |
+| 5 Granite-2B to Qwen-1.5B | 15,000 + 20,000 | 0.368 | 0.372 | 3.63 | 8 | 9.41 / 9.15 | 40.7M | 0.8234 (14,500) |
+| 6 Qwen-3B to Qwen-0.5B | 15,000 + 20,000 | 0.525 | 0.324 | 4.01 | 7 | 8.05 / 8.03 | 28.7M | 0.7802 (16,000) |
+
+Seconds per step include the dev evaluations and whatever else the machine was doing. The same mapper settings give 29M to 100M parameters because the input and output layers follow the two models' KV shapes; Phi-3.5 has 32 KV heads per layer, Qwen2.5 has 2. A mapper at the full step counts costs **3.6 to 4.0 hours** for the Qwen and Granite pairs measured, and about 5.4 hours with Phi-3.5 as sender (M2b-S). Pair 1's measuring time in the runner's books is 27 minutes because it was measured three times (once by the first runner, once cut off when the runner was replaced after the review, once by the fixed runner); one measurement is 7 to 10 minutes.
+
+**Not trained, and why.**
+
+- **In the batch, not finished:** pair 7 (stopped, about 6 hours to run from zero with its measurement, from its 0.50 s per step in stage 1) and pair 8 (not started, about 4 hours). Resuming is `~/l5-mappers/l5batch.sh 3` on the GPU machine, which runs `python -m latent_pairs.run` with the same folders; it skips what is measured or failed. After pair 7 the 24-hour budget is used, so pair 8 needs the budget raised (`--budget-hours`), which is a decision for whoever resumes.
+- **Trainable here and not in the batch, 12 ordered pairs.** Seven without Phi-3.5 (Qwen2.5-0.5B to 1.5B, 0.5B to 3B, 1.5B to 0.5B, 0.5B to Granite, 3B to Granite, Granite to 0.5B, Granite to 3B): about 4 hours each at the full step counts, about 28 GPU hours. Five with Phi-3.5: Qwen2.5-0.5B to Phi-3.5 and back should fit (smaller than pair 1) at about 5.5 hours each; Phi-3.5 with Granite, either way, is about 11.8 GiB of weights and, with the mapper and pair 1's 2.9 GiB of training overhead, would peak at about 15 GiB against the 14.7 GiB cap, so it may fail as pair 4 did; Qwen2.5-3B to Phi-3.5 is pair 4's two models again and is not expected to fit. These are estimates from the measured pairs, not measurements.
+- **Cannot be trained on this machine, 36 ordered pairs.** 26 include Qwen2.5-7B AWQ or Llama-3.1-8B AWQ, which run through vLLM only; vLLM does not hand over a KV cache and no checkpoint of either loads in torch here (L2). 10 include Mistral-7B v0.3, whose 14 GiB of weights leave no room for a second model and the 2.9 GiB of training state measured in run 1.
+
+**In `latent_compare`.** The four new full-length mappers are registered in `latent_compare/models.py` (`MAPPERS`), and the harness's latent table, regenerated from L2's run with the new results beside it, shows a measured F1 in four more cells: 51 of 64 read "no mapper yet", down from 55. The Phi-3.5 to Qwen2.5-1.5B cell keeps the registered M2b-S checkpoint (0.859); the half-recipe retrain (0.833) is this card's check on the recipe, not a replacement. The checkpoints stay on the GPU machine under `~/l5-mappers/<sender>__<receiver>/best.pt`; none is in Git.
+
+Not covered, as in M2b-S: budget-matched compaction, a receiver fine-tuned on the same SQuAD data as the fair control, more than one task, and more than one seed per pair.
