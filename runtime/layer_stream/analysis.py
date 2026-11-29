@@ -190,8 +190,8 @@ def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=None):
     if not s3:
         return "outside the rule table: the cache did not survive the move (S3 fails)"
     if q2 and summary_from_streamed is None:
-        return ("rule table row 3 (build), unverified: the passing summary's checkpoint is not recorded, so it "
-                "is not known to come from the streamed checkpoint")
+        return ("rule table row 3 (build), unverified: the passing summary's checkpoint or streaming mode "
+                "could not be verified against the streamed reader")
     if q2 and not summary_from_streamed:
         return ("rule table row 3 (build), but the passing summary was not written by the streamed reader "
                 "(another checkpoint, or generated resident): run the streamed reader's own summaries before building")
@@ -265,6 +265,24 @@ def summary_source(small, passing, provenance):
     return False if all(known) else None
 
 
+QWEN14_ID = "Qwen/Qwen2.5-14B-Instruct-AWQ"   # T4's own direct-answer run, not in L2's registry
+
+
+def check_reader(key, data):
+    """A receive file must hold the reader its slot names: a copy under another reader's name
+    passes the item check (Codex round 7). L2 records `model: {key, id}`; T4's first 14B file
+    recorded the bare key, which is accepted for that slot only and has no id to check."""
+    model = data.get("model")
+    expected = QWEN14_ID if key == "qwen14" else MODELS.get(key, {}).get("id")
+    if isinstance(model, str):
+        if not (key == "qwen14" and model == "qwen14"):
+            raise ValueError(f"The {key} slot holds a file for {model}.")
+        return
+    if not isinstance(model, dict) or model.get("key") != key or model.get("id") != expected:
+        got = model.get("key") if isinstance(model, dict) else model
+        raise ValueError(f"The {key} slot holds a file for {got}, not {expected}.")
+
+
 def check_items(receives, items_file, exact_files=()):
     """Every quality and exact file must come from this L2 item set (Codex round 6): IDs alone
     can match while a passage or question changed. L2's receive files record `itemsId`, which
@@ -273,6 +291,7 @@ def check_items(receives, items_file, exact_files=()):
     items_id = fingerprint(items_file)
     unverified = []
     for key, data in sorted(receives.items()):
+        check_reader(key, data)
         if "itemsId" not in data:
             unverified.append(f"receive:{key}")
         elif data["itemsId"] != items_id:
@@ -299,9 +318,9 @@ def report(out, l2):
             if name.endswith(".json") and name.startswith(("timing-", "exact-"))}
     items_file = load(os.path.join(l2, "items.json"))
     planned = planned_ids(items_file)   # in the manifest's order
-    exact_files = [(name, run) for name, run in runs.items() if name.startswith("exact-")]
+    # Timing files are checked too: their passages come from the same manifest (Codex round 7).
     result = {"timings": timings, "provenance": check_runs(runs),
-              "items": check_items(receives, items_file, exact_files), "quality": quality(receives, planned)}
+              "items": check_items(receives, items_file, sorted(runs.items())), "quality": quality(receives, planned)}
     if os.path.exists(os.path.join(out, "exact-resident.json")) and os.path.exists(os.path.join(out, "exact-cpu-50.json")):
         result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")),
                                     load(os.path.join(out, "exact-cpu-50.json")), planned[:EXACT_ITEMS])

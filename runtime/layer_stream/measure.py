@@ -76,9 +76,13 @@ def drop_page_cache():
         handle.write("1\n")
 
 
-def passage_ids(tok, l2, count):
-    items = load(os.path.join(os.path.expanduser(l2), "items.json"))["main"]
-    text = "\n\n".join(item["passage"] for item in items)
+def load_manifest(args):
+    """L2's items.json, read once per phase: rows and fingerprint come from this one object."""
+    return load(os.path.join(os.path.expanduser(args.l2), "items.json"))
+
+
+def passage_ids(tok, manifest, count):
+    text = "\n\n".join(item["passage"] for item in manifest["main"])
     ids = tok(text, add_special_tokens=False)["input_ids"]
     if len(ids) < count:
         raise ValueError(f"Only {len(ids)} passage tokens available, {count} asked.")
@@ -164,23 +168,25 @@ def load_eos(args, tok):
     return set(eos if isinstance(eos, (list, tuple)) else [eos]) | {tok.eos_token_id}
 
 
-def items_id(args):
-    """The fingerprint of the L2 item set, recorded in every file built from it (Codex round 6)."""
+def items_id(manifest):
+    """The fingerprint of the L2 item set a phase used, recorded in every file built from it
+    (Codex round 6). Computed from the object the phase read, not from a second read (round 7)."""
     from latent_compare.run import fingerprint
-    return fingerprint(load(os.path.join(os.path.expanduser(args.l2), "items.json")))
+    return fingerprint(manifest)
 
 
 def phase_timing(args):
     import torch
     tok = load_tokenizer(args)
+    manifest = load_manifest(args)
     reader, info = open_reader(args)
-    record = {**info, "h2dGBps": bandwidth(reader), "lengths": {}}
+    record = {**info, "itemsId": items_id(manifest), "h2dGBps": bandwidth(reader), "lengths": {}}
     try:
-        warm = passage_ids(tok, args.l2, 128)
+        warm = passage_ids(tok, manifest, 128)
         reader.forward(warm)
         reader.sync()
         for length in LENGTHS:
-            ids = passage_ids(tok, args.l2, length)
+            ids = passage_ids(tok, manifest, length)
             runs, reads, peaks = [], [], []
             out = None
             for _ in range(REPEATS):
@@ -234,7 +240,8 @@ def phase_exact(args):
     import torch
     prompts = reader_prompter(args.model_dir)
     eos = load_eos(args, prompts.tok)
-    items = load(os.path.join(os.path.expanduser(args.l2), "items.json"))["main"][:EXACT_ITEMS]
+    manifest = load_manifest(args)
+    items = manifest["main"][:EXACT_ITEMS]
     reader, info = open_reader(args)
     rows = []
     try:
@@ -258,7 +265,7 @@ def phase_exact(args):
     finally:
         reader.close()
     from .analysis import run_file
-    save(args.out, run_file("exact", info), {**info, "itemsId": items_id(args), "items": rows})
+    save(args.out, run_file("exact", info), {**info, "itemsId": items_id(manifest), "items": rows})
 
 
 def reader_dir(model):
@@ -267,14 +274,16 @@ def reader_dir(model):
 
 
 def phase_qwen14(args):
-    """Qwen2.5-14B (AWQ, resident through vLLM) reads each L2 main item itself: the 14B upper bound."""
+    """Qwen2.5-14B (AWQ, resident through vLLM) reads each L2 main item itself: a direct-answer
+    comparison point for Q1, not a bound on what a hand-off could reach (Codex round 7)."""
     from latent_compare import models
     from latent_compare.stats import score
     models.MODELS["qwen14"] = {"id": "Qwen/Qwen2.5-14B-Instruct-AWQ", "family": "Qwen2.5", "params": "14.7B",
                                "weights": "4-bit AWQ", "licence": "Apache-2.0",
                                "tokenizer": "byte-level BPE, 151k (Qwen2)", "template": "ChatML", "backend": "vllm"}
     from latent_compare.vllm_engine import VllmEngine
-    items = load(os.path.join(os.path.expanduser(args.l2), "items.json"))["main"]
+    manifest = load_manifest(args)
+    items = manifest["main"]
     engine = VllmEngine("qwen14")
     results = {}
     try:
@@ -286,7 +295,8 @@ def phase_qwen14(args):
             results[item["id"]] = {"text": {**answer, **score(answer["answer"], item)}}
     finally:
         engine.close()
-    save(args.out, "receive-qwen14.json", {"model": "qwen14", "itemsId": items_id(args), "results": results})
+    save(args.out, "receive-qwen14.json", {"model": {"key": "qwen14", "id": models.MODELS["qwen14"]["id"]},
+                                           "itemsId": items_id(manifest), "results": results})
 
 
 def phase_report(args):

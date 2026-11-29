@@ -271,6 +271,8 @@ class SummarySourceTest(unittest.TestCase):
         unknown = {"summarySources": {"mistral7": {"checkpoint": "c170"}}}
         self.assertIsNone(analysis.summary_source(unknown, ["mistral7"], self.streamed))
         self.assertIn("generated resident", analysis.verdict(True, True, True, True, True, summary_from_streamed=False))
+        # Codex round 7, finding 4 (low): a known checkpoint with unknown mode says what is missing.
+        self.assertIn("checkpoint or streaming mode", analysis.verdict(True, True, True, True, True))
 
     def test_a_failed_move_is_outside_the_table_and_missing_files_are_incomplete(self):
         # Review finding 2: S3 failing used to read as "only a mapper could carry it", and a
@@ -315,21 +317,80 @@ class ItemSetTest(unittest.TestCase):
         new = {"main": [dict(item) for item in main]}
         new["main"][5]["question"] = "changed"            # same IDs, same order
         scores = {item["id"]: {"text": {"f1": 0.5}} for item in main}
+        model = {"key": "qwen1.5", "id": "Qwen/Qwen2.5-1.5B-Instruct"}
         with tempfile.TemporaryDirectory() as l2, tempfile.TemporaryDirectory() as out:
             os.makedirs(os.path.join(l2, "receive"))
             with open(os.path.join(l2, "items.json"), "w", encoding="utf-8") as handle:
                 json.dump(new, handle)
             with open(os.path.join(l2, "receive", "qwen1.5.json"), "w", encoding="utf-8") as handle:
-                json.dump({"itemsId": fingerprint(old), "results": scores}, handle)
+                json.dump({"model": model, "itemsId": fingerprint(old), "results": scores}, handle)
             with self.assertRaises(ValueError):
                 analysis.report(out, l2)
             with open(os.path.join(l2, "receive", "qwen1.5.json"), "w", encoding="utf-8") as handle:
-                json.dump({"itemsId": fingerprint(new), "results": scores}, handle)
+                json.dump({"model": model, "itemsId": fingerprint(new), "results": scores}, handle)
             self.assertEqual(analysis.report(out, l2)["items"]["unverified"], [])
 
     def test_files_without_a_fingerprint_are_listed_as_unverified(self):
-        result = analysis.check_items({"qwen14": {"results": {}}}, {"main": []}, [("exact-cpu-50.json", {})])
+        result = analysis.check_items({"qwen14": {"model": "qwen14", "results": {}}}, {"main": []},
+                                      [("exact-cpu-50.json", {})])
         self.assertEqual(result["unverified"], ["receive:qwen14", "exact-cpu-50.json"])
+
+    def test_timing_files_from_another_item_set_are_refused(self):
+        # Codex round 7, finding 1: a timing rerun from another manifest mixed in silently.
+        from latent_compare.run import fingerprint
+        manifest = {"main": [{"id": "main-000", "passage": "a"}]}
+        other = {"main": [{"id": "main-000", "passage": "b"}]}
+        ok = [("timing-cpu-50.json", {"itemsId": fingerprint(manifest)})]
+        self.assertEqual(analysis.check_items({}, manifest, ok)["unverified"], [])
+        with self.assertRaises(ValueError):
+            analysis.check_items({}, manifest, ok + [("timing-resident.json", {"itemsId": fingerprint(other)})])
+
+    def test_a_receive_file_under_another_readers_name_is_refused(self):
+        # Codex round 7, finding 2: a Qwen2.5-7B file copied into the Mistral slot.
+        qwen7 = {"model": {"key": "qwen7", "id": "Qwen/Qwen2.5-7B-Instruct-AWQ"}, "results": {}}
+        analysis.check_reader("qwen7", qwen7)
+        with self.assertRaises(ValueError):
+            analysis.check_reader("mistral7", qwen7)
+        with self.assertRaises(ValueError):
+            analysis.check_reader("mistral7", {"model": {"key": "mistral7", "id": "someone/else"}})
+        with self.assertRaises(ValueError):
+            analysis.check_reader("mistral7", {"model": "qwen14"})
+        analysis.check_reader("qwen14", {"model": "qwen14"})
+        analysis.check_reader("qwen14", {"model": {"key": "qwen14", "id": analysis.QWEN14_ID}})
+
+    def test_the_saved_fingerprint_is_of_the_manifest_the_phase_read(self):
+        # Codex round 7, finding 5 (low): no second read of items.json.
+        import argparse
+        import sys
+        import tempfile
+        import types
+
+        from latent_compare.run import fingerprint
+        from layer_stream import measure
+        manifest = {"main": [{"id": "main-000", "passage": "p", "question": "q", "answers": ["a"]}]}
+
+        class Engine:
+            def __init__(self, key):
+                pass
+
+            def prepare(self, passage, question):
+                return {"ids": [1]}
+
+            def timed(self, ids, tokens=24):
+                return {"answer": "a", "ms": 1.0, "newTokens": 1}
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as out, \
+                unittest.mock.patch.dict(sys.modules, {"latent_compare.vllm_engine": types.SimpleNamespace(VllmEngine=Engine)}), \
+                unittest.mock.patch.object(measure, "load_manifest", return_value=manifest) as read, \
+                unittest.mock.patch.dict("latent_compare.models.MODELS"):
+            measure.phase_qwen14(argparse.Namespace(l2="unused", out=out))
+            saved = measure.load(f"{out}/receive-qwen14.json")
+        read.assert_called_once()
+        self.assertEqual(saved["itemsId"], fingerprint(manifest))
+        self.assertEqual(saved["model"], {"key": "qwen14", "id": analysis.QWEN14_ID})
 
 
 class ModelSourceTest(unittest.TestCase):
