@@ -53,6 +53,23 @@ class QualityTest(unittest.TestCase):
         self.assertNotIn("qwen14", result["q2"])
         self.assertFalse(result["q2Pass"])
 
+    def test_comparisons_with_no_items_in_common_are_missing_not_failed(self):
+        # Codex round 2, finding 1: paired() gave None and Q2 still read as a failure.
+        small = self.receives["qwen1.5"]["results"]
+        for item in list(small):
+            record = small.pop(item)
+            small[item.replace("main-", "main-9")] = {"text": record["text"]}
+            small[item] = {key: value for key, value in record.items() if key != "text"}
+        self.receives["qwen7"] = receive({f"main-{i:03}": {"text": 0.9} for i in range(40)})
+        result = analysis.quality(self.receives)
+        self.assertEqual(result["q2"], {})
+        self.assertIsNone(result["q2Pass"])
+        self.assertIsNone(result["q1Pass"])         # no bigger reader shares an item either
+
+    def test_q1_without_any_bigger_reader_is_incomplete(self):
+        del self.receives["qwen7"]
+        self.assertIsNone(analysis.quality(self.receives)["q1Pass"])
+
     def test_a_tie_does_not_pass(self):
         self.receives["qwen7"] = receive({f"main-{i:03}": {"text": 0.5} for i in range(40)})
         self.assertFalse(analysis.quality(self.receives)["q1Pass"])
@@ -120,6 +137,15 @@ class ProvenanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             analysis.check_runs({"timing-cpu-50.json": self.run_of(16), "exact-resident.json": self.run_of(0, "resident", None)})
 
+    def test_the_written_file_name_round_trips_for_a_share_that_is_not_exact(self):
+        # Codex round 2, finding 2: --stream-share 0.6 wrote cpu-60, while 19 of 32 layers is cpu-59.
+        layers = 32
+        resident = layers - round(layers * 0.6)
+        run = self.run_of(layers - resident)
+        name = analysis.run_file("timing", run)
+        self.assertEqual(name, "timing-cpu-59.json")
+        self.assertTrue(analysis.check_runs({name: run})["checkpointRecorded"])
+
     def test_runs_written_before_the_checkpoint_was_recorded_say_so(self):
         result = analysis.check_runs({"timing-cpu-50.json": self.run_of(16, checkpoint=None)})
         self.assertFalse(result["checkpointRecorded"])
@@ -130,7 +156,15 @@ class VerdictTest(unittest.TestCase):
         self.assertTrue(analysis.verdict(False, True, True, True, True).startswith("do not build: the read-once"))
         self.assertTrue(analysis.verdict(True, True, True, False, True).startswith("do not build: on this task"))
         self.assertTrue(analysis.verdict(True, True, True, True, True).startswith("build"))
-        self.assertTrue(analysis.verdict(True, True, True, True, False).startswith("do not build yet"))
+        self.assertEqual(analysis.verdict(True, True, True, True, False),
+                         "do not build yet: a bigger reader reads better, but the tested 40-word summaries hand "
+                         "over less than the small model reading the passage; whether a trained mapper would "
+                         "carry the gain is unmeasured")
+
+    def test_build_needs_the_passing_summary_to_come_from_the_streamed_model(self):
+        # Codex round 2, finding 3.
+        self.assertTrue(analysis.verdict(True, True, True, True, True, summary_from_streamed=False)
+                        .startswith("rule table row 3 (build), but the passing summary came from another model"))
 
     def test_a_failed_move_is_outside_the_table_and_missing_files_are_incomplete(self):
         # Review finding 2: S3 failing used to read as "only a mapper could carry it", and a

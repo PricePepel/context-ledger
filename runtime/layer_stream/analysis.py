@@ -7,6 +7,7 @@ into the output; it reports means, paired intervals and timings.
 import json
 import os
 
+from latent_compare.models import MODELS
 from latent_compare.stats import compare, mean
 
 SMALL = "qwen1.5"
@@ -64,17 +65,21 @@ def quality(receives):
     q1, q2 = {}, {}
     for key in BIG_READERS:
         if key in receives:
-            q1[key] = paired(arm_f1(receives[key], "text"), small_text)
+            result = paired(arm_f1(receives[key], "text"), small_text)
+            if result is not None:          # no items in common is no measurement (Codex round 2)
+                q1[key] = result
     for key in Q2_READERS:
-        summaries = arm_f1(small, f"t2t:{key}")
-        if summaries:
-            q2[key] = paired(summaries, small_text)
+        result = paired(arm_f1(small, f"t2t:{key}"), small_text)
+        if result is not None:
+            q2[key] = result
     missing = [key for key in Q2_READERS if key not in q2]
-    # A reader without summary data is not a failure: with none passing, Q2 is incomplete.
-    q2_pass = True if any(above_zero(r) for r in q2.values()) else (None if missing else False)
+    q2_passing = sorted(key for key, r in q2.items() if above_zero(r))
+    # A reader without a paired measurement is not a failure: with none passing, Q2 is incomplete.
+    q2_pass = True if q2_passing else (None if missing else False)
+    q1_pass = True if any(above_zero(r) for r in q1.values()) else (False if q1 else None)
     return {"smallTextF1": round(mean(small_text.values()), 4), "items": len(small_text),
-            "q1": q1, "q2": q2, "q2Missing": missing,
-            "q1Pass": any(above_zero(r) for r in q1.values()), "q2Pass": q2_pass}
+            "q1": q1, "q2": q2, "q2Missing": missing, "q2Passing": q2_passing,
+            "q1Pass": q1_pass, "q2Pass": q2_pass}
 
 
 def exactness(resident, streamed):
@@ -114,9 +119,10 @@ def stream_rate(resident, streamed, length=S2_LENGTH):
 
 
 def mapper_cost(resident, streamed):
-    """GPU hours for M2b-S's schedule with the streamed reader as the sender. Each step adds one
-    streamed prefill of batch x 256 tokens over the resident 3.8B sender's step time (an upper
-    bound for the step: the 3.8B sender's own prefill is not subtracted)."""
+    """A scenario estimate of GPU hours for M2b-S's schedule with the streamed reader as the sender:
+    each step adds one streamed prefill of batch x 256 tokens (measured as one sequence of that
+    length) to M2b-S's step time. Not a bound either way: the 3.8B sender's own prefill is not
+    subtracted, while the wider sender states and the training memory footprint are not added."""
     rows, total = [], 0.0
     for stage in M2BS_STAGES:
         tokens = stage["batch"] * stage["tokens"]
@@ -130,8 +136,12 @@ def mapper_cost(resident, streamed):
     return {"stages": rows, "hours": round(total, 2), "m2bsHours": round(baseline, 2)}
 
 
-def verdict(s1, s2_pass, s3, q1, q2):
-    """The rule table fixed before the run. None for a check means its file is missing."""
+def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=True):
+    """The rule table fixed before the run. None for a check means it has no measurement.
+
+    summary_from_streamed: whether a passing Q2 summary came from the streamed checkpoint. The
+    build row claims a streamed reader's summary helps, which a summary from another model does
+    not show (Codex round 2)."""
     if None in (s1, s2_pass, s3, q1, q2):
         return "incomplete: a check has no measurement"
     if not (s1 and s2_pass):
@@ -140,6 +150,9 @@ def verdict(s1, s2_pass, s3, q1, q2):
         return "do not build: on this task a bigger reader adds nothing a small reader lacks"
     if not s3:
         return "outside the rule table: the cache did not survive the move (S3 fails)"
+    if q2 and not summary_from_streamed:
+        return ("rule table row 3 (build), but the passing summary came from another model than the streamed "
+                "checkpoint: run the streamed reader's own summaries before building")
     if q2:
         return "build: a streamed reader writing a summary helps small models"
     return ("do not build yet: a bigger reader reads better, but the tested 40-word summaries hand over less "
@@ -147,10 +160,16 @@ def verdict(s1, s2_pass, s3, q1, q2):
 
 
 def run_label(run):
-    """The label a measured run's own fields give it: resident, or <source>-<percent streamed>."""
+    """The label a measured run's own fields give it: resident, or <source>-<percent streamed>.
+    measure.py names its files with this same function, so names and contents always agree."""
     if run["streamedLayers"] == 0:
         return "resident"
     return f"{run['mode']}-{round(run['streamedLayers'] / run['layers'] * 100)}"
+
+
+def run_file(kind, run):
+    """The file name measure.py writes a run to: timing-<label>.json or exact-<label>.json."""
+    return f"{kind}-{run_label(run)}.json"
 
 
 def check_runs(runs):
@@ -194,7 +213,9 @@ def report(out, l2):
             result["mapperCost"] = mapper_cost(timings["resident"], timings["cpu-50"])
             rates = {key: stream_rate(timings["resident"], t) for key, t in timings.items() if key != "resident"}
             result["secondsPerGiBStreamed"] = {key: round(rate, 4) for key, rate in rates.items() if rate is not None}
-    exact = result.get("exact", {})
-    result["verdict"] = verdict(exact.get("s1Pass"), result.get("s2", {}).get("pass"),
-                                exact.get("s3Pass"), result["quality"]["q1Pass"], result["quality"]["q2Pass"])
+    exact, provenance = result.get("exact", {}), result["provenance"] or {}
+    streamed_keys = {key for key, spec in MODELS.items() if spec["id"] == provenance.get("model")}
+    from_streamed = bool(streamed_keys & set(result["quality"]["q2Passing"]))
+    result["verdict"] = verdict(exact.get("s1Pass"), result.get("s2", {}).get("pass"), exact.get("s3Pass"),
+                                result["quality"]["q1Pass"], result["quality"]["q2Pass"], from_streamed)
     return result

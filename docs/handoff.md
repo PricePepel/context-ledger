@@ -16,8 +16,8 @@ Card T4, branch `claude/t4-layer-stream-reader-6d9f82`. Ruslan asked whether Air
 What it found (eval T4 in [the eval log](evals.md)):
 
 - **Streaming is exact and the reading is affordable.** Mistral-7B bf16 with half its layers streamed from host memory reads 2,048 tokens in 1.54 s (0.72 s fully resident, 3.5 s from disk), at 7.9 GiB of GPU memory instead of 14. Generation is the slow case: 0.7 to 0.9 s per token from host memory, 3 s from disk.
-- **The kept KV cache moves and continues exactly.** It takes 131 MB per 1,000 tokens.
-- **A bigger reader reads better than Qwen2.5-1.5B** (Qwen2.5-7B +0.157 F1), but the 40-word summaries tested, from three readers, hand over less than the small model gets by reading the passage itself (−0.22 to −0.32 F1). Whether a trained mapper would carry the gain is unmeasured. Training one is estimated at about 13.8 GPU hours on this laptop with a streamed sender, against M2b-S's 5.4.
+- **Exactness scope.** S1 and S3 were checked on 10 short prompts streamed from host memory. The moved KV cache continued exactly once per item; reusing one cache for many questions is untested. The cache takes 131 MB per 1,000 tokens.
+- **A bigger reader reads better than Qwen2.5-1.5B** (Qwen2.5-7B +0.157 F1), but the 40-word summaries tested, from three readers, hand over less than the small model gets by reading the passage itself (−0.22 to −0.32 F1). Whether a trained mapper would carry the gain is unmeasured. A scenario estimate puts training one at about 13.8 GPU hours on this laptop with a streamed sender, against M2b-S's 5.4; it is not a bound.
 - **Verdict: do not build streaming into the runtime yet.**
 
 Next owner:
@@ -25,7 +25,7 @@ Next owner:
 1. A big-to-small mapper card needs a sender that both reads well and loads in torch. Qwen2.5-7B is the candidate, but it is AWQ-only here: loading it needs `gptqmodel` (an ADR) or a 15 GB bf16 download, which needs disk space freed first.
 2. The `accelerate` offload comparison is still open. The coordinator agreed to install it in the venv for measurement only, provided nothing in the repository imports it.
 3. Copy-compute overlap (prefetch on a second CUDA stream) is untested.
-4. Reviews: an independent Claude subagent reported 11 findings, and Codex round 1 reported 6 medium ones; all are fixed or recorded in the eval. One check needs the GPU: compare the resident loader's logits with `from_pretrained`.
+4. Reviews: an independent Claude subagent reported 11 findings; Codex round 1 reported 6 medium findings, and round 2 reported 4 medium and 2 low. All are fixed or recorded in the eval. One check needs the GPU: compare the resident loader's logits with `from_pretrained`.
 
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 

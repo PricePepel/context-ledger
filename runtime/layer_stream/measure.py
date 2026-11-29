@@ -36,12 +36,6 @@ def load(path):
         return json.load(handle)
 
 
-def label(args):
-    if args.mode == "resident":
-        return "resident"
-    return f"{args.mode}-{round(args.stream_share * 100)}"
-
-
 def open_reader(args):
     from .stream import StreamedModel
     import torch
@@ -186,7 +180,8 @@ def phase_timing(args):
             del out
     finally:
         reader.close()
-    save(args.out, f"timing-{label(args)}.json", record)
+    from .analysis import run_file
+    save(args.out, run_file("timing", record), record)
 
 
 def reader_prompter(model):
@@ -233,7 +228,8 @@ def phase_exact(args):
             print(json.dumps([item["id"], len(ids), whole == split, split == moved]), flush=True)
     finally:
         reader.close()
-    save(args.out, f"exact-{label(args)}.json", {**info, "items": rows})
+    from .analysis import run_file
+    save(args.out, run_file("exact", info), {**info, "items": rows})
 
 
 def reader_dir(model):

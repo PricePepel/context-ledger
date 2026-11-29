@@ -6993,7 +6993,7 @@ Not covered: generation by a streamed model beyond one decode step (it is the kn
 
 ### T4 results (measured 2026-11-28, RTX 4090 Laptop GPU 16 GB, WSL, 15 GB RAM)
 
-One run of `runtime/layer_stream/measure.py`, one process per phase. `python -m layer_stream.measure report --out ~/t4/run1` reproduces every figure below. Per-item files stay in `~/t4/run1/` on the GPU machine; only aggregates are committed. The `accelerate` comparison was not run (see the end of this section).
+One run of `runtime/layer_stream/measure.py`, one process per phase. `python -m layer_stream.measure report --out ~/t4/run1` reproduces the timing rows, the paired quality results, the exactness counts, the streaming rates and the mapper estimate. The larger-reader projection is calculated by hand from rates the report prints, and the load times and memory-pressure notes come from the run log. Per-item files stay in `~/t4/run1/` on the GPU machine; only aggregates are committed. The `accelerate` comparison was not run (see the end of this section).
 
 **Verdict: do not build layer streaming into the runtime yet.** This is the fourth row of the rule table fixed above: S1, S2, S3 and Q1 pass, and Q2 fails.
 
@@ -7029,7 +7029,7 @@ The streamer stays as measurement code.
 
 #### The KV cache
 
-The cache takes 131 MB per 1,000 tokens (32 layers × 8 KV heads × 128 dimensions, bf16), 268.4 MB for 2,048 tokens. The serialized size (268.6 MB) and the move and reload times were measured on the cache after the decode step had added its token (2,049 tokens; review finding 1, fixed in the code since). Without memory pressure, moving it to the host and serializing it took 0.34 to 0.61 s, and loading it back 0.17 to 0.23 s. The reader continues from it exactly (S3), so read once, ask many works for the reader itself: one streamed prefill, then many questions answered from the kept cache. Each answer then costs one streamed pass per token, which is the slow case above.
+The cache takes 131 MB per 1,000 tokens (32 layers × 8 KV heads × 128 dimensions, bf16), 268.4 MB for 2,048 tokens. The serialized size (268.6 MB) and the move and reload times were measured on the cache after the decode step had added its token (2,049 tokens; review finding 1, fixed in the code since). Without memory pressure, moving it to the host and serializing it took 0.34 to 0.61 s, and loading it back 0.17 to 0.23 s. S3 checked one continuation per item, after one move, on 10 short host-streamed prompts. Reusing one kept cache for many questions, which read once, ask many needs, was not tested. If it holds, each answer still costs one streamed pass per token, which is the slow case above.
 
 #### Larger readers, extrapolated (not run)
 
@@ -7054,9 +7054,9 @@ This is estimated, not trained. The base is M2b-S's schedule:
 - stage 2: 20,000 steps of 2 passages, 0.539 s per step;
 - 256 tokens per passage, with the 3.8B sender resident: 5.4 GPU hours in all.
 
-Each step then adds one streamed sender prefill, as measured with half of Mistral-7B streamed from host memory: 0.92 s for 1,024 tokens and 0.82 s for 512. That gives about 6.2 hours for stage 1 and 7.6 hours for stage 2: **about 13.8 GPU hours** on this laptop.
+Each step then adds one streamed sender prefill, as measured with half of Mistral-7B streamed from host memory: 0.92 s for 1,024 tokens and 0.82 s for 512. That gives about 6.2 hours for stage 1 and 7.6 hours for stage 2: **about 13.8 GPU hours** on this laptop, as a scenario estimate under the assumptions that follow.
 
-It is an upper estimate. The 3.8B sender's own prefill inside M2b-S's step time is not subtracted, and batching more passages per streamed pass would spread the cost of the weight stream. Memory is the other reason streaming matters here. With the 7B sender resident (13.5 GiB), there is no room for the receiver and the mapper's backward pass (M2b-S). With half of it streamed, a lone 2,048-token prefill peaks at 7.9 GiB, which leaves about 8 GiB. Whether the receiver, the mapper and its optimizer fit in that was not measured. The estimate also keeps M2b-S's mapper cost per step, although a 7B sender's wider states (4,096 against 3,072) would make the mapper's reading of them somewhat dearer.
+It is not a bound either way. Some things would make the real cost lower: the 3.8B sender's own prefill inside M2b-S's step time is not subtracted, and batching more passages per streamed pass would spread the cost of the weight stream. Others would make it higher: the batch is measured as one long sequence, and the wider sender states and the training memory footprint are not added. Memory is the other reason streaming matters here. With the 7B sender resident (13.5 GiB), there is no room for the receiver and the mapper's backward pass (M2b-S). With half of it streamed, a lone 2,048-token prefill peaks at 7.9 GiB, which leaves about 8 GiB. Whether the receiver, the mapper and its optimizer fit in that was not measured. The estimate also keeps M2b-S's mapper cost per step, although a 7B sender's wider states (4,096 against 3,072) would make the mapper's reading of them somewhat dearer.
 
 No pair worth training can be loaded yet. The best reader here, Qwen2.5-7B, is a 4-bit AWQ checkpoint that torch cannot load in this venv. Loading it needs either `gptqmodel` (a new dependency, so an ADR) or a 15 GB bf16 download, which the disk cannot take now. Mistral-7B does load, but in this prompt format its own answers score 0.195 F1 below the receiver's. Whether its cache carries more than its answers show was not measured.
 
@@ -7102,3 +7102,14 @@ Codex reviewed read-only at 8188cb9 and reported 6 medium findings and no high o
 6. **The 14B S2 pass was an extrapolation.** The larger-reader table is now a conditional projection, S2 stays unmeasured for 14B and above, and the possible host-cached disk reads are named.
 
 Findings 5 and 6 changed wording only; no number changed. The handoff summary uses the same wording.
+
+#### Codex review, round 2 (2026-11-29, at 8020f84)
+
+Codex reported no high findings, 4 medium and 2 low, and confirmed the six round-1 fixes. All six are fixed below. None is a repeat of a rule broken in an earlier entry. Finding 1 extends round 1's finding 4 to the no-overlap case, and finding 2 is a gap in round 1's own fix; both are fixed in the same code, so no `scripts/check.mjs` rule is needed.
+
+1. **Medium: a comparison with no items in common still counted as a failure.** `paired()` returns no measurement when the summary and the baseline share no item, but Q2 still read as failed. Such comparisons are now left out, so Q2 (and Q1) read as incomplete rather than failed. Tests: `test_comparisons_with_no_items_in_common_are_missing_not_failed` and `test_q1_without_any_bigger_reader_is_incomplete`.
+2. **Medium: the provenance check could reject files the command line writes.** The writer named a file after the requested share and the reader after the layer count, so `--stream-share 0.6` wrote `cpu-60` but read back as `cpu-59`. `measure.py` now names its files with `analysis.run_file`, the same function the check uses. Test: `test_the_written_file_name_round_trips_for_a_share_that_is_not_exact`.
+3. **Medium: a build verdict could rest on another model's summary.** The build row could pass on a summary from a model other than the streamed checkpoint. The report now gives that case its own verdict: the streamed reader's own summaries must run before building. The pre-run table is unchanged, and this run is not affected, since Q2 fails. Test: `test_build_needs_the_passing_summary_to_come_from_the_streamed_model`. The verdict test now checks the whole row-4 wording, not just its prefix, as round 2 noted under finding 5.
+4. **Medium: the mapper estimate was not an upper bound.** The 13.8 GPU hours are now labelled a scenario estimate, with the assumptions that would lower it and those that would raise it, in both the code and this record.
+5. **Low: exactness was claimed beyond its scope.** The KV paragraph and the handoff now limit S1 and S3 to 10 short host-streamed prompts with one continuation each. Reusing one cache for many questions is named as untested.
+6. **Low: the report does not reproduce every figure.** The opening line now names what `report` reproduces, and where the rest comes from.
