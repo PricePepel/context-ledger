@@ -9643,11 +9643,11 @@ This card does not touch security, export or signing, so no human review is requ
 - **Claims past the interval.** M2b-S's review found the same kind of wording (a comparison stated without its interval, a mechanism stated as shown). Round 4 found it five times in this record. No lint can read a results table, so this stays a review item; the record now words every comparison from its interval.
 - None of the section 6 rules that earlier reviews kept returning to (raw invisible characters, HTML sinks, loopback binding) came up; `node scripts/check.mjs` reports no findings on this branch.
 
-### Suites for L5 (2026-11-29, after merging `main` at 0b5d2d1 or later; see the PR for the exact commit)
+### Suites for L5 (2026-11-29, on the branch after merging `main` at 5ba57bd)
 
-- `node scripts/check.mjs`: no findings (375 files).
+- `node scripts/check.mjs`: no findings (385 files).
 - `npm run -s test:graph`: 9 of 9.
-- `node --test tests/*.test.mjs`: 934 pass, 14 skipped, 0 failed (948).
+- `node --test tests/*.test.mjs`: 935 pass, 14 skipped, 0 failed (949).
 - `npx playwright test`: 74 passed, 1 skipped.
-- `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): OK, with the torch checks skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one); in WSL with torch, on CPU, none skipped.
-- The Node and browser suites were run before the last two Python-only commits; this card changes no JavaScript.
+- `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
+- In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
