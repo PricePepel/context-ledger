@@ -8,6 +8,7 @@ import json
 import os
 
 from latent_compare.models import MODELS
+from latent_compare.run import fingerprint
 from latent_compare.stats import compare, mean
 
 SMALL = "qwen1.5"
@@ -192,8 +193,8 @@ def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=None):
         return ("rule table row 3 (build), unverified: the passing summary's checkpoint is not recorded, so it "
                 "is not known to come from the streamed checkpoint")
     if q2 and not summary_from_streamed:
-        return ("rule table row 3 (build), but the passing summary came from another checkpoint than the "
-                "streamed one: run the streamed reader's own summaries before building")
+        return ("rule table row 3 (build), but the passing summary was not written by the streamed reader "
+                "(another checkpoint, or generated resident): run the streamed reader's own summaries before building")
     if q2:
         return "build: a streamed reader writing a summary helps small models"
     return ("do not build yet: a bigger reader read better under the preset rule, but no tested 40-word "
@@ -241,23 +242,48 @@ def check_runs(runs):
 
 
 def summary_source(small, passing, provenance):
-    """Whether a passing summary is known to come from the streamed checkpoint.
+    """Whether a passing summary is known to have been written by the streamed reader.
 
-    A receive file may record each sender's checkpoint as `summaryCheckpoints: {key: id}`; L2's
-    files do not. True when a passing sender of the streamed model has the streamed checkpoint,
-    False when every passing sender is known to differ, None when that cannot be told."""
+    A receive file may record each sender as `summarySources: {key: {"checkpoint": id,
+    "streamed": bool}}`; L2's files do not. True only when a passing sender has the streamed
+    checkpoint and wrote its summaries streamed: the same checkpoint run resident shows nothing
+    about streaming (Codex round 6). False when every passing sender is known to be another
+    model, another checkpoint or resident; None when that cannot be told."""
     if not passing:
         return None
-    recorded = small.get("summaryCheckpoints") or {}
+    recorded = small.get("summarySources") or {}
     streamed = provenance.get("checkpoint")
     known = []
     for key in passing:
         same_model = MODELS.get(key, {}).get("id") == provenance.get("model")
-        checkpoint = recorded.get(key)
-        if same_model and streamed is not None and checkpoint == streamed:
+        source = recorded.get(key) or {}
+        checkpoint, how = source.get("checkpoint"), source.get("streamed")
+        if same_model and streamed is not None and checkpoint == streamed and how is True:
             return True
-        known.append(not same_model or (checkpoint is not None and streamed is not None))
+        known.append(not same_model or how is False
+                     or (checkpoint is not None and streamed is not None and checkpoint != streamed))
     return False if all(known) else None
+
+
+def check_items(receives, items_file, exact_files=()):
+    """Every quality and exact file must come from this L2 item set (Codex round 6): IDs alone
+    can match while a passage or question changed. L2's receive files record `itemsId`, which
+    must equal the manifest's fingerprint. T4's own files written before the field existed are
+    listed as unverified rather than refused."""
+    items_id = fingerprint(items_file)
+    unverified = []
+    for key, data in sorted(receives.items()):
+        if "itemsId" not in data:
+            unverified.append(f"receive:{key}")
+        elif data["itemsId"] != items_id:
+            raise ValueError(f"The {key} answers were made from another item set ({data['itemsId']}, "
+                             f"this L2 run is {items_id}).")
+    for name, data in sorted(exact_files):
+        if "itemsId" not in data:
+            unverified.append(name)
+        elif data["itemsId"] != items_id:
+            raise ValueError(f"{name} was made from another item set.")
+    return {"itemsId": items_id, "unverified": unverified}
 
 
 def report(out, l2):
@@ -271,8 +297,11 @@ def report(out, l2):
                if name.startswith("timing-") and name.endswith(".json")}
     runs = {name: load(os.path.join(out, name)) for name in sorted(os.listdir(out))
             if name.endswith(".json") and name.startswith(("timing-", "exact-"))}
-    planned = planned_ids(load(os.path.join(l2, "items.json")))   # in the manifest's order
-    result = {"timings": timings, "provenance": check_runs(runs), "quality": quality(receives, planned)}
+    items_file = load(os.path.join(l2, "items.json"))
+    planned = planned_ids(items_file)   # in the manifest's order
+    exact_files = [(name, run) for name, run in runs.items() if name.startswith("exact-")]
+    result = {"timings": timings, "provenance": check_runs(runs),
+              "items": check_items(receives, items_file, exact_files), "quality": quality(receives, planned)}
     if os.path.exists(os.path.join(out, "exact-resident.json")) and os.path.exists(os.path.join(out, "exact-cpu-50.json")):
         result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")),
                                     load(os.path.join(out, "exact-cpu-50.json")), planned[:EXACT_ITEMS])

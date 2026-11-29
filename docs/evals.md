@@ -9538,7 +9538,8 @@ The extrapolation for 2,048 tokens uses three rates: compute of about 0.053 s pe
 
 | Reader, bf16 | Weights | Streamed | Prefill of 2,048 tokens | s per 1k tokens | One decode step | Fits on disk here |
 | --- | --- | --- | --- | --- | --- | --- |
-| 7B (measured) | 13.5 GiB | 0 to 9.75 GiB | 0.7 to 1.5 s | 0.35 to 0.75 | 0.07 to 0.9 s | yes |
+| 7B, resident and host-streamed (measured) | 13.5 GiB | 0 to 9.75 GiB | 0.7 to 1.5 s | 0.35 to 0.75 | 0.07 to 0.9 s | yes |
+| 7B, disk-streamed (measured) | 13.5 GiB | 6.5 GiB, disk | 3.5 s | 1.71 | 3.1 s | yes |
 | 14B | about 27.5 GiB | 10 GiB host + 5.5 GiB disk | about 4.7 s | about 2.3 | about 3.3 s | no (16 GB free on C:) |
 | 32B | about 61 GiB | 10 GiB host + 39 GiB disk | about 21 s | about 10 | about 18 s | no |
 | 70B | about 131 GiB | 10 GiB host + 109 GiB disk | about 55 s | about 27 | about 48 s | no |
@@ -9643,3 +9644,13 @@ Codex reported no high findings, 2 medium and 3 low, and confirmed the round-4 f
 3. **Low: a percent label can still be shared across models with different layer counts.** Labels are kept for compatibility. `measure.save` refuses to overwrite a run file with one of another model, checkpoint, mode or layer count, and the docstring no longer promises unique names. Test: `test_a_run_file_is_never_replaced_by_another_run`.
 4. **Low: the snapshot test checked spellings.** A new test mocks the config, tokenizer and model loaders and asserts that each one receives the resolved snapshot. Test: `test_the_loaders_receive_the_resolved_snapshot`.
 5. **Low: "pays off on long documents" read as a payoff.** The timing note now gives the measured fall in relative overhead and says a streamed pass is slower at every tested length.
+
+#### Codex review, round 6 (2026-11-29, at 7bdbfb3)
+
+Codex reported no high findings, 2 medium and 3 low, and confirmed the round-5 fixes. None changes the verdict of this run. Each finding closes a gap in an earlier round's fix, in the same functions, so no `scripts/check.mjs` rule applies.
+
+1. **Medium: an item could change under the same ID.** The report now checks every L2 receive file's `itemsId` against the fingerprint of the manifest it reads (L2's own `fingerprint`), and refuses a mismatch. The exact phase and the 14B run now record it too. T4's files written before the field existed are listed under `items.unverified`, not refused: in this run those are `exact-cpu-50.json`, `exact-resident.json` and the 14B answers. All seven L2 receive files match. Tests: `ItemSetTest`, with a report-level case that changes one question but keeps every ID and its order.
+2. **Medium: a build verdict could rest on a summary not written by streaming.** A summary now counts as the streamed reader's only when its recorded source has the streamed checkpoint and says it was written streamed. The same checkpoint run resident counts as another source. Test: `test_the_same_checkpoint_run_resident_is_not_the_streamed_reader`. This run has no such summary, since Q2 fails.
+3. **Low: two writers could both pass the overwrite guard.** Each write now uses its own temporary file, and the docstring states one writer per `--out` folder; the check is not locked against a second process. Documented, not tested.
+4. **Low: the loader test missed two calls.** The timing tokenizer and the generation config now go through `load_tokenizer` and `load_eos`, and the mocked test asserts that both receive the resolved snapshot.
+5. **Low: the measured 7B row left out disk.** The row now reads "resident and host-streamed", and a separate measured disk row gives 3.5 s, 1.71 s per 1,000 tokens and 3.1 s per decode step.

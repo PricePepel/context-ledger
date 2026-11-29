@@ -239,7 +239,7 @@ class VerdictTest(unittest.TestCase):
     def test_build_needs_the_passing_summary_to_come_from_the_streamed_model(self):
         # Codex round 2, finding 3.
         self.assertTrue(analysis.verdict(True, True, True, True, True, summary_from_streamed=False)
-                        .startswith("rule table row 3 (build), but the passing summary came from another checkpoint"))
+                        .startswith("rule table row 3 (build), but the passing summary was not written by the streamed reader"))
         self.assertTrue(analysis.verdict(True, True, True, True, True, summary_from_streamed=None)
                         .startswith("rule table row 3 (build), unverified"))
 
@@ -249,11 +249,11 @@ class SummarySourceTest(unittest.TestCase):
     streamed = {"model": "mistralai/Mistral-7B-Instruct-v0.3", "checkpoint": "c170"}
 
     def test_the_same_checkpoint_counts_as_the_streamed_reader(self):
-        small = {"summaryCheckpoints": {"mistral7": "c170"}}
+        small = {"summarySources": {"mistral7": {"checkpoint": "c170", "streamed": True}}}
         self.assertTrue(analysis.summary_source(small, ["mistral7"], self.streamed))
 
     def test_another_revision_of_the_same_model_does_not(self):
-        small = {"summaryCheckpoints": {"mistral7": "other"}}
+        small = {"summarySources": {"mistral7": {"checkpoint": "other", "streamed": True}}}
         self.assertFalse(analysis.summary_source(small, ["mistral7"], self.streamed))
 
     def test_another_model_does_not(self):
@@ -261,8 +261,16 @@ class SummarySourceTest(unittest.TestCase):
 
     def test_legacy_files_without_checkpoints_are_unverified(self):
         self.assertIsNone(analysis.summary_source({}, ["mistral7"], self.streamed))
-        self.assertIsNone(analysis.summary_source({"summaryCheckpoints": {"mistral7": "c170"}}, ["mistral7"],
-                                                  {**self.streamed, "checkpoint": None}))
+        source = {"summarySources": {"mistral7": {"checkpoint": "c170", "streamed": True}}}
+        self.assertIsNone(analysis.summary_source(source, ["mistral7"], {**self.streamed, "checkpoint": None}))
+
+    def test_the_same_checkpoint_run_resident_is_not_the_streamed_reader(self):
+        # Codex round 6, finding 2.
+        small = {"summarySources": {"mistral7": {"checkpoint": "c170", "streamed": False}}}
+        self.assertFalse(analysis.summary_source(small, ["mistral7"], self.streamed))
+        unknown = {"summarySources": {"mistral7": {"checkpoint": "c170"}}}
+        self.assertIsNone(analysis.summary_source(unknown, ["mistral7"], self.streamed))
+        self.assertIn("generated resident", analysis.verdict(True, True, True, True, True, summary_from_streamed=False))
 
     def test_a_failed_move_is_outside_the_table_and_missing_files_are_incomplete(self):
         # Review finding 2: S3 failing used to read as "only a mapper could carry it", and a
@@ -292,6 +300,36 @@ class MapperCostTest(unittest.TestCase):
         self.assertEqual(stage2["measuredAt"], 512)     # batch 2 x 256 tokens
         self.assertAlmostEqual(stage1["hours"], round(15000 * 2.567 / 3600, 2))
         self.assertAlmostEqual(cost["m2bsHours"], round((15000 * 0.567 + 20000 * 0.539) / 3600, 2))
+
+
+class ItemSetTest(unittest.TestCase):
+    # Codex round 6, finding 1: a question could change under the same IDs.
+    def test_a_report_refuses_answers_from_a_changed_item_set(self):
+        import json
+        import os
+        import tempfile
+
+        from latent_compare.run import fingerprint
+        main = [{"id": f"main-{i:03}", "question": f"q{i}"} for i in range(analysis.PLANNED_ITEMS)]
+        old = {"main": main}
+        new = {"main": [dict(item) for item in main]}
+        new["main"][5]["question"] = "changed"            # same IDs, same order
+        scores = {item["id"]: {"text": {"f1": 0.5}} for item in main}
+        with tempfile.TemporaryDirectory() as l2, tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(l2, "receive"))
+            with open(os.path.join(l2, "items.json"), "w", encoding="utf-8") as handle:
+                json.dump(new, handle)
+            with open(os.path.join(l2, "receive", "qwen1.5.json"), "w", encoding="utf-8") as handle:
+                json.dump({"itemsId": fingerprint(old), "results": scores}, handle)
+            with self.assertRaises(ValueError):
+                analysis.report(out, l2)
+            with open(os.path.join(l2, "receive", "qwen1.5.json"), "w", encoding="utf-8") as handle:
+                json.dump({"itemsId": fingerprint(new), "results": scores}, handle)
+            self.assertEqual(analysis.report(out, l2)["items"]["unverified"], [])
+
+    def test_files_without_a_fingerprint_are_listed_as_unverified(self):
+        result = analysis.check_items({"qwen14": {"results": {}}}, {"main": []}, [("exact-cpu-50.json", {})])
+        self.assertEqual(result["unverified"], ["receive:qwen14", "exact-cpu-50.json"])
 
 
 class ModelSourceTest(unittest.TestCase):
@@ -347,7 +385,12 @@ class ModelSourceTest(unittest.TestCase):
             _, info = measure.open_reader(args)
             with unittest.mock.patch("latent_compare.prompting.Prompter.setup_prompts", lambda self: None):
                 measure.reader_prompter(args.model_dir)
-        self.assertEqual(seen, ["/snap/c170", "/snap/c170", "/snap/c170"])
+            # Codex round 6, finding 4: the timing tokenizer and the generation config too.
+            fakes["transformers"].GenerationConfig = Loader
+            tok = measure.load_tokenizer(args)
+            tok.eos_token_id = 3
+            self.assertEqual(measure.load_eos(args, tok), {2, 3})
+        self.assertEqual(seen, ["/snap/c170"] * 5)
         self.assertEqual(info["checkpoint"], "c170")
 
     def test_every_loader_reads_the_one_resolved_snapshot(self):

@@ -27,7 +27,8 @@ IDENTITY = ("model", "checkpoint", "mode", "layers", "streamedLayers")
 
 def save(out, name, data):
     """Write one phase's file. A run file never replaces one from another model, checkpoint or
-    configuration that happens to share its label (Codex round 5)."""
+    configuration that happens to share its label (Codex round 5). One writer per --out folder:
+    the check and the replace are not locked against a second process (Codex round 6)."""
     os.makedirs(out, exist_ok=True)
     target = os.path.join(out, name)
     if os.path.exists(target) and all(key in data for key in IDENTITY):
@@ -35,9 +36,11 @@ def save(out, name, data):
             old = json.load(handle)
         if any(old.get(key) != data.get(key) for key in IDENTITY):
             raise FileExistsError(f"{target} holds another run; move it before writing this one.")
-    with open(target + ".tmp", "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=1)
-    os.replace(target + ".tmp", target)
+    import tempfile
+    handle, temporary = tempfile.mkstemp(dir=out, prefix=name + ".", suffix=".tmp")
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, ensure_ascii=False, indent=1)
+    os.replace(temporary, target)
     print("wrote", target, flush=True)
 
 
@@ -149,10 +152,27 @@ def bandwidth(reader):
     return round(size / statistics.median(runs) / 1e9, 2)
 
 
+def load_tokenizer(args):
+    from transformers import AutoTokenizer
+    return AutoTokenizer.from_pretrained(args.model_dir)
+
+
+def load_eos(args, tok):
+    """The reader's end tokens, from the resolved snapshot's generation config."""
+    from transformers import GenerationConfig
+    eos = GenerationConfig.from_pretrained(args.model_dir).eos_token_id
+    return set(eos if isinstance(eos, (list, tuple)) else [eos]) | {tok.eos_token_id}
+
+
+def items_id(args):
+    """The fingerprint of the L2 item set, recorded in every file built from it (Codex round 6)."""
+    from latent_compare.run import fingerprint
+    return fingerprint(load(os.path.join(os.path.expanduser(args.l2), "items.json")))
+
+
 def phase_timing(args):
     import torch
-    from transformers import AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(args.model_dir)
+    tok = load_tokenizer(args)
     reader, info = open_reader(args)
     record = {**info, "h2dGBps": bandwidth(reader), "lengths": {}}
     try:
@@ -212,10 +232,8 @@ def phase_exact(args):
     continued from the passage-prefix cache as computed, and from that cache moved to the host,
     serialized and loaded back. Only token ids are compared; answers stay in --out."""
     import torch
-    from transformers import GenerationConfig
     prompts = reader_prompter(args.model_dir)
-    eos = GenerationConfig.from_pretrained(args.model_dir).eos_token_id
-    eos = set(eos if isinstance(eos, (list, tuple)) else [eos]) | {prompts.tok.eos_token_id}
+    eos = load_eos(args, prompts.tok)
     items = load(os.path.join(os.path.expanduser(args.l2), "items.json"))["main"][:EXACT_ITEMS]
     reader, info = open_reader(args)
     rows = []
@@ -240,7 +258,7 @@ def phase_exact(args):
     finally:
         reader.close()
     from .analysis import run_file
-    save(args.out, run_file("exact", info), {**info, "items": rows})
+    save(args.out, run_file("exact", info), {**info, "itemsId": items_id(args), "items": rows})
 
 
 def reader_dir(model):
@@ -268,7 +286,7 @@ def phase_qwen14(args):
             results[item["id"]] = {"text": {**answer, **score(answer["answer"], item)}}
     finally:
         engine.close()
-    save(args.out, "receive-qwen14.json", {"model": "qwen14", "results": results})
+    save(args.out, "receive-qwen14.json", {"model": "qwen14", "itemsId": items_id(args), "results": results})
 
 
 def phase_report(args):
