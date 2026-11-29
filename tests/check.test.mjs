@@ -588,10 +588,33 @@ test('card H16: baseline repeats pass, one more copy fails, and fenced or deeper
   assert.deepEqual(repeatedHeadings('## X  \n## X\n', new Map()).length, 1, 'trailing spaces do not hide a repeat');
 });
 
+test('card H16 round 1: a fence closes only on a matching run, and a byte order mark hides nothing', async () => {
+  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const none = new Map();
+  // Inside a four-backtick block, three backticks are text: the example heading stays
+  // hidden, and the real repeat after the closing run is found.
+  const nested = '## A\n````\n```\n## A\n```\n````\n## A\n';
+  assert.deepEqual(repeatedHeadings(nested, none).map(repeat => repeat.index), [nested.lastIndexOf('## A')]);
+  assert.deepEqual(repeatedHeadings('## A\n~~~\n```\n## A\n~~~\n', none), [], 'a tilde fence ignores backticks');
+  assert.deepEqual(repeatedHeadings('## A\n```\n## A\n``` not a close\n## A\n', none), [], 'a run with text after it does not close');
+  assert.equal(repeatedHeadings(`${char(0xfeff)}## A\n## A\n`, none).length, 1, 'a heading after a byte order mark counts');
+});
+
 test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
   const { readFileSync } = await import('node:fs');
   const { repeatedHeadings } = await import('../scripts/check.mjs');
   assert.deepEqual(repeatedHeadings(readFileSync(join(repo, 'docs', 'evals.md'), 'utf8')), []);
   const baseline = JSON.parse(readFileSync(join(repo, 'scripts', 'evals-duplicate-headings.json'), 'utf8'));
-  assert.ok(Object.keys(baseline.headings).length <= 26, 'the baseline only shrinks');
+  // The baseline may only shrink: every entry is one of the 26 repeats on main when H16
+  // landed (pinned by hash), its count is 2 at most, and the file really holds that many,
+  // so an entry cannot be added, raised or kept after its repeat is gone (H16 round 1).
+  const { createHash } = await import('node:crypto');
+  const pinned = new Set(['04a4fc7e28d6522c', '058ac9d2d8925d79', '0a4ec29d21227f78', '0b3ed36b0b7b3d11', '1478a3818911f692', '1b06518932826a25', '1b18eaa51ab5b658', '1d69f3d6a3256684', '1dee2e6d2637e22b', '3f596ae46e80ddf3', '537362d40a986ac9', '5a23cbc7bd3e21dd', '60369012a46eb2d2', '616978ac45349ca2', '6a64639796f5d87e', '708c4506b87442f8', '8c1c63ad707a7c2b', '90f4a53a9f00c862', 'bb548a9e01450dfc', 'bd4de1cb4af20abf', 'c5450b1ed6e8182f', 'cff7075f3e8a51fa', 'd11cd93b8eb1be25', 'd498f2442673e725', 'd7da0661a2b1fa27', 'db42b1c5961ebe80']);
+  const text = readFileSync(join(repo, 'docs', 'evals.md'), 'utf8');
+  for (const [heading, count] of Object.entries(baseline.headings)) {
+    assert.ok(pinned.has(createHash('sha256').update(heading).digest('hex').slice(0, 16)), `not in the H16 baseline: ${heading}`);
+    assert.ok(Number.isInteger(count) && count >= 2 && count <= 2, `count for ${heading}`);
+    const copies = text.split(/\r?\n/u).filter(line => line.trimEnd() === heading).length;
+    assert.equal(copies, count, `${heading} is listed with ${count} copies but the file has ${copies}`);
+  }
 });

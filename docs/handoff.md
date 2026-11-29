@@ -12,7 +12,7 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
 
-Next owner: after 10 more cards are reviewed under these rules, run `node scripts/review-rounds.mjs 10` and compare with 4.92 (the H16 eval, E5); revert section 4 if it is worse. H17 (one evals and handoff file per card) waits for the coordinator's go-ahead.
+Next owner: list the next 10 cards reviewed under these rules in the H16 eval. Then run the E5 audit: a model other than each card's reviewer re-reviews 3 of them and 3 cards from before H16, at random, with the same prompt. If the H16 cards show more high and medium defects per card, or any of the 10 lacks both review parts or a clean last round on its final diff, revert the AGENTS.md section 4 and PR template changes and record why. `node scripts/review-rounds.mjs --cards <IDs>` reports their review rounds as cost (4.28 today); it is not the gate. H17 (one evals and handoff file per card) waits for the coordinator's go-ahead.
 
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 

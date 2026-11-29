@@ -6957,7 +6957,7 @@ What changes, and the source for each:
 - `Nit`, `Optional` and `FYI` items do not block and are logged, never dropped silently (Google's review guide labels comments so authors do not read every one as mandatory).
 - Results are claimed only from output run after the last change, quoted in the PR's new Evidence section; the PR also gets a Walkthrough section (superpowers' verification-before-completion; Simon Willison's linear walkthroughs).
 - AGENTS.md stays a short map: at most 90 lines (OpenAI's harness post: about 100 lines, pointing into `docs/`).
-- `scripts/check.mjs` reports a level-2 heading in docs/evals.md that repeats one already there. The 26 repeats on main today are listed with their count in `scripts/evals-duplicate-headings.json`, so no open branch turns red; H17 removes them.
+- `scripts/check.mjs` reports a level-2 heading in docs/evals.md that repeats one already there. The 26 repeats on main today are listed with their count in `scripts/evals-duplicate-headings.json`, so no open branch fails the new check; branches that append to docs/evals.md or docs/handoff.md still need the usual merge from main. H17 removes the repeats.
 
 Not adopted, and why: a cap on review rounds (superpowers stops at five). D4 and P3 took 12 rounds and their late rounds still found real defects, so a cap could cut findings; the current stop rule stays.
 
@@ -6972,4 +6972,22 @@ Acceptance (synthetic data only):
 - E2. AGENTS.md is at most 90 lines and the PR template at most 40; the template has Walkthrough and Evidence sections and asks for both review parts.
 - E3. `tests/check.test.mjs`: a new repeated `## ` heading in docs/evals.md is a `repeated-heading` finding at its line, also with CRLF; other files are not checked; a baseline heading passes at its count and fails at one more; fenced and `### ` headings are ignored; trailing spaces do not hide a repeat; the committed docs/evals.md has no repeats beyond the baseline, and the baseline has at most 26 headings.
 - E4. Every earlier test still passes, including the H12 section 6 and H13 repeated-finding tests.
-- E5. The guard, measured later: `node scripts/review-rounds.mjs 25` gives 4.92 today (the highest review round named in each card's section, first copy of each heading, last 25 of 49 reviewed cards). After the next 10 cards reviewed under H16, `node scripts/review-rounds.mjs 10` must be at most 4.92, and each of those cards must record both review parts. If either fails, revert the AGENTS.md section 4 and PR template changes and record why here.
+- E6. AGENTS.md step 5: fix the high and medium findings with regression tests, and review the fixed diff again until a round on the final diff has none; no sentence in section 4 lets a blocking finding through.
+- E5. The guard, on the next 10 cards reviewed under H16 (their IDs are listed here as they land). Review rounds are a cost, not a quality measure: a thorough review that keeps finding real defects takes more rounds, and a rubber stamp takes one, so the gate is an audit instead.
+  - Quality gate: a model other than each card's reviewer re-reviews, from scratch and with the same two-part prompt, the merged diffs of 3 of the 10 cards picked at random and of 3 cards picked at random from the 25 reviewed before H16. If the audit finds more high and medium defects per card in the H16 cards than in the earlier ones, revert.
+  - Process gate: each of the 10 records both review parts and a last round, on the final diff, with no high or medium finding.
+  - Cost, reported but not a gate: `node scripts/review-rounds.mjs --cards <the 10 IDs>` against 4.28, the mean over the last 25 reviewed cards today (counting only review records, not experiment rounds). Fewer rounds with a worse audit is a regression; more rounds with an equal audit is not.
+  - Revert scope: the AGENTS.md section 4 and PR template changes, with the reason recorded here. The repeated-heading check stays.
+
+### H16 Codex review, round 1 (2026-11-29)
+
+Codex, read-only, two parts. Seven medium, four low, no high. Its run reproduced the 26-heading baseline exactly; its full test run failed only on sandbox `EPERM` for temporary folders.
+
+- *(medium)* The first E5 gated on mean rounds, which would reward a rubber-stamp review and could revert H16 for a thorough one. Fixed: E5 is now a blind audit of review quality against cards reviewed before H16, plus a process gate; rounds are reported as cost only.
+- *(medium)* AGENTS.md did not require the last review round to cover the final diff, and step 5 still said to fix every finding. Fixed: step 5 fixes high and medium findings with tests and reviews the fixed diff until a round on the final diff has none (E6).
+- *(medium)* "No open branch turns red" was too broad: T4, C17 and L5 conflict with this branch in docs/evals.md and docs/handoff.md, as every branch that appends there does. Fixed: the claim now says no branch fails the new check.
+- *(medium)* `scripts/review-rounds.mjs` counted experiment rounds and fenced examples, and its "last N" could differ from the cards reviewed under H16. Fixed: it counts only review records, skips fences, and takes `--cards <IDs>`, reporting any ID with no reviewed section and exiting 1. Today's figure moves from 4.92 to 4.28.
+- *(medium)* A fence closed on any fence marker, so a three-backtick line inside a four-backtick block exposed an example heading and hid a real repeat. Fixed: a fence closes only on a run of the same character at least as long, alone on its line.
+- *(medium)* The "baseline only shrinks" test counted keys only. Fixed: each entry must hash to one of the 26 pinned on main, have count 2, and match the copies really in the file.
+- *(medium)* The review-rounds fixture used a bare "Round 2" and so endorsed the broad parser. Fixed with review records, experiment rounds, a fenced example and cohort cases.
+- *(low, fixed)* A byte order mark hid the first heading. *(low, fixed)* Fresh evidence now means after the last change to the files a check reads, with the check re-run after the last docs edit. *(low, fixed)* The handoff now names E5's triggers and revert scope. *(low, fixed)* Section 4 is checked for no sentence letting a high or medium finding through.

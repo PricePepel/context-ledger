@@ -12,17 +12,26 @@ import { terminalLabel } from '../src/text.mjs';
 // already there are listed in evals-duplicate-headings.json; any other repeat is a finding.
 const evalsPath = 'docs/evals.md';
 const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
-const fence = /^\s*(?:```|~~~)/u;
+// A fence closes only on a run of the same character at least as long as the one that
+// opened it, alone on its line (CommonMark), so a shorter run inside it is text (H16 round 1).
+const fenceRun = /^ {0,3}(`{3,}|~{3,})/u;
+const byteOrderMark = String.fromCodePoint(0xfeff);
 
 export function repeatedHeadings(text, allowed = knownRepeats) {
   const counts = new Map();
   const repeats = [];
-  let inFence = false;
+  let fence = null;
   let index = 0;
   for (const line of text.split('\n')) {
-    const bare = line.replace(/\r$/u, '');
-    if (fence.test(bare)) inFence = !inFence;
-    else if (!inFence && bare.startsWith('## ')) {
+    // A byte order mark before the first heading does not hide it (the raw-character
+    // rule still reports the mark itself).
+    const bare = (index === 0 && line.startsWith(byteOrderMark) ? line.slice(1) : line).replace(/\r$/u, '');
+    const marker = fenceRun.exec(bare)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && bare.trim() === marker) fence = null;
+    } else if (marker) {
+      fence = marker;
+    } else if (bare.startsWith('## ')) {
       const heading = bare.trimEnd();
       const count = (counts.get(heading) ?? 0) + 1;
       counts.set(heading, count);
