@@ -49,9 +49,18 @@ MODELS = {
 
 # (sender, receiver) -> where the trained mapper's checkpoint is looked for. Only pairs
 # listed here get the latent arm; every other cross-model cell is reported as "no mapper yet".
+# The L5 mappers were trained with the full M2b-S step counts and measured on this harness's
+# own items, so they have no reference figure from another sample. L5 also retrained the
+# M2b-S pair at half the steps (checkpoint d9b9d75377881ea6, F1 0.833 here against 0.859 for
+# the registered one); the registered M2b-S checkpoint stays this pair's mapper.
 MAPPERS = {
     ("phi3.5", "qwen1.5"): {"checkpoint": "~/m2b-scale/run1/best.pt", "card": "M2b-S", "id": "ade79c34041fd529",
                             "referenceF1": 0.872, "referenceItems": 300},
+    ("qwen3", "qwen1.5"): {"checkpoint": "~/l5-mappers/qwen3__qwen1.5/best.pt", "card": "L5", "id": "d78fb9b0b57fb8c2"},
+    ("qwen1.5", "qwen3"): {"checkpoint": "~/l5-mappers/qwen1.5__qwen3/best.pt", "card": "L5", "id": "9282c18a81d57258"},
+    ("granite2", "qwen1.5"): {"checkpoint": "~/l5-mappers/granite2__qwen1.5/best.pt", "card": "L5",
+                              "id": "4bd1c96058867f86"},
+    ("qwen3", "qwen0.5"): {"checkpoint": "~/l5-mappers/qwen3__qwen0.5/best.pt", "card": "L5", "id": "8854abe07d1c5584"},
 }
 
 # What the card's brief named and this run does differently, and why. The report prints it.

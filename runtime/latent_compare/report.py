@@ -412,9 +412,11 @@ def render_markdown(summary):
             parts.append(f"### Mapper pair {name}\n\nNot run: {pair['skipped']}")
             continue
         arms = pair["arms"]
+        # A mapper first measured on this harness's items has no figure from another sample.
+        reference = (f"{pair['card']} measured `swat` F1 {pair['referenceF1']} on {pair['referenceItems']} items of "
+                     f"another sample. " if pair.get("referenceF1") is not None else "")
         parts.append(f"### Mapper pair {name} (checkpoint `{pair['checkpoint']}`, {pair['card']})\n\n"
-                     f"{pair['card']} measured `swat` F1 {pair['referenceF1']} on {pair['referenceItems']} items of "
-                     f"another sample. The mapper path cuts a document to 384 tokens: {pair['clippedMain']} of "
+                     f"{reference}The mapper path cuts a document to 384 tokens: {pair['clippedMain']} of "
                      f"{pair['items']} main items were cut.\n\n" + table(
             ["Arm", "F1", "EM", "Containment", "ms end to end", "Bytes handed over", "n", "Errors"],
             [[f"`{arm}`", num(a.get("f1")), num(a.get("em")), num(a.get("hit")), num(a.get("ms"), 0),

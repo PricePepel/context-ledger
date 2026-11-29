@@ -981,6 +981,36 @@ class TrainerHelperTest(unittest.TestCase):
         self.assertEqual(report.cost(rows)["bestStep"], 500)   # a log from before the step was written
 
 
+class RegistryTest(unittest.TestCase):
+    """The mappers this card trained, as latent_compare's table holds them."""
+
+    def test_the_trained_pairs_are_registered_and_the_m2b_s_pair_keeps_its_checkpoint(self):
+        self.assertEqual(MAPPERS[("phi3.5", "qwen1.5")]["id"], "ade79c34041fd529")
+        new = {pair: spec for pair, spec in MAPPERS.items() if spec["card"] == "L5"}
+        self.assertEqual(set(new), {("qwen3", "qwen1.5"), ("qwen1.5", "qwen3"), ("granite2", "qwen1.5"), ("qwen3", "qwen0.5")})
+        for pair, spec in new.items():
+            self.assertIn(pair, plan.BATCH)
+            self.assertEqual(spec["checkpoint"], f"~/l5-mappers/{plan.pair_name(*pair)}/best.pt")
+            self.assertRegex(spec["id"], r"^[0-9a-f]{16}$")
+        self.assertEqual(len({spec["id"] for spec in MAPPERS.values()}), len(MAPPERS))
+
+    def test_the_latent_table_no_longer_says_no_mapper_for_them(self):
+        from latent_compare.models import latent_status
+        for pair in (("qwen3", "qwen1.5"), ("qwen1.5", "qwen3"), ("granite2", "qwen1.5"), ("qwen3", "qwen0.5")):
+            self.assertEqual(latent_status(*pair), "mapper")
+        self.assertEqual(latent_status("phi3.5", "qwen3"), "none")       # failed for memory: still no mapper
+        self.assertEqual(latent_status("qwen1.5", "phi3.5"), "none")     # not finished
+
+    def test_a_pair_without_a_reference_figure_renders_without_one(self):
+        from latent_compare.report import latent_section, render_markdown
+        with open(os.path.join(os.path.dirname(__file__), "..", "latent_compare", "report.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn('if pair.get("referenceF1") is not None else ""', source)
+        section = latent_section(ITEMS, {}, {("qwen3", "qwen1.5"): latent(checkpoint="d78fb9b0b57fb8c2")})
+        self.assertIsNone(section["qwen3>qwen1.5"]["referenceF1"])
+        self.assertTrue(callable(render_markdown))
+
+
 class RegisterTest(unittest.TestCase):
     def test_register_refuses_what_is_not_a_pair(self):
         kept = dict(MAPPERS)
