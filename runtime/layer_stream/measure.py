@@ -22,9 +22,19 @@ REPEATS = 3
 EXACT_ITEMS = 10
 
 
+IDENTITY = ("model", "checkpoint", "mode", "layers", "streamedLayers")
+
+
 def save(out, name, data):
+    """Write one phase's file. A run file never replaces one from another model, checkpoint or
+    configuration that happens to share its label (Codex round 5)."""
     os.makedirs(out, exist_ok=True)
     target = os.path.join(out, name)
+    if os.path.exists(target) and all(key in data for key in IDENTITY):
+        with open(target, encoding="utf-8") as handle:
+            old = json.load(handle)
+        if any(old.get(key) != data.get(key) for key in IDENTITY):
+            raise FileExistsError(f"{target} holds another run; move it before writing this one.")
     with open(target + ".tmp", "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=1)
     os.replace(target + ".tmp", target)

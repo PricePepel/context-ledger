@@ -25,7 +25,7 @@ Next owner:
 1. A big-to-small mapper card needs a sender that both reads well and loads in torch. Qwen2.5-7B is the candidate, but it is AWQ-only here: loading it needs `gptqmodel` (an ADR) or a 15 GB bf16 download, which needs disk space freed first.
 2. The `accelerate` offload comparison is still open. The coordinator agreed to install it in the venv for measurement only, provided nothing in the repository imports it.
 3. Copy-compute overlap (prefetch on a second CUDA stream) is untested.
-4. Reviews: an independent Claude subagent reported 11 findings; Codex round 1 reported 6 medium findings, round 2 reported 4 medium and 2 low, round 3 reported 3 medium and 1 low, and round 4 reported 3 medium and 2 low. All are fixed or recorded in the eval. One check needs the GPU: compare the resident loader's logits with `from_pretrained`.
+4. Reviews: an independent Claude subagent reported 11 findings; Codex round 1 reported 6 medium findings, round 2 reported 4 medium and 2 low, round 3 reported 3 medium and 1 low, round 4 reported 3 medium and 2 low, and round 5 reported 2 medium and 3 low. All are fixed or recorded in the eval. One check needs the GPU: compare the resident loader's logits with `from_pretrained`.
 
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 

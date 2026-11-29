@@ -90,12 +90,21 @@ def quality(receives, planned=None):
     small_text = arm_f1(small, "text")
     if not small_text:
         raise ValueError(f"{SMALL} has no main-set text answers to compare with.")
-    planned = sorted(set(planned)) if planned is not None else sorted(small_text)
+    planned = set(planned) if planned is not None else set(small_text)
     items = len(planned)
-    baseline_missing = len(set(planned) - set(small_text))
+
+    def within(scores):
+        # Every arm is cut to the planned items, so an extra ID cannot stand in for a missing
+        # planned one and keep the count (Codex round 5).
+        return {item: value for item, value in scores.items() if item in planned}
+
+    small_text = within(small_text)
+    if not small_text:
+        raise ValueError(f"{SMALL} has no answers to the planned items.")
+    baseline_missing = items - len(small_text)
     # No items in common gives None (Codex round 2); partial coverage is reported, not decided on.
-    q1_all = {key: paired(arm_f1(receives[key], "text"), small_text) for key in BIG_READERS if key in receives}
-    q2_all = {key: paired(arm_f1(small, f"t2t:{key}"), small_text) for key in Q2_READERS}
+    q1_all = {key: paired(within(arm_f1(receives[key], "text")), small_text) for key in BIG_READERS if key in receives}
+    q2_all = {key: paired(within(arm_f1(small, f"t2t:{key}")), small_text) for key in Q2_READERS}
     q1_pass, q1, q1_lacking = decide(q1_all, BIG_READERS, items)
     q2_pass, q2, q2_lacking = decide(q2_all, Q2_READERS, items)
     partial = {f"{check}:{key}": r for check, found in (("q1", q1_all), ("q2", q2_all))
@@ -106,15 +115,19 @@ def quality(receives, planned=None):
             "q1Pass": q1_pass, "q2Pass": q2_pass}
 
 
-def exactness(resident, streamed):
+def exactness(resident, streamed, expected=None):
     """S1 and S3 from the two exact-*.json files: the same EXACT_ITEMS unique items, in the same order.
 
     zip() alone dropped the rows of the longer file, so a partial run could pass (Codex round 1).
+    expected: the IDs measure.py's exact phase takes from the report's L2 manifest (its first
+    EXACT_ITEMS main items); two files from another item set are refused (Codex round 5).
     """
     ids_a, ids_b = [a["id"] for a in resident["items"]], [b["id"] for b in streamed["items"]]
     if ids_a != ids_b or len(ids_a) != EXACT_ITEMS or len(set(ids_a)) != EXACT_ITEMS:
         raise ValueError(f"The resident and streamed exact runs must cover the same {EXACT_ITEMS} unique items, "
                          f"in the same order (got {len(ids_a)} and {len(ids_b)}).")
+    if expected is not None and ids_a != list(expected):
+        raise ValueError(f"The exact runs are not the first {EXACT_ITEMS} items of this L2 run's main set.")
     pairs = list(zip(resident["items"], streamed["items"]))
     argmax = sum(a["argmax"] == b["argmax"] for a, b in pairs)
     answers = sum(a["whole"] == b["whole"] for a, b in pairs)
@@ -191,8 +204,10 @@ def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=None):
 def run_label(run):
     """The label a measured run's own fields give it: resident, <source>-<percent> when the
     streamed share is a whole percent, else <source>-<streamed>of<layers>. measure.py names its
-    files with this same function, so names and contents always agree, and two configurations
-    never share a name: 50 and 51 of 101 layers both rounded to cpu-50 (Codex round 4)."""
+    files with this same function, so a name and its contents agree, and two shares of one model
+    no longer round to one name (50 and 51 of 101 layers did, Codex round 4). Models with other
+    layer counts can still share a percent label; measure.save refuses to overwrite such a file
+    with a run of another model, checkpoint or layer count (Codex round 5)."""
     streamed, layers = run["streamedLayers"], run["layers"]
     if streamed == 0:
         return "resident"
@@ -256,10 +271,11 @@ def report(out, l2):
                if name.startswith("timing-") and name.endswith(".json")}
     runs = {name: load(os.path.join(out, name)) for name in sorted(os.listdir(out))
             if name.endswith(".json") and name.startswith(("timing-", "exact-"))}
-    planned = planned_ids(load(os.path.join(l2, "items.json")))
+    planned = planned_ids(load(os.path.join(l2, "items.json")))   # in the manifest's order
     result = {"timings": timings, "provenance": check_runs(runs), "quality": quality(receives, planned)}
     if os.path.exists(os.path.join(out, "exact-resident.json")) and os.path.exists(os.path.join(out, "exact-cpu-50.json")):
-        result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")), load(os.path.join(out, "exact-cpu-50.json")))
+        result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")),
+                                    load(os.path.join(out, "exact-cpu-50.json")), planned[:EXACT_ITEMS])
     if "cpu-50" in timings:
         result["s2"] = s2(timings["cpu-50"])
         if "disk-50" in timings:

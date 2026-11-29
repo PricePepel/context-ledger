@@ -101,6 +101,16 @@ class QualityTest(unittest.TestCase):
         del self.receives["qwen1.5"]["results"]["main-001"]
         self.assertEqual(analysis.quality(self.receives, planned)["baselineMissing"], 2)
 
+    def test_an_extra_id_cannot_stand_in_for_a_missing_planned_item(self):
+        # Codex round 5, finding 1: the count stayed right while a planned item was swapped out.
+        planned = [f"main-{i:03}" for i in range(40)]
+        for record in (self.receives["qwen1.5"]["results"], self.receives["qwen7"]["results"]):
+            record["main-999"] = record.pop("main-000")
+        result = analysis.quality(self.receives, planned)
+        self.assertEqual(result["baselineMissing"], 1)
+        self.assertIsNone(result["q1Pass"])
+        self.assertIsNone(result["q2Pass"])
+
     def test_the_planned_set_must_be_the_full_unique_main_set(self):
         good = {"main": [{"id": f"main-{i:03}"} for i in range(analysis.PLANNED_ITEMS)]}
         self.assertEqual(len(analysis.planned_ids(good)), analysis.PLANNED_ITEMS)
@@ -136,6 +146,14 @@ class ExactnessTest(unittest.TestCase):
 
     def test_a_cache_that_changes_when_moved_fails_s3(self):
         self.assertFalse(analysis.exactness(self.rows(), self.rows(moved=[6]))["s3Pass"])
+
+    def test_exact_files_from_another_item_set_are_refused(self):
+        # Codex round 5, finding 2: two matching files from another L2 run passed S1 and S3.
+        expected = [f"main-{i:03}" for i in range(analysis.EXACT_ITEMS)]
+        self.assertTrue(analysis.exactness(self.rows(), self.rows(), expected)["s1Pass"])
+        other = [f"main-{i:03}" for i in range(100, 100 + analysis.EXACT_ITEMS)]
+        with self.assertRaises(ValueError):
+            analysis.exactness(self.rows(), self.rows(), other)
 
     def test_different_items_are_refused(self):
         with self.assertRaises(ValueError):
@@ -278,6 +296,60 @@ class MapperCostTest(unittest.TestCase):
 
 class ModelSourceTest(unittest.TestCase):
     # Codex round 4, finding 3: config and tokenizer could resolve another revision than the weights.
+    def test_a_run_file_is_never_replaced_by_another_run(self):
+        # Codex round 5, finding 3.
+        import tempfile
+
+        from layer_stream import measure
+        run = {"model": "m", "checkpoint": "c170", "mode": "cpu", "layers": 32, "streamedLayers": 16}
+        with tempfile.TemporaryDirectory() as out:
+            measure.save(out, "timing-cpu-50.json", run)
+            measure.save(out, "timing-cpu-50.json", {**run, "loadSeconds": 1})     # a rerun of the same run
+            with self.assertRaises(FileExistsError):
+                measure.save(out, "timing-cpu-50.json", {**run, "layers": 40, "streamedLayers": 20})
+            with self.assertRaises(FileExistsError):
+                measure.save(out, "timing-cpu-50.json", {**run, "checkpoint": "other"})
+
+    def test_the_loaders_receive_the_resolved_snapshot(self):
+        # Codex round 5, finding 4: assert what each loader receives, not how the call is spelled.
+        import argparse
+        import sys
+        import types
+
+        from layer_stream import measure
+        seen = []
+
+        class Loader:
+            @staticmethod
+            def from_pretrained(source, *rest, **options):
+                seen.append(source)
+                return types.SimpleNamespace(num_hidden_layers=4, eos_token_id=2)
+
+        class Reader:
+            def __init__(self, checkpoint, **options):
+                seen.append(checkpoint)
+                self.directory, self.pinned = checkpoint, False
+
+            def resident_bytes(self):
+                return 0
+
+            streamed_bytes = resident_bytes
+
+        cuda = types.SimpleNamespace(reset_peak_memory_stats=lambda: None, synchronize=lambda: None,
+                                     memory_allocated=lambda: 0)
+        fakes = {"transformers": types.SimpleNamespace(AutoConfig=Loader, AutoTokenizer=Loader),
+                 "torch": types.SimpleNamespace(cuda=cuda),
+                 "layer_stream.stream": types.SimpleNamespace(StreamedModel=Reader)}
+        args = argparse.Namespace(phase="timing", model="org/model", mode="cpu", stream_share=0.5)
+        with unittest.mock.patch.dict(sys.modules, fakes), \
+                unittest.mock.patch.object(measure, "reader_dir", return_value="/snap/c170"):
+            measure.resolve_model(args)
+            _, info = measure.open_reader(args)
+            with unittest.mock.patch("latent_compare.prompting.Prompter.setup_prompts", lambda self: None):
+                measure.reader_prompter(args.model_dir)
+        self.assertEqual(seen, ["/snap/c170", "/snap/c170", "/snap/c170"])
+        self.assertEqual(info["checkpoint"], "c170")
+
     def test_every_loader_reads_the_one_resolved_snapshot(self):
         import argparse
         import pathlib
