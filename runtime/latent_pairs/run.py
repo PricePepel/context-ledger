@@ -161,7 +161,9 @@ def replay(folder, status):
         return "training diverged (a loss or gradient that is not a number)"
     if finished(folder):
         return None
-    if out_of_memory(launch_output(folder, status)):
+    # Only with the launch's start on record: a status from before launches were noted cannot
+    # say whether an out-of-memory line in the appended output is this launch's or an older one's.
+    if status.get("launch") is not None and out_of_memory(launch_output(folder, status)):
         if status.get("smallBatches"):
             return "out of GPU memory at the small batches too"
         # Written down before anything is moved, so an interruption here cannot bring the
@@ -220,8 +222,10 @@ STAGE2_ONLY = ("stage2_steps", "batch2", "lr2", "qa_share")
 
 
 def stage1_settings(settings):
-    """The settings a stage 1 checkpoint depends on."""
-    return {key: value for key, value in settings.items() if key not in STAGE2_ONLY}
+    """What a stage 1 checkpoint depends on: the recipe's stage 1 settings and the alignment
+    rule new mappers are trained with."""
+    from latent_transfer.align import ALIGNMENT_RULE
+    return {**{key: value for key, value in settings.items() if key not in STAGE2_ONLY}, "alignment": ALIGNMENT_RULE}
 
 
 def train(folder, sender, receiver, status, full_steps, runner=run_logged):

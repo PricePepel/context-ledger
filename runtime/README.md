@@ -103,3 +103,17 @@ cd runtime
 That one command builds the item sets, runs every model in `latent_compare/models.py` one at a time, runs the mapper pair, and writes `summary.json` and `report.md` (the tables in [the eval log](../docs/evals.md) under L2). Each phase saves a file under `--out` and is skipped when the file exists, so a stopped run resumes; `--models qwen1.5,phi3.5` runs a subset, and `report --out <dir>` rebuilds the tables without a GPU. To add a model, add it to `MODELS`; to add a mapper, add its pair and checkpoint to `MAPPERS`, and that cell stops reading "no mapper yet".
 
 The pure parts (prompts, item sets, scoring, the report, the phases with a fake engine, and the vLLM client against a fake server) are covered by `tests/test_latent_compare.py`, which needs no torch. A model or pair whose last attempt failed is listed in `failures.json` under `--out`, left out of the report, and run again from the start by the next `all`.
+
+## Mappers for more model pairs (card L5)
+
+`latent_pairs` trains the latent-transfer mapper for a list of model pairs, one after another on one GPU, and measures each with `latent_compare`'s latent phase. It needs the WSL venv with torch, the models and datasets in the Hugging Face cache, and two `latent_compare` run folders made from the same item sets: one that holds the registered M2b-S result (`--compare`), and a copy of its `items.json`, `summaries/` and `receive/` for the retrained first pair (`--repro`).
+
+```
+cd runtime
+~/venvs/latent/bin/python -m latent_pairs.run --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro
+~/venvs/latent/bin/python -m latent_pairs.report --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro --out ~/l5-mappers/report
+```
+
+The first command can be run again after any interruption: a measured or failed pair is left alone, a pair cut off in stage 2 starts stage 2 again from its stage 1 checkpoint, and no new pair starts once the batch has used its budget (`--budget-hours`, 24 by default). `--pairs phi3.5:qwen1.5,qwen3:qwen1.5` narrows a run. The batch, the recipe and the pairs that cannot be trained on a 16 GB card are in `latent_pairs/plan.py`; the rule a pair passes by is in [the eval log](../docs/evals.md) under L5. The report needs no GPU. Take the GPU lock first (`CLAUDE.local.md`), and do not run the Node or browser suites beside a training run: the training step is bound by one CPU core.
+
+`tests/test_latent_pairs.py` covers the plan, the runner (with a stand-in for the training and measuring processes) and the report without torch.

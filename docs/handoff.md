@@ -8,6 +8,32 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — mappers for more model pairs (L5, 2026-11-29)
+
+Card L5, branch `claude/l5-mapper-train`. L2 left 55 of 64 latent cells at "no mapper yet". This card trained the latent-transfer mapper for more pairs on the 16 GB laptop GPU and measured each with `latent_compare` against the same controls as M2b-S. Tables, intervals, cost and the review are in [evals](evals.md) under L5.
+
+**Result.** Five pairs trained and measured, and all five pass the rule fixed before any run (beat a mismatched cache and a zeroed cache, paired 95% interval above zero, on L2's 200 items): Phi-3.5-mini to Qwen2.5-1.5B again at half the steps (F1 0.833), Qwen2.5-3B to 1.5B (0.842), Qwen2.5-1.5B to 3B (0.859), Granite-3.1-2B to Qwen2.5-1.5B (0.836), Qwen2.5-3B to 0.5B (0.795). Mismatched caches score 0.08 to 0.12 and zeroed ones 0.00 to 0.11. Every pair beats the sender's text summary by 0.30 to 0.39 F1 at about a tenth of the time. A receiver below 2B did not fail, and a sender from another family did as well as one from the same family, within overlapping intervals. Against the receiver reading the passage the picture is mixed: see the hit-rate columns before quoting "as good as reading it".
+
+**What it does not show.** Every measured pair has a Qwen2.5 receiver. The two pairs with another receiver were not finished: Qwen2.5-1.5B to Phi-3.5 was stopped 20 minutes into training when the GPU was handed to another card on 2026-11-28, and Qwen2.5-1.5B to Granite was not started. Phi-3.5-mini to Qwen2.5-3B does not fit in 16 GiB for training (out of memory at both batch sizes, before any step).
+
+**Cost.** One mapper at the full M2b-S step counts took 3.6 to 4.0 hours for the Qwen and Granite pairs, about 5.4 with Phi-3.5 as sender (M2b-S), plus 7 to 10 minutes to measure; 8 to 13 GiB of GPU memory at the peak. Half the steps (2.6 hours) lost an estimated 0.026 F1 against the registered checkpoint, with an interval of [−0.064, +0.011] that crossed the −0.05 margin set in advance, so the full step counts were used after the first run.
+
+What changed in the code:
+
+- **`runtime/latent_pairs/`** (new): `plan.py` (the recipe, the batch, which pairs cannot be trained here), `run.py` (trains and measures pairs one after another, resumable, with a GPU-hour budget, one small-batch retry after out-of-memory and the recipe decision before the second pair), `evaluate.py` (measures a new checkpoint with `latent_compare`'s latent phase, unchanged), `report.py` (the L5 table and verdicts; a pair gets a verdict only from the result recorded for its checkpoint file).
+- **`runtime/latent_transfer/train.py`**: the process is capped at 92% of the card and releases torch's cache after sigma calibration, which now holds one batch at a time. Under WSL an allocation past the card's memory does not fail, it spills into host memory and every step runs 2 to 10 times slower with no error; the first two starts of run 1 were lost to that. The log has the reserve with each step line and the peak with each evaluation. A loss that is not a number stops the run.
+- **`runtime/latent_transfer/data.py`, `pair.py`**: the answer's end marker is the receiver's own end token when it has no `<|im_end|>` (`data.end_marker`); checkpoints are moved into place. No recorded number changes: Qwen and SmolLM2 receivers stop at the same tokens as before.
+- **`runtime/latent_compare/models.py`**: four new pairs in `MAPPERS`. The regenerated latent table has 51 of 64 cells at "no mapper yet". The Phi-3.5 to Qwen2.5-1.5B cell keeps the registered M2b-S checkpoint.
+
+For the next owner:
+
+- **To finish the batch** (needs the GPU lock, and Ruslan's word after the pause): on the GPU machine, `~/l5-mappers/l5batch.sh 3`, which runs `python -m latent_pairs.run --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro` from `~/l5-mappers/code` (sync it from the branch's `runtime/` first). It skips what is measured or failed and trains Qwen2.5-1.5B to Phi-3.5 from zero, about 6 hours. About 18.9 of the 24 budget hours are used, so the last pair needs `--budget-hours` raised, which is a decision, not a default. Then `python -m latent_pairs.report …` for the table, add the checkpoint ids to `MAPPERS`, and extend the L5 record.
+- **The pairs with a receiver that is not Qwen are the open question.** They read the M2b document, a ChatML user turn, as plain text (ADR-19). If they pass, fine; if they fail, the first thing to try is the receiver's own chat template in the mapper path, which changes `latent_compare` and every mapper number, so it is a card of its own.
+- **The other 12 trainable pairs** cost about 4 hours each without Phi-3.5 and about 5.5 with it; Phi-3.5 with Granite may not fit and Qwen2.5-3B to Phi-3.5 is not expected to. The 36 pairs with Mistral-7B or a vLLM-only model cannot be trained on this machine.
+- **Run heavy test suites when no training runs.** A training step is bound by one CPU core, and the Node or browser suites on the Windows side roughly double the step time.
+- A checkpoint id names the pair, the settings and the dev score, not the weights. Tie a result to the checkpoint file's SHA-256, as `latent_pairs.run` does.
+- Checkpoints and per-item results stay on the GPU machine under `~/l5-mappers/`. Nothing but aggregates is in Git.
+
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 
 Branch `claude/t1-mapper-hub-a864f6`. [mapper-hub.md](mapper-hub.md) is the design: every model gets an encoder into a shared space and a decoder out of it, so a library of N models needs 2N parts where direct mappers need N × (N − 1). The eval and its pass rule are in [evals.md](evals.md) under T1a, fixed before any run. No GPU was used and no model was downloaded.

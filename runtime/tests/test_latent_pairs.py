@@ -462,7 +462,7 @@ class RunTest(Folders):
             handle.write("the first attempt's stage 1")
         with open(os.path.join(folder, "log.jsonl"), "w", encoding="utf-8") as handle:
             handle.write(json.dumps({"event": "start"}) + "\n")
-        run.save_status(folder, {"state": "training", "smallBatches": False, "trainSeconds": 50.0})
+        run.save_status(folder, {"state": "training", "smallBatches": False, "trainSeconds": 50.0, "launch": {"offset": 0}})
         runner = Runner()
         self.go(runner, pairs=[SAME])
         first = runner.calls[0]
@@ -510,6 +510,33 @@ class RunTest(Folders):
             self.assertNotIn("retry", status)                                 # and no retry started
             self.assertFalse(os.path.exists(os.path.join(folder, "attempt1")))
         self.assertIn("out of memory", run.launch_output(folder, {}).lower())   # with no launch on record: the whole tail
+
+    def test_r4_3_with_no_launch_on_record_an_out_of_memory_line_starts_nothing(self):
+        # A status written before launches were noted: the old error cannot be told from a new one.
+        folder = self.folder(SAME)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "train.out"), "w", encoding="utf-8") as handle:
+            handle.write("torch.OutOfMemoryError: CUDA out of memory.\nresumed, step 100\n")
+        with open(os.path.join(folder, "log.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"event": "start"}) + "\n")
+        for small in (False, True):
+            status = {"state": "training", "smallBatches": small}
+            self.assertIsNone(run.replay(folder, status))
+            self.assertNotIn("retry", status)
+        self.assertFalse(os.path.exists(os.path.join(folder, "attempt1")))
+
+    def test_r4_6_the_alignment_rule_is_part_of_what_a_stage_1_checkpoint_was_made_with(self):
+        from latent_transfer.align import ALIGNMENT_RULE
+        made = run.stage1_settings(plan.recipe())
+        self.assertEqual(made["alignment"], ALIGNMENT_RULE)
+        folder = self.folder(SAME)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "stage1.pt"), "w", encoding="utf-8") as handle:
+            handle.write("stage 1 trained under another alignment rule")
+        run.save_status(folder, {"state": "training", "stage1Settings": {**made, "alignment": ALIGNMENT_RULE + 1}})
+        runner = Runner()
+        self.go(runner, pairs=[SAME])
+        self.assertNotIn("--resume", runner.calls[0])
 
     def test_r3_3_each_training_launch_notes_where_its_output_begins(self):
         offsets = []
