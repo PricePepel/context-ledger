@@ -23,7 +23,6 @@ class QualityTest(unittest.TestCase):
         small = {f"main-{i:03}": {"text": 0.5, "t2t:qwen7": 0.2, "t2t:llama8": 0.3, "t2t:mistral7": 0.4}
                  for i in range(40)}
         small["long-000"] = {"text": 0.0}
-        small["main-000"]["t2t:qwen7"] = {"error": "boom"}
         self.receives = {"qwen1.5": {"results": {
             item: {arm: (value if isinstance(value, dict) else {"f1": value}) for arm, value in arms.items()}
             for item, arms in small.items()}},
@@ -35,7 +34,13 @@ class QualityTest(unittest.TestCase):
         self.assertTrue(result["q1Pass"])
         self.assertAlmostEqual(result["q1"]["qwen7"]["diff"], 0.4)
         self.assertFalse(result["q2Pass"])
-        self.assertEqual(result["q2"]["qwen7"]["n"], 39)   # the errored summary is not scored as 0
+        self.assertEqual(result["q2"]["qwen7"]["n"], 40)
+
+    def test_an_errored_summary_is_not_scored_as_zero_and_leaves_coverage_partial(self):
+        self.receives["qwen1.5"]["results"]["main-000"]["t2t:qwen7"] = {"error": "boom"}
+        result = analysis.quality(self.receives)
+        self.assertEqual(result["partial"]["q2:qwen7"]["n"], 39)
+        self.assertIsNone(result["q2Pass"])
 
     def test_q2_is_incomplete_when_a_planned_reader_has_no_summaries(self):
         # Codex round 1, finding 4: missing summary data read as a Q2 failure.
@@ -65,6 +70,24 @@ class QualityTest(unittest.TestCase):
         self.assertEqual(result["q2"], {})
         self.assertIsNone(result["q2Pass"])
         self.assertIsNone(result["q1Pass"])         # no bigger reader shares an item either
+
+    def test_one_surviving_item_cannot_decide_a_check(self):
+        # Codex round 3, finding 1: a single paired item with a positive delta passed Q2.
+        small = self.receives["qwen1.5"]["results"]
+        for i, record in enumerate(small.values()):
+            if i:
+                record.pop("t2t:qwen7", None)
+        small["main-001"]["t2t:qwen7"] = {"f1": 0.99}
+        result = analysis.quality(self.receives)
+        self.assertNotIn("qwen7", result["q2"])
+        self.assertIn("q2:qwen7", result["partial"])
+        self.assertIsNone(result["q2Pass"])
+
+    def test_a_losing_reader_beside_missing_readers_leaves_q1_incomplete(self):
+        self.receives["qwen7"] = receive({f"main-{i:03}": {"text": 0.1} for i in range(40)})
+        result = analysis.quality(self.receives)
+        self.assertIsNone(result["q1Pass"])
+        self.assertEqual(result["q1Lacking"], ["llama8", "mistral7", "qwen14"])
 
     def test_q1_without_any_bigger_reader_is_incomplete(self):
         del self.receives["qwen7"]
@@ -154,17 +177,46 @@ class ProvenanceTest(unittest.TestCase):
 class VerdictTest(unittest.TestCase):
     def test_the_rule_table(self):
         self.assertTrue(analysis.verdict(False, True, True, True, True).startswith("do not build: the read-once"))
-        self.assertTrue(analysis.verdict(True, True, True, False, True).startswith("do not build: on this task"))
+        self.assertTrue(analysis.verdict(True, True, True, False, True).startswith("do not build: no bigger reader showed an improvement"))
         self.assertTrue(analysis.verdict(True, True, True, True, True).startswith("build"))
         self.assertEqual(analysis.verdict(True, True, True, True, False),
-                         "do not build yet: a bigger reader reads better, but the tested 40-word summaries hand "
-                         "over less than the small model reading the passage; whether a trained mapper would "
-                         "carry the gain is unmeasured")
+                         "do not build yet: a bigger reader read better under the preset rule, but no tested "
+                         "40-word summary showed an improvement over the small model reading the passage; whether "
+                         "a trained mapper would carry the gain is unmeasured")
+
+    def test_a_positive_estimate_whose_interval_crosses_zero_fails_without_claiming_a_loss(self):
+        # Codex round 3, finding 3.
+        self.assertFalse(analysis.above_zero({"diff": 0.05, "low": -0.01, "high": 0.11}))
+        self.assertNotIn("less", analysis.verdict(True, True, True, True, False))
+        self.assertNotIn("adds nothing", analysis.verdict(True, True, True, False, False))
 
     def test_build_needs_the_passing_summary_to_come_from_the_streamed_model(self):
         # Codex round 2, finding 3.
         self.assertTrue(analysis.verdict(True, True, True, True, True, summary_from_streamed=False)
-                        .startswith("rule table row 3 (build), but the passing summary came from another model"))
+                        .startswith("rule table row 3 (build), but the passing summary came from another checkpoint"))
+        self.assertTrue(analysis.verdict(True, True, True, True, True, summary_from_streamed=None)
+                        .startswith("rule table row 3 (build), unverified"))
+
+
+class SummarySourceTest(unittest.TestCase):
+    # Codex round 3, finding 2: the build gate matched a model name, not the checkpoint.
+    streamed = {"model": "mistralai/Mistral-7B-Instruct-v0.3", "checkpoint": "c170"}
+
+    def test_the_same_checkpoint_counts_as_the_streamed_reader(self):
+        small = {"summaryCheckpoints": {"mistral7": "c170"}}
+        self.assertTrue(analysis.summary_source(small, ["mistral7"], self.streamed))
+
+    def test_another_revision_of_the_same_model_does_not(self):
+        small = {"summaryCheckpoints": {"mistral7": "other"}}
+        self.assertFalse(analysis.summary_source(small, ["mistral7"], self.streamed))
+
+    def test_another_model_does_not(self):
+        self.assertFalse(analysis.summary_source({}, ["qwen7"], self.streamed))
+
+    def test_legacy_files_without_checkpoints_are_unverified(self):
+        self.assertIsNone(analysis.summary_source({}, ["mistral7"], self.streamed))
+        self.assertIsNone(analysis.summary_source({"summaryCheckpoints": {"mistral7": "c170"}}, ["mistral7"],
+                                                  {**self.streamed, "checkpoint": None}))
 
     def test_a_failed_move_is_outside_the_table_and_missing_files_are_incomplete(self):
         # Review finding 2: S3 failing used to read as "only a mapper could carry it", and a

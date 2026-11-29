@@ -55,6 +55,20 @@ def above_zero(result):
     return bool(result) and result["low"] > 0
 
 
+def decide(comparisons, planned, items):
+    """One check over planned readers: (pass, complete comparisons, readers without full coverage).
+
+    A comparison counts only when it covers every planned item: one surviving item could
+    otherwise decide the check (Codex round 3). The check passes when a complete comparison
+    clears zero, fails when every planned reader has one and none does, and is otherwise None.
+    """
+    complete = {key: r for key, r in comparisons.items() if r is not None and r["n"] == items}
+    lacking = [key for key in planned if key not in complete]
+    if any(above_zero(r) for r in complete.values()):
+        return True, complete, lacking
+    return (None if lacking else False), complete, lacking
+
+
 def quality(receives):
     """receives: {model key: receive file data}. Q1: each bigger reader's own text vs the small
     model's own text. Q2: each bigger reader's summary read by the small model vs the small text."""
@@ -62,23 +76,17 @@ def quality(receives):
     small_text = arm_f1(small, "text")
     if not small_text:
         raise ValueError(f"{SMALL} has no main-set text answers to compare with.")
-    q1, q2 = {}, {}
-    for key in BIG_READERS:
-        if key in receives:
-            result = paired(arm_f1(receives[key], "text"), small_text)
-            if result is not None:          # no items in common is no measurement (Codex round 2)
-                q1[key] = result
-    for key in Q2_READERS:
-        result = paired(arm_f1(small, f"t2t:{key}"), small_text)
-        if result is not None:
-            q2[key] = result
-    missing = [key for key in Q2_READERS if key not in q2]
-    q2_passing = sorted(key for key, r in q2.items() if above_zero(r))
-    # A reader without a paired measurement is not a failure: with none passing, Q2 is incomplete.
-    q2_pass = True if q2_passing else (None if missing else False)
-    q1_pass = True if any(above_zero(r) for r in q1.values()) else (False if q1 else None)
-    return {"smallTextF1": round(mean(small_text.values()), 4), "items": len(small_text),
-            "q1": q1, "q2": q2, "q2Missing": missing, "q2Passing": q2_passing,
+    items = len(small_text)
+    # No items in common gives None (Codex round 2); partial coverage is reported, not decided on.
+    q1_all = {key: paired(arm_f1(receives[key], "text"), small_text) for key in BIG_READERS if key in receives}
+    q2_all = {key: paired(arm_f1(small, f"t2t:{key}"), small_text) for key in Q2_READERS}
+    q1_pass, q1, q1_lacking = decide(q1_all, BIG_READERS, items)
+    q2_pass, q2, q2_lacking = decide(q2_all, Q2_READERS, items)
+    partial = {f"{check}:{key}": r for check, found in (("q1", q1_all), ("q2", q2_all))
+               for key, r in found.items() if r is not None and r["n"] != items}
+    return {"smallTextF1": round(mean(small_text.values()), 4), "items": items,
+            "q1": q1, "q2": q2, "partial": partial, "q1Lacking": q1_lacking, "q2Missing": q2_lacking,
+            "q2Passing": sorted(key for key, r in q2.items() if above_zero(r)),
             "q1Pass": q1_pass, "q2Pass": q2_pass}
 
 
@@ -139,24 +147,29 @@ def mapper_cost(resident, streamed):
 def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=True):
     """The rule table fixed before the run. None for a check means it has no measurement.
 
-    summary_from_streamed: whether a passing Q2 summary came from the streamed checkpoint. The
-    build row claims a streamed reader's summary helps, which a summary from another model does
-    not show (Codex round 2)."""
+    summary_from_streamed: whether a passing Q2 summary is known to come from the streamed
+    checkpoint (True), known not to (False), or its checkpoint is not recorded (None). The build
+    row claims a streamed reader's summary helps, which only the first shows (Codex rounds 2, 3).
+    A failed check means no tested arm cleared the preset rule, not that it lost (round 3)."""
     if None in (s1, s2_pass, s3, q1, q2):
         return "incomplete: a check has no measurement"
     if not (s1 and s2_pass):
         return "do not build: the read-once step is not affordable or not exact"
     if not q1:
-        return "do not build: on this task a bigger reader adds nothing a small reader lacks"
+        return "do not build: no bigger reader showed an improvement over the small reader under the preset rule"
     if not s3:
         return "outside the rule table: the cache did not survive the move (S3 fails)"
+    if q2 and summary_from_streamed is None:
+        return ("rule table row 3 (build), unverified: the passing summary's checkpoint is not recorded, so it "
+                "is not known to come from the streamed checkpoint")
     if q2 and not summary_from_streamed:
-        return ("rule table row 3 (build), but the passing summary came from another model than the streamed "
-                "checkpoint: run the streamed reader's own summaries before building")
+        return ("rule table row 3 (build), but the passing summary came from another checkpoint than the "
+                "streamed one: run the streamed reader's own summaries before building")
     if q2:
         return "build: a streamed reader writing a summary helps small models"
-    return ("do not build yet: a bigger reader reads better, but the tested 40-word summaries hand over less "
-            "than the small model reading the passage; whether a trained mapper would carry the gain is unmeasured")
+    return ("do not build yet: a bigger reader read better under the preset rule, but no tested 40-word "
+            "summary showed an improvement over the small model reading the passage; whether a trained mapper "
+            "would carry the gain is unmeasured")
 
 
 def run_label(run):
@@ -191,6 +204,26 @@ def check_runs(runs):
             "files": sorted(runs)}
 
 
+def summary_source(small, passing, provenance):
+    """Whether a passing summary is known to come from the streamed checkpoint.
+
+    A receive file may record each sender's checkpoint as `summaryCheckpoints: {key: id}`; L2's
+    files do not. True when a passing sender of the streamed model has the streamed checkpoint,
+    False when every passing sender is known to differ, None when that cannot be told."""
+    if not passing:
+        return None
+    recorded = small.get("summaryCheckpoints") or {}
+    streamed = provenance.get("checkpoint")
+    known = []
+    for key in passing:
+        same_model = MODELS.get(key, {}).get("id") == provenance.get("model")
+        checkpoint = recorded.get(key)
+        if same_model and streamed is not None and checkpoint == streamed:
+            return True
+        known.append(not same_model or (checkpoint is not None and streamed is not None))
+    return False if all(known) else None
+
+
 def report(out, l2):
     receives = {}
     for name in os.listdir(os.path.join(l2, "receive")):
@@ -214,8 +247,8 @@ def report(out, l2):
             rates = {key: stream_rate(timings["resident"], t) for key, t in timings.items() if key != "resident"}
             result["secondsPerGiBStreamed"] = {key: round(rate, 4) for key, rate in rates.items() if rate is not None}
     exact, provenance = result.get("exact", {}), result["provenance"] or {}
-    streamed_keys = {key for key, spec in MODELS.items() if spec["id"] == provenance.get("model")}
-    from_streamed = bool(streamed_keys & set(result["quality"]["q2Passing"]))
+    from_streamed = summary_source(receives[SMALL], result["quality"]["q2Passing"], provenance)
+    result["summaryFromStreamed"] = from_streamed
     result["verdict"] = verdict(exact.get("s1Pass"), result.get("s2", {}).get("pass"), exact.get("s3Pass"),
                                 result["quality"]["q1Pass"], result["quality"]["q2Pass"], from_streamed)
     return result

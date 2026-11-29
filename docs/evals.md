@@ -6997,7 +6997,7 @@ One run of `runtime/layer_stream/measure.py`, one process per phase. `python -m 
 
 **Verdict: do not build layer streaming into the runtime yet.** This is the fourth row of the rule table fixed above: S1, S2, S3 and Q1 pass, and Q2 fails.
 
-- Streaming is exact, and reading a 7B model this way is affordable.
+- Streaming gave the same next-token argmax and greedy answers as the resident run on 10 short prompts, and reading a 7B model this way is affordable.
 - A bigger reader does read better than Qwen2.5-1.5B. But the 40-word summaries tested, from Mistral-7B, Llama-3.1-8B and Qwen2.5-7B, hand over less than the small model gets by reading the passage itself.
 - The rule row's reason, that only a trained big-to-small mapper could carry the gain, is not shown by these results. Other hand-offs were not tested, and whether a trained mapper would carry the gain is unmeasured (Codex round 1, finding 5).
 - The one reader this venv can stream, Mistral-7B, reads worse than the small model.
@@ -7006,7 +7006,7 @@ The streamer stays as measurement code.
 
 | Check | Result | Measured |
 | --- | --- | --- |
-| S1 Streaming is exact | **Pass** | 10 of 10 items: the same argmax at every prompt position and the same greedy answer, with half the layers streamed from host memory against all resident. Both runs use this card's loader, so S1 shows that streaming changes nothing; it does not compare the loader with `from_pretrained` (see the review below) |
+| S1 Streaming is exact | **Pass** | 10 of 10 items: the same argmax at every prompt position and the same greedy answer, with half the layers streamed from host memory against all resident. Both runs use this card's loader, so S1 shows that streaming gave the same argmax and greedy tokens on these 10 short prompts, not that every logit is equal; it does not compare the loader with `from_pretrained` (see the review below) |
 | S2 Read-once is affordable | **Pass** | 0.75 s per 1,000 tokens at 2,048 tokens with half the layers streamed from host memory (limit 5 s); 1.71 s from disk |
 | S3 The reading can be handed over | **Pass** | 10 of 10. The cache of the passage prefix was moved to host memory, serialized and loaded back. The answer continued from it equals the answer from the same cache not moved, and both equal the uninterrupted answer (in the resident run too). Mean prefix 152.5 tokens, 20.0 MB serialized. S1 and S3 ran on SQuAD prompts of a few hundred tokens, not on the 2,048-token timing passages, and S3 hands the cache back to the same reader, not to another model |
 | Q1 A bigger reader reads better | **Pass** | Over Qwen2.5-1.5B (0.706): Qwen2.5-7B +0.157 F1 [+0.112, +0.203], Llama-3.1-8B +0.125 [+0.073, +0.175], Qwen2.5-14B +0.096 [+0.044, +0.149]. Mistral-7B −0.195 [−0.247, −0.143] |
@@ -7113,3 +7113,12 @@ Codex reported no high findings, 4 medium and 2 low, and confirmed the six round
 4. **Medium: the mapper estimate was not an upper bound.** The 13.8 GPU hours are now labelled a scenario estimate, with the assumptions that would lower it and those that would raise it, in both the code and this record.
 5. **Low: exactness was claimed beyond its scope.** The KV paragraph and the handoff now limit S1 and S3 to 10 short host-streamed prompts with one continuation each. Reusing one cache for many questions is named as untested.
 6. **Low: the report does not reproduce every figure.** The opening line now names what `report` reproduces, and where the rest comes from.
+
+#### Codex review, round 3 (2026-11-29, at 2038743)
+
+Codex reported no high findings, 3 medium and 1 low, and confirmed the round-2 fixes. None changes the verdict of this run. Findings 1 to 3 tighten round 2's fixes to its findings 1, 3 and 5, in the same functions, so no `scripts/check.mjs` rule applies.
+
+1. **Medium: one surviving item could decide Q1 or Q2.** A comparison now counts only when it covers every planned item (the 200 items Qwen2.5-1.5B answered). Partial comparisons are reported under `partial` and decide nothing. A check fails only when every planned reader has a complete comparison and none clears zero; otherwise it is incomplete. Tests: `test_one_surviving_item_cannot_decide_a_check` and `test_a_losing_reader_beside_missing_readers_leaves_q1_incomplete`. In this run every comparison covers all 200 items.
+2. **Medium: the build gate matched a model name, not a checkpoint.** `summary_source` now accepts a summary only when its recorded checkpoint equals the streamed checkpoint. A different revision counts as another source. A summary whose checkpoint is not recorded, as in L2's files, makes a build verdict "unverified". Tests are in `SummarySourceTest`, covering matching, other revision, other model and legacy files.
+3. **Medium: a failed check was worded as a loss.** The generated verdicts now say that no tested arm showed an improvement under the preset rule, rather than that the summaries hand over less or that a bigger reader adds nothing. The stronger statement stays in the results table, where all three Q2 intervals are below zero. Test: `test_a_positive_estimate_whose_interval_crosses_zero_fails_without_claiming_a_loss`.
+4. **Low: exactness wording implied equal logits.** The results and the handoff now say the same argmax and greedy tokens on 10 short prompts. The pre-run rule text is unchanged.
