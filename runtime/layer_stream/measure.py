@@ -52,7 +52,9 @@ def open_reader(args):
     start = time.perf_counter()
     reader = StreamedModel(args.model, resident_layers=resident, source="cpu" if args.mode == "resident" else args.mode)
     torch.cuda.synchronize()
-    return reader, {"model": args.model, "mode": args.mode, "layers": layers, "residentLayers": resident,
+    # The snapshot is the checkpoint's identity: the report refuses to combine runs that differ.
+    return reader, {"model": args.model, "checkpoint": os.path.basename(reader.directory), "mode": args.mode,
+                    "layers": layers, "residentLayers": resident,
                     "streamedLayers": layers - resident, "pinned": reader.pinned,
                     "loadSeconds": round(time.perf_counter() - start, 2),
                     "residentGiB": round(reader.resident_bytes() / 2 ** 30, 3),

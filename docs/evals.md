@@ -6995,7 +6995,14 @@ Not covered: generation by a streamed model beyond one decode step (it is the kn
 
 One run of `runtime/layer_stream/measure.py`, one process per phase. `python -m layer_stream.measure report --out ~/t4/run1` reproduces every figure below. Per-item files stay in `~/t4/run1/` on the GPU machine; only aggregates are committed. The `accelerate` comparison was not run (see the end of this section).
 
-**Verdict: do not build layer streaming into the runtime yet.** This is the fourth row of the rule table fixed above: S1, S2, S3 and Q1 pass, and Q2 fails. Streaming is exact and the reading is affordable. A bigger reader does read better than Qwen2.5-1.5B, but its text summary hands over less than the small model gets by reading the passage itself. Only a trained big-to-small mapper could carry the gain. The one reader this venv can stream, Mistral-7B, reads worse than the small model. The streamer stays as measurement code.
+**Verdict: do not build layer streaming into the runtime yet.** This is the fourth row of the rule table fixed above: S1, S2, S3 and Q1 pass, and Q2 fails.
+
+- Streaming is exact, and reading a 7B model this way is affordable.
+- A bigger reader does read better than Qwen2.5-1.5B. But the 40-word summaries tested, from Mistral-7B, Llama-3.1-8B and Qwen2.5-7B, hand over less than the small model gets by reading the passage itself.
+- The rule row's reason, that only a trained big-to-small mapper could carry the gain, is not shown by these results. Other hand-offs were not tested, and whether a trained mapper would carry the gain is unmeasured (Codex round 1, finding 5).
+- The one reader this venv can stream, Mistral-7B, reads worse than the small model.
+
+The streamer stays as measurement code.
 
 | Check | Result | Measured |
 | --- | --- | --- |
@@ -7003,7 +7010,7 @@ One run of `runtime/layer_stream/measure.py`, one process per phase. `python -m 
 | S2 Read-once is affordable | **Pass** | 0.75 s per 1,000 tokens at 2,048 tokens with half the layers streamed from host memory (limit 5 s); 1.71 s from disk |
 | S3 The reading can be handed over | **Pass** | 10 of 10. The cache of the passage prefix was moved to host memory, serialized and loaded back. The answer continued from it equals the answer from the same cache not moved, and both equal the uninterrupted answer (in the resident run too). Mean prefix 152.5 tokens, 20.0 MB serialized. S1 and S3 ran on SQuAD prompts of a few hundred tokens, not on the 2,048-token timing passages, and S3 hands the cache back to the same reader, not to another model |
 | Q1 A bigger reader reads better | **Pass** | Over Qwen2.5-1.5B (0.706): Qwen2.5-7B +0.157 F1 [+0.112, +0.203], Llama-3.1-8B +0.125 [+0.073, +0.175], Qwen2.5-14B +0.096 [+0.044, +0.149]. Mistral-7B −0.195 [−0.247, −0.143] |
-| Q2 A training-free hand-off keeps the gain | **Fail** | Every bigger reader's summary, read by Qwen2.5-1.5B, scores below Qwen2.5-1.5B reading the passage: Mistral-7B −0.221 [−0.285, −0.157], Llama-3.1-8B −0.280 [−0.341, −0.218], Qwen2.5-7B −0.322 [−0.384, −0.260] |
+| Q2 A training-free hand-off keeps the gain | **Fail** | Each of the three readers whose summaries were measured (Qwen2.5-14B ran `text` only, as planned, so it has no Q2 row): its summary, read by Qwen2.5-1.5B, scores below Qwen2.5-1.5B reading the passage: Mistral-7B −0.221 [−0.285, −0.157], Llama-3.1-8B −0.280 [−0.341, −0.218], Qwen2.5-7B −0.322 [−0.384, −0.260] |
 
 #### Prefill of Mistral-7B v0.3 (bf16, 32 layers, 13.5 GiB), warm, median of 3
 
@@ -7035,7 +7042,7 @@ The extrapolation for 2,048 tokens uses three rates: compute of about 0.053 s pe
 | 32B | about 61 GiB | 10 GiB host + 39 GiB disk | about 21 s | about 10 | about 18 s | no |
 | 70B | about 131 GiB | 10 GiB host + 109 GiB disk | about 55 s | about 27 | about 48 s | no |
 
-A 14B model would still pass S2; a 32B model would not. At 4-bit a 14B (9.3 GiB, about 0.63 GiB per billion parameters) fits resident through vLLM, so with 12 GiB of weights on the GPU streaming is only needed for readers beyond about 20B at 4-bit. In this venv torch cannot load the 4-bit checkpoints at all (L2), and the disk has no room for a bf16 model over 7B.
+These rows are a conditional projection, not measurements. S2 is measured for the 7B only and stays unmeasured for 14B and above. If the rates above held, a 14B model would come in under S2's limit and a 32B model would not. But the disk rate may come from reads that Windows had cached for the WSL disk file, which would make the true disk cost higher (Codex round 1, finding 6). At 4-bit a 14B (9.3 GiB, about 0.63 GiB per billion parameters) fits resident through vLLM, so with 12 GiB of weights on the GPU streaming is only needed for readers beyond about 20B at 4-bit. In this venv torch cannot load the 4-bit checkpoints at all (L2), and the disk has no room for a bf16 model over 7B.
 
 **A bigger reader is not automatically better on this set.** Qwen2.5-14B-AWQ scores 0.803 F1, below Qwen2.5-7B-AWQ at 0.863. Both ran through vLLM on the same prompts and items, one run each.
 
@@ -7051,7 +7058,7 @@ Each step then adds one streamed sender prefill, as measured with half of Mistra
 
 It is an upper estimate. The 3.8B sender's own prefill inside M2b-S's step time is not subtracted, and batching more passages per streamed pass would spread the cost of the weight stream. Memory is the other reason streaming matters here. With the 7B sender resident (13.5 GiB), there is no room for the receiver and the mapper's backward pass (M2b-S). With half of it streamed, a lone 2,048-token prefill peaks at 7.9 GiB, which leaves about 8 GiB. Whether the receiver, the mapper and its optimizer fit in that was not measured. The estimate also keeps M2b-S's mapper cost per step, although a 7B sender's wider states (4,096 against 3,072) would make the mapper's reading of them somewhat dearer.
 
-No pair worth training can be loaded yet. The best reader here, Qwen2.5-7B, is a 4-bit AWQ checkpoint that torch cannot load in this venv. Loading it needs either `gptqmodel` (a new dependency, so an ADR) or a 15 GB bf16 download, which the disk cannot take now. Mistral-7B does load, but in this prompt format it reads 0.195 F1 worse than the receiver, so its cache has no reading advantage to hand over on this task.
+No pair worth training can be loaded yet. The best reader here, Qwen2.5-7B, is a 4-bit AWQ checkpoint that torch cannot load in this venv. Loading it needs either `gptqmodel` (a new dependency, so an ADR) or a 15 GB bf16 download, which the disk cannot take now. Mistral-7B does load, but in this prompt format its own answers score 0.195 F1 below the receiver's. Whether its cache carries more than its answers show was not measured.
 
 #### Not run, and why
 
@@ -7079,3 +7086,19 @@ Codex could not review: its read-only run stopped at once on its usage limit (it
   - The disk cost at 512 tokens (about 21× resident) is added.
 - **Not fixed, needs the GPU:** comparing the resident loader's logits with `AutoModelForCausalLM.from_pretrained` on one or two items. It goes with the open `accelerate` comparison.
 - **Repeats:** the findings concern code new in this card. A search of this log for the same API misuses (a cache grown in place before it was measured, a missing input read as a failure) found no earlier entry, so none is a repeat.
+
+#### Codex review, round 1 (2026-11-29, at 8188cb9)
+
+Codex reviewed read-only at 8188cb9 and reported 6 medium findings and no high ones. Each finding concerns code or text new in this card. A search of this log for the same misuses (pairing by `zip` without a length check, a verdict built from files trusted by their names) found no earlier entry, so none is a repeat.
+
+1. **Pairing by `zip()` dropped extra rows.** `exactness` paired the two exact files with `zip()`, which drops the longer file's extra rows, so a partial run could pass S1 and S3. It now requires the same 10 unique item IDs, in the same order, in both files. Test: `test_partial_or_repeated_runs_are_refused`.
+2. **S3 accepted a moved cache that agreed with a wrong continuation.** S3 passed when the moved cache and the unmoved split agreed, even if both differed from the uninterrupted answer. It now requires moved = split = whole. Test: `test_a_moved_cache_that_agrees_with_a_wrong_split_fails_s3`. The measured run still passes: 10 of 10.
+3. **The report trusted file names.** Runs from different checkpoints or configurations could be combined.
+   - Every run now records its checkpoint (the snapshot directory) next to the model, source and streamed layer count.
+   - `check_runs` refuses a file whose name does not match its contents, and refuses files that mix models or checkpoints. Tests are in `ProvenanceTest`.
+   - The six files of this run predate the field, so the report says `checkpointRecorded: false` and does not guess. They do match on model and on run labels. `checkpoint_dir` loads only a cache holding exactly one snapshot, and the cache holds one, `c170c708c41dac9275d15a8fff4eca08d52bab71`.
+4. **Missing summary data counted as a Q2 failure.** Q2 now runs over the three readers that L2 summarized. If none of them passes and one has no data, Q2 is incomplete rather than failed. Qwen2.5-14B ran `text` only, as planned, and has no Q2 row. Tests: `test_q2_is_incomplete_when_a_planned_reader_has_no_summaries` and `test_qwen14_has_no_q2_row_because_it_ran_text_only`. The record now says "each of the three readers measured" instead of "every bigger reader".
+5. **The results claimed more than they show.** They cannot show that only a trained mapper would carry the gain. The verdict paragraph, and `analysis.verdict()`, now say the tested 40-word summaries lose and that whether a mapper would carry the gain is unmeasured. The test strings check the new prefix, which stays "do not build yet". The pre-run rule table is unchanged. The line on Mistral-7B's cache was narrowed in the same way.
+6. **The 14B S2 pass was an extrapolation.** The larger-reader table is now a conditional projection, S2 stays unmeasured for 14B and above, and the possible host-cached disk reads are named.
+
+Findings 5 and 6 changed wording only; no number changed. The handoff summary uses the same wording.

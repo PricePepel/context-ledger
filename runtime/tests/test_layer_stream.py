@@ -20,7 +20,8 @@ def receive(rows):
 
 class QualityTest(unittest.TestCase):
     def setUp(self):
-        small = {f"main-{i:03}": {"text": 0.5, "t2t:qwen7": 0.2} for i in range(40)}
+        small = {f"main-{i:03}": {"text": 0.5, "t2t:qwen7": 0.2, "t2t:llama8": 0.3, "t2t:mistral7": 0.4}
+                 for i in range(40)}
         small["long-000"] = {"text": 0.0}
         small["main-000"]["t2t:qwen7"] = {"error": "boom"}
         self.receives = {"qwen1.5": {"results": {
@@ -36,16 +37,34 @@ class QualityTest(unittest.TestCase):
         self.assertFalse(result["q2Pass"])
         self.assertEqual(result["q2"]["qwen7"]["n"], 39)   # the errored summary is not scored as 0
 
+    def test_q2_is_incomplete_when_a_planned_reader_has_no_summaries(self):
+        # Codex round 1, finding 4: missing summary data read as a Q2 failure.
+        for record in self.receives["qwen1.5"]["results"].values():
+            record.pop("t2t:llama8", None)
+        result = analysis.quality(self.receives)
+        self.assertIsNone(result["q2Pass"])
+        self.assertEqual(result["q2Missing"], ["llama8"])
+        self.assertTrue(analysis.verdict(True, True, True, True, result["q2Pass"]).startswith("incomplete"))
+
+    def test_qwen14_has_no_q2_row_because_it_ran_text_only(self):
+        self.receives["qwen14"] = receive({f"main-{i:03}": {"text": 0.8} for i in range(40)})
+        result = analysis.quality(self.receives)
+        self.assertIn("qwen14", result["q1"])
+        self.assertNotIn("qwen14", result["q2"])
+        self.assertFalse(result["q2Pass"])
+
     def test_a_tie_does_not_pass(self):
         self.receives["qwen7"] = receive({f"main-{i:03}": {"text": 0.5} for i in range(40)})
         self.assertFalse(analysis.quality(self.receives)["q1Pass"])
 
 
 class ExactnessTest(unittest.TestCase):
-    def rows(self, **change):
-        base = {"id": "main-000", "argmax": [1, 2, 3], "whole": [5], "split": [5], "moved": [5],
-                "kvSerializedBytes": 10, "prefixTokens": 4}
-        return {"items": [{**base, **change}]}
+    def rows(self, count=analysis.EXACT_ITEMS, **change):
+        base = {"argmax": [1, 2, 3], "whole": [5], "split": [5], "moved": [5], "kvSerializedBytes": 10,
+                "prefixTokens": 4}
+        items = [{**base, "id": f"main-{i:03}"} for i in range(count)]
+        items[0].update(change)
+        return {"items": items}
 
     def test_identical_runs_pass_s1_and_s3(self):
         result = analysis.exactness(self.rows(), self.rows())
@@ -60,7 +79,50 @@ class ExactnessTest(unittest.TestCase):
 
     def test_different_items_are_refused(self):
         with self.assertRaises(ValueError):
-            analysis.exactness(self.rows(), self.rows(id="main-001"))
+            analysis.exactness(self.rows(), self.rows(id="main-900"))
+
+    def test_partial_or_repeated_runs_are_refused(self):
+        # Codex round 1, finding 1: zip() dropped the longer file's extra rows.
+        with self.assertRaises(ValueError):
+            analysis.exactness(self.rows(), self.rows(count=analysis.EXACT_ITEMS + 1))
+        with self.assertRaises(ValueError):
+            analysis.exactness(self.rows(count=3), self.rows(count=3))
+        with self.assertRaises(ValueError):
+            analysis.exactness(self.rows(id="main-001"), self.rows(id="main-001"))
+
+    def test_a_moved_cache_that_agrees_with_a_wrong_split_fails_s3(self):
+        # Codex round 1, finding 2: moved == split != whole used to pass.
+        result = analysis.exactness(self.rows(), self.rows(split=[7], moved=[7]))
+        self.assertFalse(result["s3Pass"])
+
+
+class ProvenanceTest(unittest.TestCase):
+    def run_of(self, streamed, mode="cpu", checkpoint="c170", model="m"):
+        run = {"model": model, "mode": mode, "layers": 32, "streamedLayers": streamed}
+        if checkpoint is not None:
+            run["checkpoint"] = checkpoint
+        return run
+
+    def test_matching_runs_combine_and_record_the_checkpoint(self):
+        result = analysis.check_runs({"timing-resident.json": self.run_of(0, "resident"),
+                                      "timing-cpu-50.json": self.run_of(16), "exact-cpu-50.json": self.run_of(16)})
+        self.assertEqual(result["checkpoint"], "c170")
+        self.assertTrue(result["checkpointRecorded"])
+
+    def test_mixed_checkpoints_models_or_misnamed_files_are_refused(self):
+        # Codex round 1, finding 3: the report trusted file names.
+        with self.assertRaises(ValueError):
+            analysis.check_runs({"timing-cpu-50.json": self.run_of(16), "timing-cpu-75.json": self.run_of(24, checkpoint="other")})
+        with self.assertRaises(ValueError):
+            analysis.check_runs({"timing-cpu-50.json": self.run_of(16), "timing-cpu-75.json": self.run_of(24, model="n")})
+        with self.assertRaises(ValueError):
+            analysis.check_runs({"timing-cpu-50.json": self.run_of(24)})
+        with self.assertRaises(ValueError):
+            analysis.check_runs({"timing-cpu-50.json": self.run_of(16), "exact-resident.json": self.run_of(0, "resident", None)})
+
+    def test_runs_written_before_the_checkpoint_was_recorded_say_so(self):
+        result = analysis.check_runs({"timing-cpu-50.json": self.run_of(16, checkpoint=None)})
+        self.assertFalse(result["checkpointRecorded"])
 
 
 class VerdictTest(unittest.TestCase):

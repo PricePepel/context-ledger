@@ -13,6 +13,10 @@ SMALL = "qwen1.5"
 BIG_READERS = ("qwen7", "llama8", "mistral7", "qwen14")
 S2_LIMIT_SECONDS_PER_1K = 5.0
 S2_LENGTH = "2048"
+EXACT_ITEMS = 10
+# Q2 is over the readers whose summaries L2 measured, as the eval planned; Qwen2.5-14B ran
+# `text` only, so it has no Q2 row (Codex round 1, finding 4).
+Q2_READERS = ("qwen7", "llama8", "mistral7")
 
 # M2b-S training (Phi-3.5-mini to Qwen2.5-1.5B), from its log: steps, batch, passage tokens,
 # measured seconds per step with the 3.8B sender resident.
@@ -61,23 +65,34 @@ def quality(receives):
     for key in BIG_READERS:
         if key in receives:
             q1[key] = paired(arm_f1(receives[key], "text"), small_text)
+    for key in Q2_READERS:
         summaries = arm_f1(small, f"t2t:{key}")
         if summaries:
             q2[key] = paired(summaries, small_text)
+    missing = [key for key in Q2_READERS if key not in q2]
+    # A reader without summary data is not a failure: with none passing, Q2 is incomplete.
+    q2_pass = True if any(above_zero(r) for r in q2.values()) else (None if missing else False)
     return {"smallTextF1": round(mean(small_text.values()), 4), "items": len(small_text),
-            "q1": q1, "q2": q2,
-            "q1Pass": any(above_zero(r) for r in q1.values()), "q2Pass": any(above_zero(r) for r in q2.values())}
+            "q1": q1, "q2": q2, "q2Missing": missing,
+            "q1Pass": any(above_zero(r) for r in q1.values()), "q2Pass": q2_pass}
 
 
 def exactness(resident, streamed):
-    """S1 and S3 from the two exact-*.json files (same items, same order)."""
+    """S1 and S3 from the two exact-*.json files: the same EXACT_ITEMS unique items, in the same order.
+
+    zip() alone dropped the rows of the longer file, so a partial run could pass (Codex round 1).
+    """
+    ids_a, ids_b = [a["id"] for a in resident["items"]], [b["id"] for b in streamed["items"]]
+    if ids_a != ids_b or len(ids_a) != EXACT_ITEMS or len(set(ids_a)) != EXACT_ITEMS:
+        raise ValueError(f"The resident and streamed exact runs must cover the same {EXACT_ITEMS} unique items, "
+                         f"in the same order (got {len(ids_a)} and {len(ids_b)}).")
     pairs = list(zip(resident["items"], streamed["items"]))
-    if not pairs or [a["id"] for a, _ in pairs] != [b["id"] for _, b in pairs]:
-        raise ValueError("The resident and streamed exact runs must cover the same items.")
     argmax = sum(a["argmax"] == b["argmax"] for a, b in pairs)
     answers = sum(a["whole"] == b["whole"] for a, b in pairs)
-    moved = sum(b["moved"] == b["split"] for _, b in pairs)
-    return {"items": len(pairs), "argmaxSame": argmax, "answerSame": answers, "movedSameAsUnmoved": moved,
+    # S3: the moved cache must give the uninterrupted answer, not merely agree with the unmoved
+    # split, which could share a wrong continuation (Codex round 1, finding 2).
+    moved = sum(b["moved"] == b["split"] == b["whole"] for _, b in pairs)
+    return {"items": len(pairs), "argmaxSame": argmax, "answerSame": answers, "movedSameAsSplitAndWhole": moved,
             "splitSameAsWhole": sum(b["split"] == b["whole"] for _, b in pairs),
             "residentSplitSameAsWhole": sum(a["split"] == a["whole"] for a, _ in pairs),
             "kvSerializedBytesMean": round(mean(b["kvSerializedBytes"] for _, b in pairs)),
@@ -127,7 +142,34 @@ def verdict(s1, s2_pass, s3, q1, q2):
         return "outside the rule table: the cache did not survive the move (S3 fails)"
     if q2:
         return "build: a streamed reader writing a summary helps small models"
-    return "do not build yet: the gain exists but only a trained big-to-small mapper could carry it"
+    return ("do not build yet: a bigger reader reads better, but the tested 40-word summaries hand over less "
+            "than the small model reading the passage; whether a trained mapper would carry the gain is unmeasured")
+
+
+def run_label(run):
+    """The label a measured run's own fields give it: resident, or <source>-<percent streamed>."""
+    if run["streamedLayers"] == 0:
+        return "resident"
+    return f"{run['mode']}-{round(run['streamedLayers'] / run['layers'] * 100)}"
+
+
+def check_runs(runs):
+    """runs: {file name: data} for the timing and exact files. Every file's name must match the
+    run it holds, and all must come from one model and one checkpoint (Codex round 1, finding 3).
+    Files written before the checkpoint was recorded have none; that is reported, not guessed."""
+    if not runs:
+        return None
+    for name, run in runs.items():
+        label = name.split("-", 1)[1][:-len(".json")]
+        if label != run_label(run):
+            raise ValueError(f"{name} holds a {run_label(run)} run.")
+    models = {run["model"] for run in runs.values()}
+    checkpoints = {run.get("checkpoint") for run in runs.values()}
+    if len(models) != 1 or len(checkpoints) != 1:
+        raise ValueError(f"The runs mix models {sorted(models)} or checkpoints {sorted(map(str, checkpoints))}.")
+    checkpoint = checkpoints.pop()
+    return {"model": models.pop(), "checkpoint": checkpoint, "checkpointRecorded": checkpoint is not None,
+            "files": sorted(runs)}
 
 
 def report(out, l2):
@@ -139,7 +181,9 @@ def report(out, l2):
         receives["qwen14"] = load(os.path.join(out, "receive-qwen14.json"))
     timings = {name[len("timing-"):-5]: load(os.path.join(out, name)) for name in sorted(os.listdir(out))
                if name.startswith("timing-") and name.endswith(".json")}
-    result = {"timings": timings, "quality": quality(receives)}
+    runs = {name: load(os.path.join(out, name)) for name in sorted(os.listdir(out))
+            if name.endswith(".json") and name.startswith(("timing-", "exact-"))}
+    result = {"timings": timings, "provenance": check_runs(runs), "quality": quality(receives)}
     if os.path.exists(os.path.join(out, "exact-resident.json")) and os.path.exists(os.path.join(out, "exact-cpu-50.json")):
         result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")), load(os.path.join(out, "exact-cpu-50.json")))
     if "cpu-50" in timings:
