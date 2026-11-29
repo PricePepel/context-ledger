@@ -598,11 +598,14 @@ test('card H16 round 1: a fence closes only on a matching run, and a byte order 
   assert.deepEqual(repeatedHeadings('## A\n~~~\n```\n## A\n~~~\n', none), [], 'a tilde fence ignores backticks');
   assert.deepEqual(repeatedHeadings('## A\n```\n## A\n``` not a close\n## A\n', none), [], 'a run with text after it does not close');
   assert.equal(repeatedHeadings(`${char(0xfeff)}## A\n## A\n`, none).length, 1, 'a heading after a byte order mark counts');
+  // H16 round 2: a backtick run with a backtick in its info string opens no fence.
+  assert.equal(repeatedHeadings('## A\n``` a`b\n## A\n', none).length, 1, 'an invalid opener hides nothing');
+  assert.equal(repeatedHeadings('## A\n~~~ a`b\n## A\n~~~\n', none).length, 0, 'a tilde opener may hold a backtick');
 });
 
 test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
   const { readFileSync } = await import('node:fs');
-  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
   assert.deepEqual(repeatedHeadings(readFileSync(join(repo, 'docs', 'evals.md'), 'utf8')), []);
   const baseline = JSON.parse(readFileSync(join(repo, 'scripts', 'evals-duplicate-headings.json'), 'utf8'));
   // The baseline may only shrink: every entry is one of the 26 repeats on main when H16
@@ -614,7 +617,8 @@ test('card H16: the committed docs/evals.md has no repeats beyond the baseline',
   for (const [heading, count] of Object.entries(baseline.headings)) {
     assert.ok(pinned.has(createHash('sha256').update(heading).digest('hex').slice(0, 16)), `not in the H16 baseline: ${heading}`);
     assert.ok(Number.isInteger(count) && count >= 2 && count <= 2, `count for ${heading}`);
-    const copies = text.split(/\r?\n/u).filter(line => line.trimEnd() === heading).length;
+    // Counted with the check's own scan, so a fenced copy is not a real one (H16 round 2).
+    const copies = sectionHeadings(text).filter(found => found.heading === heading).length;
     assert.equal(copies, count, `${heading} is listed with ${count} copies but the file has ${copies}`);
   }
 });

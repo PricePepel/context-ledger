@@ -6959,7 +6959,7 @@ What changes, and the source for each:
 - AGENTS.md stays a short map: at most 90 lines (OpenAI's harness post: about 100 lines, pointing into `docs/`).
 - `scripts/check.mjs` reports a level-2 heading in docs/evals.md that repeats one already there. The 26 repeats on main today are listed with their count in `scripts/evals-duplicate-headings.json`, so no open branch fails the new check; branches that append to docs/evals.md or docs/handoff.md still need the usual merge from main. H17 removes the repeats.
 
-Not adopted, and why: a cap on review rounds (superpowers stops at five). D4 and P3 took 12 rounds and their late rounds still found real defects, so a cap could cut findings; the current stop rule stays.
+Not adopted, and why: a cap on review rounds (superpowers stops at five). P3 took 12 rounds and D4 12, and their late rounds still found real defects, so a cap could cut findings. (D4 also agreed an exception from round 12 on: only findings that changed a saved-site score, broke a test or touched website-build coverage blocked, and the rest went to D4b.) Under H16 there is no cap and no such exception: high and medium findings block until a round on the final diff has none.
 
 Clarifications:
 - Q: Does the duplicate check fail on the 26 repeats already on main? → A: No. They are a baseline that may only shrink; the coordinator asked for this so W1, T4, C17 and L5 stay green.
@@ -6973,10 +6973,13 @@ Acceptance (synthetic data only):
 - E3. `tests/check.test.mjs`: a new repeated `## ` heading in docs/evals.md is a `repeated-heading` finding at its line, also with CRLF; other files are not checked; a baseline heading passes at its count and fails at one more; fenced and `### ` headings are ignored; trailing spaces do not hide a repeat; the committed docs/evals.md has no repeats beyond the baseline, and the baseline has at most 26 headings.
 - E4. Every earlier test still passes, including the H12 section 6 and H13 repeated-finding tests.
 - E6. AGENTS.md step 5: fix the high and medium findings with regression tests, and review the fixed diff again until a round on the final diff has none; no sentence in section 4 lets a blocking finding through.
-- E5. The guard, on the next 10 cards reviewed under H16 (their IDs are listed here as they land). Review rounds are a cost, not a quality measure: a thorough review that keeps finding real defects takes more rounds, and a rubber stamp takes one, so the gate is an audit instead.
-  - Quality gate: a model other than each card's reviewer re-reviews, from scratch and with the same two-part prompt, the merged diffs of 3 of the 10 cards picked at random and of 3 cards picked at random from the 25 reviewed before H16. If the audit finds more high and medium defects per card in the H16 cards than in the earlier ones, revert.
-  - Process gate: each of the 10 records both review parts and a last round, on the final diff, with no high or medium finding.
-  - Cost, reported but not a gate: `node scripts/review-rounds.mjs --cards <the 10 IDs>` against 4.28, the mean over the last 25 reviewed cards today (counting only review records, not experiment rounds). Fewer rounds with a worse audit is a regression; more rounds with an equal audit is not.
+- E5. The guard, on the next 10 cards reviewed under H16. Review rounds are a cost, not a quality measure: a thorough review that keeps finding real defects takes more rounds, and a rubber stamp takes one. So the gate is an audit, run once the tenth card merges:
+  - Freeze the roster: list the 10 card IDs with their merge commits here, and the pre-H16 pool, the 25 cards reviewed before H16 with their merge commits.
+  - Sample: pick 3 cards from each list at random, with the seed and the picks recorded here before any audit runs.
+  - Audit packet, the same for all 6: the card's eval with its clarifications but with every review entry and result removed, and its merged diff (`git diff <merge>^1 <merge>`). One model, prompt and setting for all 6, a model other than any of those cards' reviewers, given the two-part prompt from AGENTS.md section 4 and not told which group a card is in.
+  - Adjudicate: a human (Ruslan) confirms or rejects each high or medium finding before anything is counted.
+  - Gate: revert if the H16 cards have at least two more confirmed high or medium defects in total than the pre-H16 cards, so one disputed finding cannot decide it. Also revert if any of the 10 lacks both review parts, or a last round that names the commit it reviewed and has no high or medium finding.
+  - Cost, reported but not a gate: the review rounds each of the 10 records, read from its review entries.
   - Revert scope: the AGENTS.md section 4 and PR template changes, with the reason recorded here. The repeated-heading check stays.
 
 ### H16 Codex review, round 1 (2026-11-29)
@@ -6991,3 +6994,15 @@ Codex, read-only, two parts. Seven medium, four low, no high. Its run reproduced
 - *(medium)* The "baseline only shrinks" test counted keys only. Fixed: each entry must hash to one of the 26 pinned on main, have count 2, and match the copies really in the file.
 - *(medium)* The review-rounds fixture used a bare "Round 2" and so endorsed the broad parser. Fixed with review records, experiment rounds, a fenced example and cohort cases.
 - *(low, fixed)* A byte order mark hid the first heading. *(low, fixed)* Fresh evidence now means after the last change to the files a check reads, with the check re-run after the last docs edit. *(low, fixed)* The handoff now names E5's triggers and revert scope. *(low, fixed)* Section 4 is checked for no sentence letting a high or medium finding through.
+
+### H16 Codex review, round 2 (2026-11-29)
+
+Codex, read-only, two parts, on 584e71e. Four medium, four low, no high. It ran the check against the docs/evals.md of main, W1, T4, C17 and L5, and all passed.
+
+- *(medium)* E5's audit was underspecified: no frozen roster, no recorded sampling, prior verdicts visible to the auditor, and one disputed finding could decide a 3-against-3 comparison. Fixed: E5 freezes both rosters with merge commits, records the seed and picks first, strips review entries from one shared audit packet, uses one auditor for all six, has Ruslan adjudicate each finding, and reverts only on a margin of two.
+- *(medium)* The board row still set a 4.92 round threshold for revert. Fixed: it points to E5's audit and process gates.
+- *(medium, three findings)* `scripts/review-rounds.mjs` still counted prose such as "the Codex benchmark reached round 9", accepted an empty or repeated `--cards` list, and printed eval headings without escaping them. Fixed by removing the script: since round 1 it only reported a cost, and the cost is now read from each card's review entries.
+- *(low, fixed)* The last review round now names the commit it reviewed; later edits that only record evidence or the outcome need no new round.
+- *(low, fixed)* The D4 history now records its round 12 exception, and says H16 has neither a cap nor an exception.
+- *(low, fixed)* The check and its baseline test read headings through one scan (`sectionHeadings`), so a fenced copy no longer counts; a backtick run with a backtick after it opens no fence.
+- *(low, fixed)* The stop-rule assertion now says it catches only "may skip" and "can merge with" exceptions; other wordings are for the spec review.

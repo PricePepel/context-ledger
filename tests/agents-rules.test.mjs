@@ -97,7 +97,8 @@ test('AGENTS.md section 4 asks for clarifications, two-part reviews and fresh ev
   const five = four.split(/\n5\. /u)[1].split(/\n6\. /u)[0];
   assert.match(five, /Fix the high and medium findings, each with a regression test/u, 'blocking findings are fixed with tests');
   assert.match(five, /review the fixed diff again until a round, on the final diff, has none/u, 'the last review covers the final diff');
-  assert.doesNotMatch(four, /\b(?:may|can) (?:skip|merge with)\b[^.]*\b(?:high|medium)\b/iu, 'no later sentence lets a blocking finding through');
+  assert.match(five, /names the commit it reviewed/u, 'the last review is tied to a commit');
+  assert.doesNotMatch(four, /\b(?:may|can) (?:skip|merge with)\b[^.]*\b(?:high|medium)\b/iu, 'no "may skip" or "can merge with" exception for high or medium findings (other wordings are for the spec review)');
 });
 
 test('the rules file stays a short map', () => {
@@ -112,31 +113,4 @@ test('the PR template asks for a walkthrough, evidence and both review parts', (
   assert.match(template, /Clarifications:/u);
   assert.match(template, /both parts \(spec, then code\)/u);
 });
-
-test('the review-rounds guard reads each card once and averages the last ones', async () => {
-  const { reviewRounds, meanRounds, cohort } = await import('../scripts/review-rounds.mjs');
-  const text = [
-    '# Evals',
-    '## A1 — card',
-    '- **Codex review, round 1:** two medium.',
-    'Codex round 3 had none. Round 7 of the bench ran long.',
-    '```',
-    '## A1 — card',
-    'Codex round 9 in an example',
-    '```',
-    '## B2 — no review',
-    'The bench ran round 4 of 5.',
-    '## C3: card',
-    'Claude review round 2: clean.',
-    '## A1 — card',
-    'Codex round 9',
-  ].join('\r\n');
-  const cards = reviewRounds(text);
-  // Experiment rounds, fenced examples and later copies of a heading are not counted.
-  assert.deepEqual(cards, [{ heading: 'A1 — card', rounds: 3 }, { heading: 'C3: card', rounds: 2 }]);
-  assert.equal(meanRounds(cards), 2.5);
-  assert.equal(meanRounds([]), 0);
-  assert.deepEqual(cohort(cards, ['C3', 'A1']), { picked: [cards[1], cards[0]], missing: [] });
-  assert.deepEqual(cohort(cards, ['A1', 'B2', 'Z9']).missing, ['B2', 'Z9'], 'an unreviewed or absent card is reported');
-  assert.deepEqual(cohort(cards, ['A']).missing, ['A'], 'an ID matches whole, not as a prefix');
-});
+

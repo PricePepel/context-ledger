@@ -17,9 +17,10 @@ const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./e
 const fenceRun = /^ {0,3}(`{3,}|~{3,})/u;
 const byteOrderMark = String.fromCodePoint(0xfeff);
 
-export function repeatedHeadings(text, allowed = knownRepeats) {
-  const counts = new Map();
-  const repeats = [];
+// The level-2 headings outside code fences, with each one's offset. The check and its
+// baseline test both read headings through this one scan (H16 round 2).
+export function sectionHeadings(text) {
+  const headings = [];
   let fence = null;
   let index = 0;
   for (const line of text.split('\n')) {
@@ -27,17 +28,27 @@ export function repeatedHeadings(text, allowed = knownRepeats) {
     // rule still reports the mark itself).
     const bare = (index === 0 && line.startsWith(byteOrderMark) ? line.slice(1) : line).replace(/\r$/u, '');
     const marker = fenceRun.exec(bare)?.[1];
+    // A backtick run with a backtick after it is not a fence opener (CommonMark).
+    const opens = marker && !(marker[0] === '`' && bare.slice(bare.indexOf(marker) + marker.length).includes('`'));
     if (fence) {
       if (marker && marker[0] === fence[0] && marker.length >= fence.length && bare.trim() === marker) fence = null;
-    } else if (marker) {
+    } else if (opens) {
       fence = marker;
     } else if (bare.startsWith('## ')) {
-      const heading = bare.trimEnd();
-      const count = (counts.get(heading) ?? 0) + 1;
-      counts.set(heading, count);
-      if (count > (allowed.get(heading) ?? 1)) repeats.push({ index, heading });
+      headings.push({ index, heading: bare.trimEnd() });
     }
     index += line.length + 1;
+  }
+  return headings;
+}
+
+export function repeatedHeadings(text, allowed = knownRepeats) {
+  const counts = new Map();
+  const repeats = [];
+  for (const { index, heading } of sectionHeadings(text)) {
+    const count = (counts.get(heading) ?? 0) + 1;
+    counts.set(heading, count);
+    if (count > (allowed.get(heading) ?? 1)) repeats.push({ index, heading });
   }
   return repeats;
 }
