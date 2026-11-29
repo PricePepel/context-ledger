@@ -6974,13 +6974,14 @@ Acceptance (synthetic data only):
 - E4. Every earlier test still passes, including the H12 section 6 and H13 repeated-finding tests.
 - E6. AGENTS.md step 5: fix the high and medium findings with regression tests, and review the fixed diff again until a round on the final diff has none; no sentence in section 4 lets a blocking finding through.
 - E5. The guard, on the next 10 cards reviewed under H16. Review rounds are a cost, not a quality measure: a thorough review that keeps finding real defects takes more rounds, and a rubber stamp takes one. So the gate is an audit, run once the tenth card merges:
-  - Freeze the roster: list the 10 card IDs with their merge commits here, and the pre-H16 pool, the 25 cards reviewed before H16 with their merge commits.
-  - Sample: pick 3 cards from each list at random, with the seed and the picks recorded here before any audit runs.
-  - Audit packet, the same for all 6: the card's eval with its clarifications but with every review entry and result removed, and its merged diff (`git diff <merge>^1 <merge>`). One model, prompt and setting for all 6, a model other than any of those cards' reviewers, given the two-part prompt from AGENTS.md section 4 and not told which group a card is in.
-  - Adjudicate: a human (Ruslan) confirms or rejects each high or medium finding before anything is counted.
-  - Gate: revert if the H16 cards have at least two more confirmed high or medium defects in total than the pre-H16 cards, so one disputed finding cannot decide it. Also revert if any of the 10 lacks both review parts, or a last round that names the commit it reviewed and has no high or medium finding.
-  - Cost, reported but not a gate: the review rounds each of the 10 records, read from its review entries.
-  - Revert scope: the AGENTS.md section 4 and PR template changes, with the reason recorded here. The repeated-heading check stays.
+  - Eligible cards change code (`src/`, `public/`, `scripts/`, `runtime/` or `bin/`), not only docs. The H16 list is the first 10 eligible cards merged after H16; the earlier list is the last 10 eligible cards merged before it. Both are listed here, in merge order, with their merge commits.
+  - Sampling: the seed is the first 8 hex digits of the tenth H16 card's merge commit. Shuffle each list with it (Fisher-Yates, a 32-bit xorshift seeded with that number) and take the first 3. Record the picks here before any audit runs.
+  - Packet, the same shape for all 6: the card's acceptance criteria only (no clarifications, results or review entries), and its merged diff without `docs/evals.md`, `docs/handoff.md` and `docs/delivery-board.md`. Prompt: list every high or medium defect left in this diff against these criteria, with file and line. One model and setting for all 6, other than any of their reviewers, not told which list a card came from.
+  - Adjudication: Ruslan confirms or rejects each high or medium finding. If one disputed finding decides the gate, a second model audits that card with the same packet, and only a finding both confirm counts.
+  - Gate: revert if the 3 H16 cards have at least two more confirmed defects in total than the 3 earlier ones.
+  - Process gate, on all 10: both review parts are recorded, each citing at least one file and line it checked; the last round names a commit, and `git diff --stat <that commit> <merge>^2` shows only `docs/evals.md`, `docs/handoff.md` or `docs/delivery-board.md`; that round has no high or medium finding. Any card that fails this also triggers a revert.
+  - Cost, reported but not a gate: the review rounds each card records.
+  - Revert scope: the AGENTS.md section 4 and PR template changes, and the H16 tests in `tests/agents-rules.test.mjs` that assert them, with the reason recorded here. The repeated-heading check and its tests stay.
 
 ### H16 Codex review, round 1 (2026-11-29)
 
@@ -6997,7 +6998,7 @@ Codex, read-only, two parts. Seven medium, four low, no high. Its run reproduced
 
 ### H16 Codex review, round 2 (2026-11-29)
 
-Codex, read-only, two parts, on 584e71e. Four medium, four low, no high. It ran the check against the docs/evals.md of main, W1, T4, C17 and L5, and all passed.
+Codex, read-only, two parts, on 584e71e. Five medium (three in one script), four low, no high. It ran the check against the docs/evals.md of main, W1, T4, C17 and L5, and all passed.
 
 - *(medium)* E5's audit was underspecified: no frozen roster, no recorded sampling, prior verdicts visible to the auditor, and one disputed finding could decide a 3-against-3 comparison. Fixed: E5 freezes both rosters with merge commits, records the seed and picks first, strips review entries from one shared audit packet, uses one auditor for all six, has Ruslan adjudicate each finding, and reverts only on a margin of two.
 - *(medium)* The board row still set a 4.92 round threshold for revert. Fixed: it points to E5's audit and process gates.
@@ -7006,3 +7007,18 @@ Codex, read-only, two parts, on 584e71e. Four medium, four low, no high. It ran 
 - *(low, fixed)* The D4 history now records its round 12 exception, and says H16 has neither a cap nor an exception.
 - *(low, fixed)* The check and its baseline test read headings through one scan (`sectionHeadings`), so a fenced copy no longer counts; a backtick run with a backtick after it opens no fence.
 - *(low, fixed)* The stop-rule assertion now says it catches only "may skip" and "can merge with" exceptions; other wordings are for the spec review.
+
+### H16 Codex review, round 3 (2026-11-29)
+
+Codex, read-only, two parts, on 01b0264. Six medium, three low, no high.
+
+- *(medium)* The audit packet could still show verdicts and which list a card came from: the merged diff holds the review entries. Fixed: the packet is the acceptance criteria and the diff without the three docs files, with a residual-defect prompt, the same for both lists.
+- *(medium)* The earlier list had no eligibility or order rule, and one disputed finding could still decide the gate. Fixed: both lists are code-changing cards in merge order, the seed and shuffle are fixed in advance, and a deciding disputed finding needs a second model to confirm it.
+- *(medium)* The process gate could pass a rubber stamp or a review of an old commit. Fixed: each part cites a file and line it checked, and the named commit may differ from the merged branch only in the three docs files.
+- *(medium)* Reverting only AGENTS.md and the template would leave tests asserting the removed text. Fixed: the revert scope includes those tests.
+- *(medium)* Round 1's fix had changed step 5 from "fix the findings" to fixing only high and medium ones, which lowers the bar. Fixed by restoring it: every defect, low included, is a finding and is fixed with a test; only comments that are not defects take a `Nit`, `Optional` or `FYI` label; a low finding from the last round goes to a Backlog card, which is how the stop rule already worked (H12 round 3).
+- *(medium)* Valid Markdown could hide a repeat (an indented or tab-spaced heading, closing hashes, double spaces), and a no-break space after a run closed a fence. Fixed: headings are read as CommonMark level-2 ATX headings with spacing collapsed, and only spaces or tabs may follow a closing run.
+- *(low, fixed)* The handoff now copies E5's whole gate; round 2's count is corrected to five medium.
+- *(low, fixed)* The stop-rule assertion now calls itself a smoke test.
+- *(low, fixed)* `tests/agents-rules.test.mjs` had mixed line endings; it is LF again.
+- *(low, noted)* The repeated-heading check and its tests were written before this eval; that is recorded at the top of this section and in the PR checklist.

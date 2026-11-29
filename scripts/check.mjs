@@ -15,6 +15,11 @@ const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./e
 // A fence closes only on a run of the same character at least as long as the one that
 // opened it, alone on its line (CommonMark), so a shorter run inside it is text (H16 round 1).
 const fenceRun = /^ {0,3}(`{3,}|~{3,})/u;
+const fenceClose = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u;
+// A level-2 ATX heading as CommonMark reads it: up to three spaces of indent, a space or
+// tab after "##", optional closing hashes. It is compared as "## " and its text with runs
+// of spaces and tabs made one space, so spacing cannot hide a repeat (H16 round 3).
+const levelTwo = /^ {0,3}##(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/u;
 const byteOrderMark = String.fromCodePoint(0xfeff);
 
 // The level-2 headings outside code fences, with each one's offset. The check and its
@@ -31,11 +36,13 @@ export function sectionHeadings(text) {
     // A backtick run with a backtick after it is not a fence opener (CommonMark).
     const opens = marker && !(marker[0] === '`' && bare.slice(bare.indexOf(marker) + marker.length).includes('`'));
     if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length && bare.trim() === marker) fence = null;
+      const close = fenceClose.exec(bare)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
     } else if (opens) {
       fence = marker;
-    } else if (bare.startsWith('## ')) {
-      headings.push({ index, heading: bare.trimEnd() });
+    } else {
+      const text = levelTwo.exec(bare)?.[1]?.replace(/[ \t]+/gu, ' ');
+      if (text) headings.push({ index, heading: `## ${text}` });
     }
     index += line.length + 1;
   }

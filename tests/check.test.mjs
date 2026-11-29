@@ -603,6 +603,18 @@ test('card H16 round 1: a fence closes only on a matching run, and a byte order 
   assert.equal(repeatedHeadings('## A\n~~~ a`b\n## A\n~~~\n', none).length, 0, 'a tilde opener may hold a backtick');
 });
 
+test('card H16 round 3: heading spacing and closing hashes cannot hide a repeat, and only spaces close a fence', async () => {
+  const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
+  const none = new Map();
+  for (const copy of [' ## A', '##\tA', '## A ##', '##  A', '   ## A #']) {
+    assert.equal(repeatedHeadings(`## A\n${copy}\n`, none).length, 1, JSON.stringify(copy));
+  }
+  assert.deepEqual(sectionHeadings('    ## A\n### A\n##A\n##\n').map(found => found.heading), [], 'indented code, level 3, no space, empty');
+  assert.deepEqual(sectionHeadings('## C# notes\n## Run #2\n').map(found => found.heading), ['## C# notes', '## Run #2'], 'a hash inside the text stays');
+  const nbsp = `## A\n~~~\n~~~${char(0xa0)}\n## A\n~~~\n`;
+  assert.deepEqual(repeatedHeadings(nbsp, none), [], 'a no-break space after the run does not close the fence');
+});
+
 test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
   const { readFileSync } = await import('node:fs');
   const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');

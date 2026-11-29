@@ -92,13 +92,15 @@ test('AGENTS.md section 4 asks for clarifications, two-part reviews and fresh ev
   assert.match(review, /- Code:[^\n]*tests that would fail/u, 'a code part that checks the tests');
   assert.match(review, /not your chat history/u, 'the reviewer is not anchored');
   assert.match(review, /never tell it what not to flag/u, 'the reviewer is not muzzled');
+  assert.match(review, /Every defect it reports, high, medium or low, is a finding/u, 'a low defect is still a finding');
   assert.match(review, /High and medium findings block/u, 'the stop rule is unchanged');
-  assert.match(review, /`Nit`, `Optional` or `FYI`: they do not block[^.]*never dropped silently/u, 'minor items are kept, and do not block');
+  assert.match(review, /not a defect is labelled `Nit`, `Optional` or `FYI`: it does not block[^.]*never dropped silently/u, 'only comments that are not defects skip the fix, and they are kept');
   const five = four.split(/\n5\. /u)[1].split(/\n6\. /u)[0];
-  assert.match(five, /Fix the high and medium findings, each with a regression test/u, 'blocking findings are fixed with tests');
-  assert.match(five, /review the fixed diff again until a round, on the final diff, has none/u, 'the last review covers the final diff');
+  assert.match(five, /^Fix the findings, each with a regression test/u, 'every finding is fixed with a test, as before H16');
+  assert.match(five, /review the fixed diff again until a round, on the final diff, has no high or medium finding/u, 'the last review covers the final diff');
+  assert.match(five, /low finding from that last round goes to a Backlog card/u, 'a late low finding is kept');
   assert.match(five, /names the commit it reviewed/u, 'the last review is tied to a commit');
-  assert.doesNotMatch(four, /\b(?:may|can) (?:skip|merge with)\b[^.]*\b(?:high|medium)\b/iu, 'no "may skip" or "can merge with" exception for high or medium findings (other wordings are for the spec review)');
+  assert.doesNotMatch(four, /\b(?:may|can) (?:skip|merge with)\b[^.]*\b(?:high|medium)\b/iu, 'a smoke test: no "may skip" or "can merge with" exception for high or medium findings; other wordings are for the spec review');
 });
 
 test('the rules file stays a short map', () => {
@@ -113,4 +115,4 @@ test('the PR template asks for a walkthrough, evidence and both review parts', (
   assert.match(template, /Clarifications:/u);
   assert.match(template, /both parts \(spec, then code\)/u);
 });
-
+
