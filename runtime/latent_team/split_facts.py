@@ -125,7 +125,14 @@ def notes_prompt(asks_and_notes):
 def text_notes(team, views, asks, budget, max_new_tokens=64):
     """The text hand-off with the latent team's budget: each agent writes a note of at most
     `budget` tokens from its own hand; the solver reads the ask and every note, nothing else.
-    Returns (answers, receipt, notes per question)."""
+    Returns (answers, receipt, notes per question). Runs without autograd: team.generate is
+    not decorated, and with gradients on every decode step's graph would be kept."""
+    import torch
+    with torch.no_grad():
+        return _text_notes(team, views, asks, budget, max_new_tokens)
+
+
+def _text_notes(team, views, asks, budget, max_new_tokens):
     from .team import Receipt
     start = time.perf_counter()
     notes = [[] for _ in asks]
@@ -209,11 +216,11 @@ def train_parser(sub):
     p.add_argument("--mode", choices=("soft", "random"), default="soft",
                    help="soft trains the adapter and the reader; random trains only the reader (the control)")
     p.add_argument("--steps", type=int, default=8, help="latent steps per thinking agent")
-    p.add_argument("--count", type=int, default=6000, help="training questions")
+    p.add_argument("--count", type=int, default=3000, help="training questions")
     p.add_argument("--dev-count", type=int, default=60, help="dev questions scored after training")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--batch", type=int, default=4, help="questions per forward pass")
-    p.add_argument("--grad-accum", type=int, default=2, help="batches per optimizer step")
+    p.add_argument("--grad-accum", type=int, default=1, help="batches per optimizer step")
     p.add_argument("--lr", type=float, default=2e-4)
     p.add_argument("--rank", type=int, default=64, help="adapter rank")
     p.add_argument("--lora-rank", type=int, default=16)
@@ -368,7 +375,7 @@ def eval_parser(sub):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--steps", type=int, default=8)
     p.add_argument("--batch", type=int, default=8)
-    p.add_argument("--max-new-tokens", type=int, default=64)
+    p.add_argument("--max-new-tokens", type=int, default=256)
     p.add_argument("--device", default="cuda")
     p.add_argument("--out", required=True)
     return p
@@ -420,7 +427,8 @@ def evaluate(team, items, args, log=print):
     for kind in kinds:
         key = system_key(kind, tag)
         torch.manual_seed(_seed(args.seed, key))
-        results = run_system(team, kind, items, args)
+        with torch.no_grad():
+            results = run_system(team, kind, items, args)
         report["systems"][key] = {"summary": summarize(results), "results": results}
         log(f"{key} {json.dumps(report['systems'][key]['summary'])}")
         _write(args.out, report)

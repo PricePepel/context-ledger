@@ -6967,12 +6967,13 @@ Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no bette
 ### Setup
 
 - Model: Qwen2.5-3B-Instruct, bf16, as in C15. Three thinking agents (Planner, Critic, Refiner) and the Solver, with C15's prompts.
-- m = 8 latent steps per thinking agent, in training and in the eval. Greedy decoding, at most 64 new tokens.
+- m = 8 latent steps per thinking agent, in training and in the eval. Greedy decoding, at most 256 new tokens.
 - **What trains** (the base weights stay frozen):
   - the thought adapter of C13 (`adapter.py`), rank 64, which changes the soft thoughts the thinking agents feed back;
   - a LoRA of rank 16 on the attention projections, switched on **only while the Solver reads and answers** (a "reader LoRA"). The thinking agents run on the frozen model. So on the writing side only the thought vectors change, and the random control below is written by exactly the same frozen weights.
 - Training target: the worked answer, for example `14 + 27 + 9 = 50.` then `The answer is 50.` and the chat template's close. Cross-entropy on the target tokens only (`team.target_loss`), with gradients flowing back through the Solver's reading of the latent memory into every latent step and into the adapter.
-- 6,000 training questions, one epoch, AdamW. Learning rate and batch are fixed before the test set is run; the dev set may be used to check that the loss falls.
+- 3,000 training questions, one epoch, batch 4, one batch per optimizer step (750 steps), AdamW at 2e-4. These are fixed before the test set is run; the dev set may be used to check that the loss falls.
+- Changed before any test-set run, after a 200-question probe on the dev set: the plan said 6,000 questions and at most 64 new tokens. Training measured 2.4 s per question at a 14.6 GiB peak, so 6,000 would take about 4 hours per run, and there are two runs; 3,000 with one batch per step gives the same 750 optimizer steps. At 64 tokens the base model was cut off before it answered on all 30 probe questions (single_full scored 0 of 30), so every system now gets 256.
 
 ### Systems, all on the same 300 test questions
 
@@ -6992,6 +6993,7 @@ Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no bette
 - **Primary test (the gate):** trained_latent against trained_random, exact McNemar on the same questions. C17 **passes** if trained_latent is right on at least 10 points more of the questions and p < 0.001.
 - Secondary, reported and not gated: trained_latent against random_reader, text_notes@3, latent_sealed and alone; each family on its own; and accuracy on the 150 dev questions.
 - A negative result is recorded as one.
+- **Not for shipping as is.** The watchdog (W1, PR #73) treats any loaded thought adapter as opaque mode, for research only. A team trained this way would fail W1's legibility and configuration checks, so shipping it would need a design decision from Ruslan. Production teams use untrained soft thoughts.
 
 Predictions, written before the run:
 - The untrained sealed systems stay at the floor, as in C15.

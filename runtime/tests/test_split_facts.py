@@ -133,9 +133,11 @@ class FakeTeam:
 
     def __init__(self):
         self.calls = []
+        self.grad = []
 
     def generate(self, prompts, max_new_tokens):
         self.calls.append((list(prompts), max_new_tokens))
+        self.grad.append(torch.is_grad_enabled())
         if len(self.calls) <= 3:
             return [f"note {len(self.calls)} of row {row}" for row in range(len(prompts))], [5] * len(prompts)
         return ["The answer is 1."] * len(prompts), [4] * len(prompts)
@@ -163,6 +165,9 @@ class TextNotesTest(unittest.TestCase):
             for fact in items[row]["facts"]:
                 self.assertNotIn(fact, prompt)  # only the notes carry the facts
         self.assertEqual(receipt.generated_tokens, [19, 19])
+        # team.generate is not decorated: with autograd on, every decode step's graph stays
+        # in memory (a 3B run grew past 30 GiB in 200 steps). The hand-off turns it off.
+        self.assertEqual(team.grad, [False] * 4)
 
 
 def reader_team(seed=0):
