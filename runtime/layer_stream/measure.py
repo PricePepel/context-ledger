@@ -40,11 +40,12 @@ def open_reader(args):
     from .stream import StreamedModel
     import torch
     from transformers import AutoConfig
-    layers = AutoConfig.from_pretrained(args.model).num_hidden_layers
+    layers = AutoConfig.from_pretrained(args.model_dir).num_hidden_layers
     resident = layers if args.mode == "resident" else layers - round(layers * args.stream_share)
     torch.cuda.reset_peak_memory_stats()
     start = time.perf_counter()
-    reader = StreamedModel(args.model, resident_layers=resident, source="cpu" if args.mode == "resident" else args.mode)
+    reader = StreamedModel(args.model_dir, resident_layers=resident,
+                           source="cpu" if args.mode == "resident" else args.mode)
     torch.cuda.synchronize()
     # The snapshot is the checkpoint's identity: the report refuses to combine runs that differ.
     return reader, {"model": args.model, "checkpoint": os.path.basename(reader.directory), "mode": args.mode,
@@ -141,7 +142,7 @@ def bandwidth(reader):
 def phase_timing(args):
     import torch
     from transformers import AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(args.model)
+    tok = AutoTokenizer.from_pretrained(args.model_dir)
     reader, info = open_reader(args)
     record = {**info, "h2dGBps": bandwidth(reader), "lengths": {}}
     try:
@@ -202,8 +203,8 @@ def phase_exact(args):
     serialized and loaded back. Only token ids are compared; answers stay in --out."""
     import torch
     from transformers import GenerationConfig
-    prompts = reader_prompter(args.model)
-    eos = GenerationConfig.from_pretrained(reader_dir(args.model)).eos_token_id
+    prompts = reader_prompter(args.model_dir)
+    eos = GenerationConfig.from_pretrained(args.model_dir).eos_token_id
     eos = set(eos if isinstance(eos, (list, tuple)) else [eos]) | {prompts.tok.eos_token_id}
     items = load(os.path.join(os.path.expanduser(args.l2), "items.json"))["main"][:EXACT_ITEMS]
     reader, info = open_reader(args)
@@ -265,6 +266,14 @@ def phase_report(args):
     print(json.dumps(report(os.path.expanduser(args.out), os.path.expanduser(args.l2)), indent=1))
 
 
+def resolve_model(args):
+    """Resolve the cached snapshot once: config, tokenizer, generation config and weights all load
+    from this one directory, so the recorded checkpoint is the one every part came from (Codex
+    round 4). The report phase loads no model."""
+    args.model_dir = None if args.phase in ("report", "qwen14") else reader_dir(args.model)
+    return args
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("phase", choices=["timing", "exact", "qwen14", "report"])
@@ -275,6 +284,7 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     args.out = os.path.expanduser(args.out)
+    resolve_model(args)
     {"timing": phase_timing, "exact": phase_exact, "qwen14": phase_qwen14, "report": phase_report}[args.phase](args)
 
 

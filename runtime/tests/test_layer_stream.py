@@ -89,6 +89,26 @@ class QualityTest(unittest.TestCase):
         self.assertIsNone(result["q1Pass"])
         self.assertEqual(result["q1Lacking"], ["llama8", "mistral7", "qwen14"])
 
+    def test_a_missing_or_errored_baseline_answer_leaves_the_checks_incomplete(self):
+        # Codex round 4, finding 1: the planned set shrank to the usable baseline answers.
+        planned = sorted(self.receives["qwen1.5"]["results"])
+        planned = [item for item in planned if item.startswith("main-")]
+        self.receives["qwen1.5"]["results"]["main-000"]["text"] = {"error": "boom"}
+        result = analysis.quality(self.receives, planned)
+        self.assertEqual(result["baselineMissing"], 1)
+        self.assertIsNone(result["q1Pass"])
+        self.assertIsNone(result["q2Pass"])
+        del self.receives["qwen1.5"]["results"]["main-001"]
+        self.assertEqual(analysis.quality(self.receives, planned)["baselineMissing"], 2)
+
+    def test_the_planned_set_must_be_the_full_unique_main_set(self):
+        good = {"main": [{"id": f"main-{i:03}"} for i in range(analysis.PLANNED_ITEMS)]}
+        self.assertEqual(len(analysis.planned_ids(good)), analysis.PLANNED_ITEMS)
+        with self.assertRaises(ValueError):
+            analysis.planned_ids({"main": good["main"][:-1]})
+        with self.assertRaises(ValueError):
+            analysis.planned_ids({"main": good["main"][:-1] + [good["main"][0]]})
+
     def test_q1_without_any_bigger_reader_is_incomplete(self):
         del self.receives["qwen7"]
         self.assertIsNone(analysis.quality(self.receives)["q1Pass"])
@@ -166,8 +186,14 @@ class ProvenanceTest(unittest.TestCase):
         resident = layers - round(layers * 0.6)
         run = self.run_of(layers - resident)
         name = analysis.run_file("timing", run)
-        self.assertEqual(name, "timing-cpu-59.json")
+        self.assertEqual(name, "timing-cpu-19of32.json")
         self.assertTrue(analysis.check_runs({name: run})["checkpointRecorded"])
+
+    def test_two_odd_layer_configurations_never_share_a_name(self):
+        # Codex round 4, finding 2: 50 and 51 of 101 layers both rounded to cpu-50.
+        names = {analysis.run_file("timing", {"mode": "cpu", "layers": 101, "streamedLayers": n}) for n in (50, 51)}
+        self.assertEqual(names, {"timing-cpu-50of101.json", "timing-cpu-51of101.json"})
+        self.assertEqual(analysis.run_label({"mode": "cpu", "layers": 32, "streamedLayers": 16}), "cpu-50")
 
     def test_runs_written_before_the_checkpoint_was_recorded_say_so(self):
         result = analysis.check_runs({"timing-cpu-50.json": self.run_of(16, checkpoint=None)})
@@ -178,7 +204,9 @@ class VerdictTest(unittest.TestCase):
     def test_the_rule_table(self):
         self.assertTrue(analysis.verdict(False, True, True, True, True).startswith("do not build: the read-once"))
         self.assertTrue(analysis.verdict(True, True, True, False, True).startswith("do not build: no bigger reader showed an improvement"))
-        self.assertTrue(analysis.verdict(True, True, True, True, True).startswith("build"))
+        self.assertTrue(analysis.verdict(True, True, True, True, True, summary_from_streamed=True).startswith("build"))
+        # Codex round 4, finding 4: without provenance the build row is unverified, not a build.
+        self.assertTrue(analysis.verdict(True, True, True, True, True).startswith("rule table row 3 (build), unverified"))
         self.assertEqual(analysis.verdict(True, True, True, True, False),
                          "do not build yet: a bigger reader read better under the preset rule, but no tested "
                          "40-word summary showed an improvement over the small model reading the passage; whether "
@@ -246,6 +274,24 @@ class MapperCostTest(unittest.TestCase):
         self.assertEqual(stage2["measuredAt"], 512)     # batch 2 x 256 tokens
         self.assertAlmostEqual(stage1["hours"], round(15000 * 2.567 / 3600, 2))
         self.assertAlmostEqual(cost["m2bsHours"], round((15000 * 0.567 + 20000 * 0.539) / 3600, 2))
+
+
+class ModelSourceTest(unittest.TestCase):
+    # Codex round 4, finding 3: config and tokenizer could resolve another revision than the weights.
+    def test_every_loader_reads_the_one_resolved_snapshot(self):
+        import argparse
+        import pathlib
+
+        from layer_stream import measure
+        with unittest.mock.patch.object(measure, "reader_dir", return_value="/snap/c170") as resolve:
+            args = measure.resolve_model(argparse.Namespace(phase="timing", model="org/model"))
+        resolve.assert_called_once_with("org/model")
+        self.assertEqual(args.model_dir, "/snap/c170")
+        self.assertIsNone(measure.resolve_model(argparse.Namespace(phase="report", model="org/model")).model_dir)
+        source = pathlib.Path(measure.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("from_pretrained(args.model)", source)
+        self.assertNotIn("StreamedModel(args.model,", source)
+        self.assertNotIn("reader_prompter(args.model)", source)
 
 
 @unittest.skipUnless(HAVE_TORCH, "torch is not installed")

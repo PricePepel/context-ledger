@@ -15,6 +15,7 @@ BIG_READERS = ("qwen7", "llama8", "mistral7", "qwen14")
 S2_LIMIT_SECONDS_PER_1K = 5.0
 S2_LENGTH = "2048"
 EXACT_ITEMS = 10
+PLANNED_ITEMS = 200      # L2's main set, the item set the eval names
 # Q2 is over the readers whose summaries L2 measured, as the eval planned; Qwen2.5-14B ran
 # `text` only, so it has no Q2 row (Codex round 1, finding 4).
 Q2_READERS = ("qwen7", "llama8", "mistral7")
@@ -69,14 +70,29 @@ def decide(comparisons, planned, items):
     return (None if lacking else False), complete, lacking
 
 
-def quality(receives):
+def planned_ids(items_file):
+    """The planned main-set item IDs from L2's items.json: PLANNED_ITEMS unique IDs or a refusal."""
+    ids = [item["id"] for item in items_file["main"]]
+    if len(ids) != PLANNED_ITEMS or len(set(ids)) != PLANNED_ITEMS:
+        raise ValueError(f"L2's main set must hold {PLANNED_ITEMS} unique items, not {len(set(ids))} of {len(ids)}.")
+    return ids
+
+
+def quality(receives, planned=None):
     """receives: {model key: receive file data}. Q1: each bigger reader's own text vs the small
-    model's own text. Q2: each bigger reader's summary read by the small model vs the small text."""
+    model's own text. Q2: each bigger reader's summary read by the small model vs the small text.
+
+    planned: the item IDs every comparison must cover. Without it, the small model's usable
+    answers stand in (unit tests). The report always passes L2's planned set, so a missing or
+    errored baseline answer leaves every comparison partial instead of shrinking the set
+    (Codex round 4)."""
     small = receives[SMALL]
     small_text = arm_f1(small, "text")
     if not small_text:
         raise ValueError(f"{SMALL} has no main-set text answers to compare with.")
-    items = len(small_text)
+    planned = sorted(set(planned)) if planned is not None else sorted(small_text)
+    items = len(planned)
+    baseline_missing = len(set(planned) - set(small_text))
     # No items in common gives None (Codex round 2); partial coverage is reported, not decided on.
     q1_all = {key: paired(arm_f1(receives[key], "text"), small_text) for key in BIG_READERS if key in receives}
     q2_all = {key: paired(arm_f1(small, f"t2t:{key}"), small_text) for key in Q2_READERS}
@@ -84,7 +100,7 @@ def quality(receives):
     q2_pass, q2, q2_lacking = decide(q2_all, Q2_READERS, items)
     partial = {f"{check}:{key}": r for check, found in (("q1", q1_all), ("q2", q2_all))
                for key, r in found.items() if r is not None and r["n"] != items}
-    return {"smallTextF1": round(mean(small_text.values()), 4), "items": items,
+    return {"smallTextF1": round(mean(small_text.values()), 4), "items": items, "baselineMissing": baseline_missing,
             "q1": q1, "q2": q2, "partial": partial, "q1Lacking": q1_lacking, "q2Missing": q2_lacking,
             "q2Passing": sorted(key for key, r in q2.items() if above_zero(r)),
             "q1Pass": q1_pass, "q2Pass": q2_pass}
@@ -144,7 +160,7 @@ def mapper_cost(resident, streamed):
     return {"stages": rows, "hours": round(total, 2), "m2bsHours": round(baseline, 2)}
 
 
-def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=True):
+def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=None):
     """The rule table fixed before the run. None for a check means it has no measurement.
 
     summary_from_streamed: whether a passing Q2 summary is known to come from the streamed
@@ -173,11 +189,16 @@ def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=True):
 
 
 def run_label(run):
-    """The label a measured run's own fields give it: resident, or <source>-<percent streamed>.
-    measure.py names its files with this same function, so names and contents always agree."""
-    if run["streamedLayers"] == 0:
+    """The label a measured run's own fields give it: resident, <source>-<percent> when the
+    streamed share is a whole percent, else <source>-<streamed>of<layers>. measure.py names its
+    files with this same function, so names and contents always agree, and two configurations
+    never share a name: 50 and 51 of 101 layers both rounded to cpu-50 (Codex round 4)."""
+    streamed, layers = run["streamedLayers"], run["layers"]
+    if streamed == 0:
         return "resident"
-    return f"{run['mode']}-{round(run['streamedLayers'] / run['layers'] * 100)}"
+    if (streamed * 100) % layers == 0:
+        return f"{run['mode']}-{streamed * 100 // layers}"
+    return f"{run['mode']}-{streamed}of{layers}"
 
 
 def run_file(kind, run):
@@ -235,7 +256,8 @@ def report(out, l2):
                if name.startswith("timing-") and name.endswith(".json")}
     runs = {name: load(os.path.join(out, name)) for name in sorted(os.listdir(out))
             if name.endswith(".json") and name.startswith(("timing-", "exact-"))}
-    result = {"timings": timings, "provenance": check_runs(runs), "quality": quality(receives)}
+    planned = planned_ids(load(os.path.join(l2, "items.json")))
+    result = {"timings": timings, "provenance": check_runs(runs), "quality": quality(receives, planned)}
     if os.path.exists(os.path.join(out, "exact-resident.json")) and os.path.exists(os.path.join(out, "exact-cpu-50.json")):
         result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")), load(os.path.join(out, "exact-cpu-50.json")))
     if "cpu-50" in timings:
