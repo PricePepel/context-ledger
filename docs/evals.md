@@ -6945,3 +6945,67 @@ The certification ran from 16:37 to 19:57 (times from the run log): 418 single r
 
 - **W3b, a refusal check:** needed before the team answers text from outside its operator, and not before. The trigger is the same as for taking W2 and W3 out of draft: a file read, a tool call, an agent relaying text from a transcript, page or file, or another app calling the chat route.
 - **W3c, a score that ranks:** research for whenever abstention is wanted again. It has no trigger.
+
+## C17 — Train the latent team on split facts (defined 2026-11-29, before the code and any run)
+
+Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the thoughts are the only way the facts can reach the Solver, and asks whether trained thoughts then carry facts.
+
+### Task (synthetic only)
+
+`runtime/latent_team/split_facts.py` makes the questions from a seed. No GSM8K text, no transcripts. Each question has three fact sentences and one ask, and the answer needs all three facts:
+
+| Family | Facts (one per thinking agent) | Ask | Answer |
+|---|---|---|---|
+| sum | `Ann has 14 shells.` `Ben has 27 shells.` `Cal has 9 shells.` | How many shells do Ann, Ben and Cal have together? | 14 + 27 + 9 |
+| price | `A pen costs $6.` `A cap costs $13.` `Dee buys 4 pens and one cap.` | How many dollars does Dee pay? | 4 × 6 + 13 |
+| chain | `Eve has 40 cards.` `Fay has 12 fewer cards than Eve.` `Gus has 7 more cards than Fay.` | How many cards does Gus have? | 40 − 12 + 7 |
+
+- The numbers are drawn at random (2 to 60, and 2 to 9 for the count in price), so no answer can be memorised.
+- **Held out:** the training questions and the test questions use disjoint lists of names and objects, and different seeds. The test set is 300 questions, 100 per family. A dev set of 150 questions comes from the training lists with a third seed. It is used only to check that training runs, never to pick a result on the test set.
+- **Who sees what:** fact k goes to thinking agent k, with the ask (C15's `deal`). The Solver sees only the ask. The team is **sealed** (C15's `team.chain(sealed=True)`): every agent's prompt is hidden from the later agents and from the Solver. So the facts can reach the Solver only through the latent steps.
+
+### Setup
+
+- Model: Qwen2.5-3B-Instruct, bf16, as in C15. Three thinking agents (Planner, Critic, Refiner) and the Solver, with C15's prompts.
+- m = 8 latent steps per thinking agent, in training and in the eval. Greedy decoding, at most 64 new tokens.
+- **What trains** (the base weights stay frozen):
+  - the thought adapter of C13 (`adapter.py`), rank 64, which changes the soft thoughts the thinking agents feed back;
+  - a LoRA of rank 16 on the attention projections, switched on **only while the Solver reads and answers** (a "reader LoRA"). The thinking agents run on the frozen model. So on the writing side only the thought vectors change, and the random control below is written by exactly the same frozen weights.
+- Training target: the worked answer, for example `14 + 27 + 9 = 50.` then `The answer is 50.` and the chat template's close. Cross-entropy on the target tokens only (`team.target_loss`), with gradients flowing back through the Solver's reading of the latent memory into every latent step and into the adapter.
+- 6,000 training questions, one epoch, AdamW. Learning rate and batch are fixed before the test set is run; the dev set may be used to check that the loss falls.
+
+### Systems, all on the same 300 test questions
+
+| System | Weights | What reaches the Solver |
+|---|---|---|
+| single_full | base | the whole question (the ceiling) |
+| alone | base | the ask only (the floor) |
+| text_notes@3 | base | each thinking agent writes a note of at most 8 tokens from its fact; the Solver reads the ask and the three notes. A text hand-off with the same budget, 8 positions per agent |
+| latent_sealed | base | untrained soft thoughts (C15's system) |
+| random_sealed | base | random thoughts at the soft norm |
+| **trained_latent** | adapter + reader LoRA | trained soft thoughts |
+| **trained_random** | the same adapter + reader LoRA | random thoughts at the soft norm. The same reader, with thoughts that carry nothing |
+| random_reader | a reader LoRA trained the same way but on random thoughts | random thoughts. Tells "the reader learned to read the facts out of any latent step's keys and values" apart from "the thought vectors carry them" |
+
+### What counts
+
+- **Primary test (the gate):** trained_latent against trained_random, exact McNemar on the same questions. C17 **passes** if trained_latent is right on at least 10 points more of the questions and p < 0.001.
+- Secondary, reported and not gated: trained_latent against random_reader, text_notes@3, latent_sealed and alone; each family on its own; and accuracy on the 150 dev questions.
+- A negative result is recorded as one.
+
+Predictions, written before the run:
+- The untrained sealed systems stay at the floor, as in C15.
+- text_notes@3 is close to the ceiling, because 8 tokens hold one short fact.
+- The gate is the open question. If it passes, the reader may still learn to read facts from random_reader's keys and values, so random_reader may also rise above the floor.
+
+### Acceptance for the code
+
+- Standard-library unit tests (no torch): the generator is reproducible by seed; every question has three facts, one ask and the right integer answer; train and test name and object lists are disjoint; the hands follow `deal`.
+- Tiny-model tests (skip without torch):
+  - the reader LoRA is off during the thinking agents' turns and on during the Solver's, and switching it off gives the base model exactly;
+  - the training loss runs through the sealed split chain and its gradient reaches the adapter and the LoRA factors but no base weight;
+  - a short training run lowers the loss and saves a checkpoint that loads back with the same scope;
+  - the default three-agent path and `latent_loss` with its default arguments are unchanged;
+  - text_notes passes each agent's note to the Solver and caps each note at its budget;
+  - the eval runner writes every system and the McNemar comparisons.
+- The full runtime suite still passes.
