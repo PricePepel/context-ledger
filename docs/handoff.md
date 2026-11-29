@@ -8,6 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
+
+Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
+
+Next owner: after 10 more cards are reviewed under these rules, run `node scripts/review-rounds.mjs 10` and compare with 4.92 (the H16 eval, E5); revert section 4 if it is worse. H17 (one evals and handoff file per card) waits for the coordinator's go-ahead.
+
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 
 Branch `claude/t1-mapper-hub-a864f6`. [mapper-hub.md](mapper-hub.md) is the design: every model gets an encoder into a shared space and a decoder out of it, so a library of N models needs 2N parts where direct mappers need N × (N − 1). The eval and its pass rule are in [evals.md](evals.md) under T1a, fixed before any run. No GPU was used and no model was downloaded.

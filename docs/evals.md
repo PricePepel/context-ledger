@@ -6945,3 +6945,31 @@ The certification ran from 16:37 to 19:57 (times from the run log): 418 single r
 
 - **W3b, a refusal check:** needed before the team answers text from outside its operator, and not before. The trigger is the same as for taking W2 and W3 out of draft: a file read, a tool call, an agent relaying text from a transcript, page or file, or another app calling the chat route.
 - **W3c, a score that ranks:** research for whenever abstention is wanted again. It has no trigger.
+
+## H16 — Clarify, two-part review and fresh evidence (defined 2026-11-29)
+
+Order, stated plainly: the repeated-heading rule in `scripts/check.mjs` and its tests were written before this section, then this section, then the AGENTS.md and PR template changes and their tests.
+
+What changes, and the source for each:
+
+- A `Clarifications:` list under each card's eval, up to five `- Q: … → A: …` items whose answer would change the design or the eval, or `Clarifications: none` (GitHub spec-kit's clarify step, which caps itself at five questions and records answers the same way).
+- The review has two parts: spec (nothing missing, extra or misread, and every claim supported by recorded results), then code (correctness, tests that would fail, section 6). The reviewer gets the eval, the diff and the walkthrough, not the chat history, and is never told what not to flag (obra/superpowers' task reviewer and its rules against trusting the implementer's report).
+- `Nit`, `Optional` and `FYI` items do not block and are logged, never dropped silently (Google's review guide labels comments so authors do not read every one as mandatory).
+- Results are claimed only from output run after the last change, quoted in the PR's new Evidence section; the PR also gets a Walkthrough section (superpowers' verification-before-completion; Simon Willison's linear walkthroughs).
+- AGENTS.md stays a short map: at most 90 lines (OpenAI's harness post: about 100 lines, pointing into `docs/`).
+- `scripts/check.mjs` reports a level-2 heading in docs/evals.md that repeats one already there. The 26 repeats on main today are listed with their count in `scripts/evals-duplicate-headings.json`, so no open branch turns red; H17 removes them.
+
+Not adopted, and why: a cap on review rounds (superpowers stops at five). D4 and P3 took 12 rounds and their late rounds still found real defects, so a cap could cut findings; the current stop rule stays.
+
+Clarifications:
+- Q: Does the duplicate check fail on the 26 repeats already on main? → A: No. They are a baseline that may only shrink; the coordinator asked for this so W1, T4, C17 and L5 stay green.
+- Q: Split docs/evals.md per card now? → A: No. That is H17, started only when the coordinator says the open branches allow it.
+- Q: Does a two-part review mean two reviewers? → A: No. One independent reviewer gives both parts, as superpowers does; the stop rule (high and medium block) is unchanged.
+
+Acceptance (synthetic data only):
+
+- E1. `tests/agents-rules.test.mjs` finds in AGENTS.md section 4: the clarifications list (capped at five, `Q:`/`A:`, or none), fresh evidence, the independent reviewer, the human for security, export or signing, both review parts, no chat history, never muzzled, "High and medium findings block", and minor labels never dropped silently.
+- E2. AGENTS.md is at most 90 lines and the PR template at most 40; the template has Walkthrough and Evidence sections and asks for both review parts.
+- E3. `tests/check.test.mjs`: a new repeated `## ` heading in docs/evals.md is a `repeated-heading` finding at its line, also with CRLF; other files are not checked; a baseline heading passes at its count and fails at one more; fenced and `### ` headings are ignored; trailing spaces do not hide a repeat; the committed docs/evals.md has no repeats beyond the baseline, and the baseline has at most 26 headings.
+- E4. Every earlier test still passes, including the H12 section 6 and H13 repeated-finding tests.
+- E5. The guard, measured later: `node scripts/review-rounds.mjs 25` gives 4.92 today (the highest review round named in each card's section, first copy of each heading, last 25 of 49 reviewed cards). After the next 10 cards reviewed under H16, `node scripts/review-rounds.mjs 10` must be at most 4.92, and each of those cards must record both review parts. If either fails, revert the AGENTS.md section 4 and PR template changes and record why here.

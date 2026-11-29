@@ -563,3 +563,35 @@ test('card H10 review 8: a shifted limit is not a lone 1', () => {
   assert.deepEqual(rules(checkFile('src/a.mjs', utf8('if (label.length < 1 << 9) reject();'))), ['label-length']);
   assert.deepEqual(checkFile('src/a.mjs', utf8('if (label.length < 1) refuse();')), []);
 });
+
+// Card H16: a repeated level-2 heading in docs/evals.md is a finding, except the repeats
+// that were already there, which are listed with their count in the baseline file.
+test('card H16: a new repeated section heading in docs/evals.md is a finding', async () => {
+  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const none = new Map();
+  const text = '# Evals\n## A card\ntext\n## B card\n## A card\n';
+  const repeats = repeatedHeadings(text, none);
+  assert.deepEqual(repeats.map(repeat => repeat.heading), ['## A card']);
+  const findings = checkFile('docs/evals.md', utf8(text));
+  assert.deepEqual(rules(findings), ['repeated-heading']);
+  assert.equal(findings[0].line, 5);
+  assert.deepEqual(rules(checkFile('docs/handoff.md', utf8(text))), [], 'only docs/evals.md');
+  assert.deepEqual(rules(checkFile('docs/evals.md', utf8(text.replace(/\n/gu, '\r\n')))), ['repeated-heading'], 'CRLF');
+});
+
+test('card H16: baseline repeats pass, one more copy fails, and fenced or deeper headings are ignored', async () => {
+  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const allowed = new Map([['## Old card', 2]]);
+  assert.deepEqual(repeatedHeadings('## Old card\n## Old card\n', allowed), []);
+  assert.deepEqual(repeatedHeadings('## Old card\n## Old card\n## Old card\n', allowed).length, 1);
+  assert.deepEqual(repeatedHeadings('## X\n```\n## X\n```\n### Y\n### Y\n', new Map()), []);
+  assert.deepEqual(repeatedHeadings('## X  \n## X\n', new Map()).length, 1, 'trailing spaces do not hide a repeat');
+});
+
+test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  assert.deepEqual(repeatedHeadings(readFileSync(join(repo, 'docs', 'evals.md'), 'utf8')), []);
+  const baseline = JSON.parse(readFileSync(join(repo, 'scripts', 'evals-duplicate-headings.json'), 'utf8'));
+  assert.ok(Object.keys(baseline.headings).length <= 26, 'the baseline only shrinks');
+});

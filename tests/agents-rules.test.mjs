@@ -69,3 +69,52 @@ test('the section 6 rule fails on a removed rule list, a second copy, or a manua
   assert.notEqual(sectionSixProblems(agents.replace(checkerLine, `${checkerLine}\n- Before a PR, look through the changed files\n  and scan them for raw bidi characters.`)).length, 0, 'a scan on a wrapped line');
   assert.notEqual(sectionSixProblems(agents.replace(checkerLine, `${checkerLine}\n- The server binds to loopback only.`)).length, 0, 'the listen rule restated');
 });
+
+// Card H16: practices from spec-kit (clarify), superpowers (spec then code review, fresh
+// evidence), the Google review guide (severity labels) and the OpenAI harness post (short map).
+// The checks look for each part, and for the stop rule staying as strong as before.
+const sectionFour = agents => agents.split('## 4.')[1].split('## 5.')[0];
+
+test('AGENTS.md section 4 asks for clarifications, two-part reviews and fresh evidence', () => {
+  const four = sectionFour(read('AGENTS.md'));
+  const one = four.split(/\n1\. /u)[1].split(/\n2\. /u)[0];
+  assert.match(one, /Clarifications:/u, 'a clarifications list under the eval');
+  assert.match(one, /up to five/iu, 'capped, so it stays cheap');
+  assert.match(one, /Q: .*A: /u, 'recorded as question and answer');
+  assert.match(one, /Clarifications: none/u, 'or says there are none');
+  const three = four.split(/\n3\. /u)[1].split(/\n4\. /u)[0];
+  assert.match(three, /after your last change/iu, 'evidence is fresh');
+  const review = four.split(/\n4\. /u)[1].split(/\n5\. /u)[0];
+  assert.match(review, /different agent or model/u, 'still independent');
+  assert.match(review, /human[^.]*security, export or signing/u, 'still a human for security');
+  assert.match(review, /- Spec:[^\n]*eval/u, 'a spec part against the eval');
+  assert.match(review, /support every claim/u, 'claims checked against results');
+  assert.match(review, /- Code:[^\n]*tests that would fail/u, 'a code part that checks the tests');
+  assert.match(review, /not your chat history/u, 'the reviewer is not anchored');
+  assert.match(review, /never tell it what not to flag/u, 'the reviewer is not muzzled');
+  assert.match(review, /High and medium findings block/u, 'the stop rule is unchanged');
+  assert.match(review, /`Nit`, `Optional` or `FYI`[^.]*never dropped silently/u, 'minor items are kept');
+});
+
+test('the rules file stays a short map', () => {
+  assert.ok(read('AGENTS.md').split('\n').length <= 90, 'AGENTS.md at most 90 lines');
+  assert.ok(read('.github/pull_request_template.md').split('\n').length <= 40, 'PR template at most 40 lines');
+});
+
+test('the PR template asks for a walkthrough, evidence and both review parts', () => {
+  const template = read('.github/pull_request_template.md');
+  assert.match(template, /^## Walkthrough\r?$/mu);
+  assert.match(template, /^## Evidence\r?$/mu);
+  assert.match(template, /Clarifications:/u);
+  assert.match(template, /both parts \(spec, then code\)/u);
+});
+
+test('the review-rounds guard reads each card once and averages the last ones', async () => {
+  const { reviewRounds, meanRounds } = await import('../scripts/review-rounds.mjs');
+  const text = '# Evals\n## A\nCodex round 1, round 3.\n## B\nno review\n## C\nRound 2\n## A\nround 9\n';
+  const cards = reviewRounds(text);
+  assert.deepEqual(cards, [{ heading: 'A', rounds: 3 }, { heading: 'C', rounds: 2 }]);
+  assert.equal(meanRounds(cards, 1), 2);
+  assert.equal(meanRounds(cards, 5), 2.5);
+  assert.equal(meanRounds([], 5), 0);
+});

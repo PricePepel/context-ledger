@@ -8,6 +8,31 @@ import { extname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
 
+// Card H16: a level-2 heading in docs/evals.md names one card's section. Repeats that were
+// already there are listed in evals-duplicate-headings.json; any other repeat is a finding.
+const evalsPath = 'docs/evals.md';
+const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
+const fence = /^\s*(?:```|~~~)/u;
+
+export function repeatedHeadings(text, allowed = knownRepeats) {
+  const counts = new Map();
+  const repeats = [];
+  let inFence = false;
+  let index = 0;
+  for (const line of text.split('\n')) {
+    const bare = line.replace(/\r$/u, '');
+    if (fence.test(bare)) inFence = !inFence;
+    else if (!inFence && bare.startsWith('## ')) {
+      const heading = bare.trimEnd();
+      const count = (counts.get(heading) ?? 0) + 1;
+      counts.set(heading, count);
+      if (count > (allowed.get(heading) ?? 1)) repeats.push({ index, heading });
+    }
+    index += line.length + 1;
+  }
+  return repeats;
+}
+
 const binaryExtensions = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
   '.mp4', '.webm', '.pdf', '.zip', '.gz', '.sqlite', '.pt',
@@ -347,6 +372,11 @@ export function checkFile(path, bytes, { browser = false } = {}) {
       for (const match of code.matchAll(listenReference)) {
         add(match.index, 'loopback-only', "listen passed along instead of called, so its host cannot be checked; call listen({ port, host: '127.0.0.1' }) directly (AGENTS.md section 6: loopback only)");
       }
+    }
+  }
+  if (path === evalsPath) {
+    for (const { index, heading } of repeatedHeadings(text)) {
+      add(index, 'repeated-heading', `"${terminalLabel(heading.slice(3))}" is already a section heading in docs/evals.md; add to that section, or name this card's section differently (card H16)`);
     }
   }
   return findings;
