@@ -9,7 +9,7 @@ import os
 
 from latent_compare.models import MODELS
 from latent_compare.run import fingerprint
-from latent_compare.stats import compare, mean
+from latent_compare.stats import compare, mean, paired_interval
 
 SMALL = "qwen1.5"
 BIG_READERS = ("qwen7", "llama8", "mistral7", "qwen14")
@@ -50,11 +50,13 @@ def paired(a, b):
     if not items:
         return None
     left, right = [a[i] for i in items], [b[i] for i in items]
-    return {**compare(left, right), "a": round(mean(left), 4), "b": round(mean(right), 4)}
+    # compare() rounds for display; the decision uses the unrounded lower end (Codex round 8).
+    low, _ = paired_interval(left, right)
+    return {**compare(left, right), "a": round(mean(left), 4), "b": round(mean(right), 4), "lowExact": low}
 
 
 def above_zero(result):
-    return bool(result) and result["low"] > 0
+    return bool(result) and result.get("lowExact", result["low"]) > 0
 
 
 def decide(comparisons, planned, items):
@@ -146,8 +148,12 @@ def exactness(resident, streamed, expected=None):
 def s2(timing):
     """S2 on the cpu-50 timing file."""
     row = timing["lengths"][S2_LENGTH]
-    return {"secondsPer1kTokens": row["secondsPer1kTokens"], "limit": S2_LIMIT_SECONDS_PER_1K,
-            "pass": row["secondsPer1kTokens"] <= S2_LIMIT_SECONDS_PER_1K}
+    # Decided at full precision where the file has it (Codex round 8); older files hold the
+    # median rounded to 0.1 ms, so their rate is recomputed from that, not from the rounded rate.
+    seconds = row.get("prefillSecondsExact", row["prefillSeconds"])
+    rate = seconds / int(S2_LENGTH) * 1000
+    return {"secondsPer1kTokens": round(rate, 4), "limit": S2_LIMIT_SECONDS_PER_1K,
+            "pass": rate <= S2_LIMIT_SECONDS_PER_1K}
 
 
 def stream_rate(resident, streamed, length=S2_LENGTH):
@@ -181,12 +187,14 @@ def verdict(s1, s2_pass, s3, q1, q2, summary_from_streamed=None):
     checkpoint (True), known not to (False), or its checkpoint is not recorded (None). The build
     row claims a streamed reader's summary helps, which only the first shows (Codex rounds 2, 3).
     A failed check means no tested arm cleared the preset rule, not that it lost (round 3)."""
+    # A measured failure that decides a row decides it even when a later check has no
+    # measurement (Codex round 8): rows 1 and 2 need only the checks they name.
+    if s1 is False or s2_pass is False:
+        return "do not build: the read-once step is not affordable or not exact"
+    if s1 and s2_pass and q1 is False:
+        return "do not build: no bigger reader showed an improvement over the small reader under the preset rule"
     if None in (s1, s2_pass, s3, q1, q2):
         return "incomplete: a check has no measurement"
-    if not (s1 and s2_pass):
-        return "do not build: the read-once step is not affordable or not exact"
-    if not q1:
-        return "do not build: no bigger reader showed an improvement over the small reader under the preset rule"
     if not s3:
         return "outside the rule table: the cache did not survive the move (S3 fails)"
     if q2 and summary_from_streamed is None:

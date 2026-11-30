@@ -274,6 +274,21 @@ class SummarySourceTest(unittest.TestCase):
         # Codex round 7, finding 4 (low): a known checkpoint with unknown mode says what is missing.
         self.assertIn("checkpoint or streaming mode", analysis.verdict(True, True, True, True, True))
 
+    def test_a_measured_failure_decides_its_row_even_with_a_later_check_missing(self):
+        # Codex round 8, finding 1.
+        self.assertTrue(analysis.verdict(False, True, True, True, None).startswith("do not build: the read-once"))
+        self.assertTrue(analysis.verdict(True, False, None, None, None).startswith("do not build: the read-once"))
+        self.assertTrue(analysis.verdict(True, True, None, False, None).startswith("do not build: no bigger reader"))
+        self.assertTrue(analysis.verdict(True, None, True, True, False).startswith("incomplete"))
+
+    def test_decisions_use_full_precision(self):
+        # Codex round 8, finding 3: a positive lower end rounded to 0.0, and a rate just over 5 s rounded to 5.0.
+        self.assertTrue(analysis.above_zero({"low": 0.0, "lowExact": 0.00001}))
+        self.assertFalse(analysis.above_zero({"low": 0.0, "lowExact": 0.0}))
+        over = {"lengths": {"2048": {"prefillSeconds": 10.2401, "prefillSecondsExact": 10.24001}}}
+        self.assertFalse(analysis.s2(over)["pass"])
+        self.assertTrue(analysis.s2({"lengths": {"2048": {"prefillSeconds": 10.24}}})["pass"])
+
     def test_a_failed_move_is_outside_the_table_and_missing_files_are_incomplete(self):
         # Review finding 2: S3 failing used to read as "only a mapper could carry it", and a
         # missing exact file as "not affordable or not exact".
@@ -286,9 +301,9 @@ class SummarySourceTest(unittest.TestCase):
             analysis.quality({"qwen1.5": {"results": {"long-000": {"text": {"f1": 1.0}}}}})
 
     def test_s2_uses_the_2048_token_row(self):
-        timing = {"lengths": {"2048": {"secondsPer1kTokens": 5.0}}}
+        timing = {"lengths": {"2048": {"prefillSeconds": 10.24}}}            # 5.0 s per 1,000 tokens
         self.assertTrue(analysis.s2(timing)["pass"])
-        timing["lengths"]["2048"]["secondsPer1kTokens"] = 5.01
+        timing["lengths"]["2048"]["prefillSeconds"] = 10.27
         self.assertFalse(analysis.s2(timing)["pass"])
 
 
@@ -329,6 +344,21 @@ class ItemSetTest(unittest.TestCase):
             with open(os.path.join(l2, "receive", "qwen1.5.json"), "w", encoding="utf-8") as handle:
                 json.dump({"model": model, "itemsId": fingerprint(new), "results": scores}, handle)
             self.assertEqual(analysis.report(out, l2)["items"]["unverified"], [])
+            # Codex round 8, finding 4: the report itself sends timing files and reader slots
+            # through the checks, with the valid case above as the control.
+            run = {"model": "m", "checkpoint": "c170", "mode": "resident", "layers": 32, "streamedLayers": 0,
+                   "itemsId": fingerprint(old), "lengths": {}}
+            with open(os.path.join(out, "timing-resident.json"), "w", encoding="utf-8") as handle:
+                json.dump(run, handle)
+            with self.assertRaises(ValueError):
+                analysis.report(out, l2)
+            os.remove(os.path.join(out, "timing-resident.json"))
+            wrong = {"model": {"key": "qwen7", "id": "Qwen/Qwen2.5-7B-Instruct-AWQ"}, "itemsId": fingerprint(new),
+                     "results": scores}
+            with open(os.path.join(l2, "receive", "mistral7.json"), "w", encoding="utf-8") as handle:
+                json.dump(wrong, handle)
+            with self.assertRaises(ValueError):
+                analysis.report(out, l2)
 
     def test_files_without_a_fingerprint_are_listed_as_unverified(self):
         result = analysis.check_items({"qwen14": {"model": "qwen14", "results": {}}}, {"main": []},

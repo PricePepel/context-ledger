@@ -206,7 +206,7 @@ def phase_timing(args):
             kv = kv_then_decode(reader, out, drop_page_cache if args.mode == "disk" else None)
             seconds = statistics.median(runs)
             record["lengths"][str(length)] = {
-                "prefillSeconds": round(seconds, 4), "runs": [round(r, 4) for r in runs],
+                "prefillSeconds": round(seconds, 4), "prefillSecondsExact": seconds, "runs": [round(r, 4) for r in runs],
                 "secondsPer1kTokens": round(seconds / length * 1000, 4),
                 "diskReadSeconds": round(statistics.median(reads), 4) if args.mode == "disk" else None,
                 "peakGpuGiB": round(max(peaks) / 2 ** 30, 3), **kv,
