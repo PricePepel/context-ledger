@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { diagnose } from '../evals/bridge/diagnose2.mjs';
 import { canon, gradeOne, gradeReply2 } from '../evals/bridge/grade2.mjs';
 import { DEV_SEEDS, SERVICES, TEST_SEED_BASE, makeContext2, renderLog2 } from '../evals/bridge/items2.mjs';
-import { message2, report2, smoke } from '../evals/bridge/run2.mjs';
+import { message2, pilot2, pullIndex, report2, smoke } from '../evals/bridge/run2.mjs';
 
 const fake = fileURLToPath(new URL('../evals/bridge/fake-cli.mjs', import.meta.url));
 const contexts = DEV_SEEDS.slice(0, 6).map(s => makeContext2(s, 12000));
@@ -112,6 +112,38 @@ test('X1 v2 messages: excerpts are labelled, every arm carries the whole checkli
   assert.ok(message2(c, 'oracle').length < message2(c, 'full').length * 0.25);
   for (const arm of ['full', 'oracle', 'lexical', 'none']) {
     for (const q of c.questions) assert.ok(message2(c, arm).includes(`${q.id} (${q.format}): `), `${arm} ${q.id}`);
+  }
+});
+
+test('X1 v2 pull index is the glossary only, with no graded value', () => {
+  const c = contexts[2];
+  const index = pullIndex(c);
+  assert.equal(index.split('\n').filter(l => /^L\d+ note: /.test(l)).length, Object.keys(SERVICES).length);
+  for (const q of c.questions) {
+    if (q.grade.type === 'value') assert.ok(!index.includes(String(q.grade.answer)), q.kind);
+  }
+});
+
+test('X1 v2 test-seed pilot with the fake CLI: all arms, both directions, packet by the other model, resumable', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'x1p-'));
+  try {
+    writeFileSync(join(dir, 'bridge-baseline.json'), JSON.stringify({ fable: { baseline: 1000 }, astra: { baseline: 25000 } }));
+    const cli = { fable: { command: process.execPath, prefix: [fake, 'claude'], shell: false },
+      astra: { command: process.execPath, prefix: [fake, 'codex'], shell: false } };
+    const options = { dir, cli, receivers: ['fable', 'astra'], arms: ['full', 'pull', 'packet', 'oracle', 'none'],
+      contexts: 2, tokens: 2000, parallel: 4, maxUsd: 100 };
+    await pilot2(options);
+    const out = report2(dir, 'bridge2-test-rows.jsonl');
+    for (const arm of ['full', 'pull', 'packet', 'oracle']) assert.equal(out[arm].n, 4, arm);
+    assert.equal(out.none.n, 4);
+    const rows = (await import('node:fs')).readFileSync(join(dir, 'bridge2-test-rows.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.ok(rows.filter(r => r.arm === 'packet').every(r => r.calls === 2 && r.sender !== r.receiver));
+    assert.ok(rows.filter(r => r.arm === 'pull').every(r => r.calls === 2));
+    await pilot2(options);
+    const again = (await import('node:fs')).readFileSync(join(dir, 'bridge2-test-rows.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(again.length, rows.length, 'a resumed run repeats no call');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

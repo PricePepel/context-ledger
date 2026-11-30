@@ -11,8 +11,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { call } from './cli.mjs';
+import { parseReply } from './grade.mjs';
 import { FORMAT_HELP, gradeReply2 } from './grade2.mjs';
-import { DEV_SEEDS, makeContext2, renderLog2 } from './items2.mjs';
+import { DEV_SEEDS, TEST_SEED_BASE, makeContext2, renderLog2 } from './items2.mjs';
 import { DIR, USAGE_LIMIT } from './run.mjs';
 import { select } from './select.mjs';
 import { modelledCost, pairedInterval } from './stats.mjs';
@@ -67,10 +68,123 @@ export async function smoke(options) {
   }
 }
 
-export function report2(dir) {
-  const rows = load(join(dir, 'bridge2-rows.jsonl')).filter(r => !r.infra);
+// ---- Pull and packet (docs/evals.md, "X1 v2: arms for the test-seed run"). ----
+
+const PULL_SYSTEM = 'You are an AI agent taking over a project from another agent. You cannot see the shared work log ' +
+  'yet; you can search it. Reply with exactly one JSON object {"queries": [...]} holding up to 8 short search queries ' +
+  'that will find the log lines you need for the checklist, and nothing else.';
+const PACKET_SYSTEM = 'You are an AI agent handing your project over to another agent who has not seen your work log. ' +
+  'Write the hand-off note from the log in the message, in plain text, at most 1,500 tokens, with these sections: ' +
+  'Current values (production and staging), Constraints and limits, Decisions and reasons, Failed attempts, Open items ' +
+  'and blockers, Contacts and vendors, Identifiers, Other state. Copy values, names and identifiers exactly. Do not run ' +
+  'any command or tool.';
+
+/** The index a pull receiver starts from: the log's own glossary of services, and its shape. */
+export function pullIndex(context) {
+  const notes = context.lines.map((l, i) => ({ l, i })).filter(({ l }) => l.text.startsWith('note: '));
+  return `The shared work log has ${context.lines.length} lines over days 1 to 5, written by the agents planner, ` +
+    `builder, reviewer, ops and lead. Its glossary:\n${notes.map(({ l, i }) => `L${i + 1} ${l.text}`).join('\n')}`;
+}
+
+function checklist(context) {
+  return context.questions.map(q => `${q.id} (${q.format}): ${q.question}`).join('\n');
+}
+
+function costOf(receiver, result, base) {
+  const netInput = Math.max(0, result.input - base[receiver].baseline);
+  return { netInput, output: result.output, cost: modelledCost(receiver, { netInput, output: result.output }) };
+}
+
+const cap = text => Math.max(0.5, 3 * ((text.length / 2.6) * 10 / 1e6 + 0.1));
+
+/**
+ * One arm on one context. sender is the model that writes the packet (the other model in a
+ * hand-off). Returns the row to save; infra marks an infrastructure failure.
+ */
+export async function runArm2(receiver, context, arm, base, options, sender) {
+  const calls = [];
+  const once = async (who, system, text) => {
+    const result = await call(who, { system, message: text, maxUsd: cap(text), cli: options.cli });
+    calls.push({ who, ...result, ...(result.infra ? {} : costOf(who, result, base)) });
+    return result;
+  };
+  let shared;
+  let label;
+  let extra = {};
+  if (arm === 'pull') {
+    const ask = `${context.task}\n\n${pullIndex(context)}\n\nRelease checklist:\n${checklist(context)}\n`;
+    const first = await once(receiver, PULL_SYSTEM, ask);
+    if (first.infra) return { infra: first.infra, calls };
+    const queries = (parseReply(first.reply)?.queries ?? []).filter(q => typeof q === 'string').slice(0, 8);
+    shared = renderLog2(context, select(context.lines, queries.length ? queries : [context.task], 0.10));
+    label = 'search results';
+    extra = { queries };
+  } else if (arm === 'packet') {
+    const writer = await once(sender, PACKET_SYSTEM, `Shared work log:\n${renderLog2(context)}\n`);
+    if (writer.infra) return { infra: writer.infra, calls };
+    shared = writer.reply;
+    label = `hand-off note from the previous agent`;
+    extra = { packetChars: writer.reply.length, sender };
+  }
+  const text = shared === undefined ? message2(context, arm)
+    : `${context.task}\n\nShared work log (${label}):\n${shared}\n\nRelease checklist:\n${checklist(context)}\n`;
+  const answer = await once(receiver, SYSTEM2, text);
+  if (answer.infra) return { infra: answer.infra, calls };
+  const g = gradeReply2(context, answer.reply);
+  return {
+    accuracy: g.accuracy, byKind: g.byKind, fabricated: g.fabricated, failed: !g.parsed, ...extra,
+    netInput: calls.reduce((s, c) => s + (c.netInput ?? 0), 0), output: calls.reduce((s, c) => s + (c.output ?? 0), 0),
+    cost: calls.reduce((s, c) => s + (c.cost ?? 0), 0), ms: calls.reduce((s, c) => s + c.ms, 0),
+    calls: calls.length, reply: answer.reply.slice(0, 6000),
+  };
+}
+
+async function pool(tasks, size) {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(size, tasks.length) }, async () => {
+    while (next < tasks.length) { const task = tasks[next++]; await task(); }
+  });
+  await Promise.all(workers);
+}
+
+/** The test-seed run: contexts x arms, run in parallel, resumable, with a list-price cap. */
+export async function pilot2(options) {
+  const base = JSON.parse(readFileSync(join(options.dir, 'bridge-baseline.json'), 'utf8'));
+  const path = join(options.dir, 'bridge2-test-rows.jsonl');
+  const done = new Set(load(path).filter(r => !r.infra).map(r => `${r.receiver}|${r.context}|${r.arm}`));
+  let spent = load(path).reduce((s, r) => s + (r.cost ?? 0), 0);
+  let stopped = null;
+  const tasks = [];
+  for (const receiver of options.receivers) {
+    const sender = receiver === 'fable' ? 'astra' : 'fable';
+    for (let k = 0; k < options.contexts; k += 1) {
+      const context = makeContext2(TEST_SEED_BASE + (receiver === 'fable' ? 0 : 1000) + k, options.tokens);
+      for (const arm of options.arms) {
+        if (arm === 'none' && k >= 6) continue;
+        if (done.has(`${receiver}|${context.id}|${arm}`)) continue;
+        tasks.push(async () => {
+          if (stopped) return;
+          if (spent > options.maxUsd) { stopped = `Spend cap reached: $${spent.toFixed(2)}`; return; }
+          if (options.dryRun) { console.log(`${receiver} ${context.id} ${arm}`); return; }
+          const row = { receiver, context: context.id, seed: context.seed, tokens: context.tokens, arm,
+            ...(await runArm2(receiver, context, arm, base, options, sender)) };
+          spent += row.cost ?? 0;
+          appendFileSync(path, JSON.stringify(row) + '\n');
+          console.log(`${receiver} ${context.id} ${arm} ${row.infra ? 'INFRA ' + row.infra.slice(0, 80) : `acc=${row.accuracy.toFixed(2)} $${row.cost.toFixed(3)} ${row.ms}ms`} total=$${spent.toFixed(2)}`);
+          if (row.infra && USAGE_LIMIT.test(row.infra)) stopped = row.infra;
+        });
+      }
+    }
+  }
+  await pool(tasks, options.parallel);
+  if (stopped) console.log(`stopped: ${stopped}`);
+  return { spent, stopped };
+}
+
+export function report2(dir, file = 'bridge2-rows.jsonl') {
+  const rows = load(join(dir, file)).filter(r => !r.infra);
   const out = {};
-  for (const arm of ['full', 'oracle', 'lexical', 'none']) {
+  for (const arm of ['full', 'pull', 'packet', 'oracle', 'lexical', 'none']) {
     const xs = rows.filter(r => r.arm === arm);
     if (!xs.length) continue;
     const kinds = {};
@@ -86,8 +200,13 @@ export function report2(dir) {
     const diffs = rows.filter(r => r.arm === a).map(r => by.get(`${r.receiver}|${r.context}|${b}`) && r.accuracy - by.get(`${r.receiver}|${r.context}|${b}`).accuracy).filter(x => x !== undefined);
     return pairedInterval(diffs);
   };
-  out['oracle-full'] = pair('oracle', 'full');
+  for (const arm of ['pull', 'packet', 'oracle']) out[`${arm}-full`] = pair(arm, 'full');
   out['oracle-lexical'] = pair('oracle', 'lexical');
+  const costPair = arm => {
+    const by = new Map(rows.map(r => [`${r.receiver}|${r.context}|${r.arm}`, r]));
+    return pairedInterval(rows.filter(r => r.arm === arm).map(r => by.get(`${r.receiver}|${r.context}|full`) && r.cost - by.get(`${r.receiver}|${r.context}|full`).cost).filter(x => x !== undefined));
+  };
+  for (const arm of ['pull', 'packet', 'oracle']) out[`${arm}-full cost`] = costPair(arm);
   return out;
 }
 
@@ -96,7 +215,14 @@ async function main() {
   const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const dir = value('--dir') ?? DIR;
   mkdirSync(dir, { recursive: true });
-  if (args.includes('--report')) { console.log(JSON.stringify(report2(dir), null, 1)); return; }
+  if (args.includes('--report')) { console.log(JSON.stringify(report2(dir, value('--file') ?? 'bridge2-rows.jsonl'), null, 1)); return; }
+  if (args.includes('--pilot')) {
+    const r = await pilot2({ dir, dryRun: args.includes('--dry-run'), receivers: (value('--receivers') ?? 'fable,astra').split(','),
+      arms: (value('--arms') ?? 'full,pull,packet,oracle,none').split(','), contexts: Number(value('--contexts') ?? 30),
+      tokens: Number(value('--tokens') ?? 48000), parallel: Number(value('--parallel') ?? 8), maxUsd: Number(value('--max-usd') ?? 130) });
+    console.log(JSON.stringify(r));
+    return;
+  }
   if (args.includes('--smoke')) {
     const plan = value('--plan')?.split(',').map(p => p.split(':').map(Number));
     await smoke({ dir, dryRun: args.includes('--dry-run'), receivers: value('--receivers')?.split(','),
