@@ -8,6 +8,45 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
+
+Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.
+
+- **Result:** the one finished run failed the gate. Qwen2.5-3B was trained with a thought adapter and a reader LoRA (on only while the Solver reads) on synthetic three-fact questions, the team sealed so the facts could reach the Solver only through the latent steps. On 300 held-out questions the trained thoughts and random thoughts read by the same reader each scored 2 of 300 (p = 1). The Solver learned the answer's form and made up the numbers.
+- **Run 2** (the LoRA in the thinking agents too, lr 5e-4, test seed 1) was stopped by Ruslan mid-training. It has no result. Restart only on his word; the commands are in the eval log.
+- **Code:** `runtime/latent_team/split_facts.py` (generator with disjoint train and test vocabularies, the text-notes hand-off, `train`, `eval` and `combine` with the gate); `lora.py` gains `lora_switched`; `team.py` gains `reader_lora`, `_writing()` and split arguments on `latent_loss`, all additive (W1's hooks are untouched). Tests in `runtime/tests/test_split_facts.py`.
+- **Not for shipping:** W1 flags a loaded thought adapter as a configuration fault, so a trained team would need a design decision from Ruslan.
+- **Next owner:**
+  - C16 stays blocked on a hand-off that carries facts. Until one does, its choice is between one agent and a vote.
+  - Before any rerun, consider hiding the turn-closing tokens (Codex round 1, high: a channel open to every arm) and a fixed-norm random control.
+  - The text-notes baseline at 8 tokens was weak (8 of 300). It needs a longer budget or a stricter note prompt before it can serve as a ceiling.
+- Machine note: a GPU run started from a session dies with that session. Start long runs inside WSL with `setsid nohup` so they survive, and have the script release the lock on exit.
+
+## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
+
+Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
+
+Next owner: list the next 10 code-changing cards whose first review round comes after H16 merges in the H16 eval (cards already in review then do not count). When the tenth merges, run the E5 audit exactly as the eval sets it out: both lists of code-changing cards in merge order, the seed from the tenth merge commit, a packet of acceptance criteria and the diff without the docs files, one auditor for all six, Ruslan adjudicating, a second model for disputed findings whenever the lowest and highest margins fall on different sides of the gate, revert on a margin of two confirmed defects. Also revert if any of the 10 lacks both review parts with what each checked and the evidence for it, or a last round that names a commit, has no high or medium finding, and differs from the merge only in docs that record evidence or the outcome (with no code change in `git show --remerge-diff`). The revert takes AGENTS.md section 4, the PR template and their tests; the heading check stays. Review rounds are reported as cost only. H17 (one evals and handoff file per card) waits for the coordinator's go-ahead.
+
+
+## Current checkpoint: T4 big reader by layer streaming (2026-11-28)
+
+Card T4, branch `claude/t4-layer-stream-reader-6d9f82`. Ruslan asked whether AirLLM-style layer streaming (load one decoder layer at a time) could let a big model read a document once on the 16 GB laptop, with small models answering from that reading. `runtime/layer_stream/` measures it: a per-layer streamer built on transformers' meta-device model, streaming from pinned host memory or from the safetensors files, with no new dependency. `python -m layer_stream.measure <phase>` runs one phase per process, and `report` prints the verdicts.
+
+What it found (eval T4 in [the eval log](evals.md)):
+
+- **Streaming matched the resident run, and the reading is affordable.** On 10 short prompts the streamed model gave the same next-token argmax and greedy answers. Mistral-7B bf16 with half its layers streamed from host memory reads 2,048 tokens in 1.54 s (0.72 s fully resident, 3.5 s from disk), at 7.9 GiB of GPU memory instead of 14. Generation is the slow case: 0.7 to 0.9 s per token from host memory, 3 s from disk.
+- **Exactness scope.** S1 and S3 were checked on 10 short prompts streamed from host memory. The moved KV cache continued exactly once per item; reusing one cache for many questions is untested. The cache takes 131 MB per 1,000 tokens.
+- **A bigger reader reads better than Qwen2.5-1.5B** (Qwen2.5-7B +0.157 F1), but the 40-word summaries tested, from three readers, hand over less than the small model gets by reading the passage itself (−0.22 to −0.32 F1). Whether a trained mapper would carry the gain is unmeasured. A scenario estimate puts training one at about 13.8 GPU hours on this laptop with a streamed sender, against M2b-S's 5.4; it is not a bound.
+- **Verdict: do not build streaming into the runtime yet.**
+
+Next owner:
+
+1. A big-to-small mapper card needs a sender that both reads well and loads in torch. Qwen2.5-7B is the candidate, but it is AWQ-only here: loading it needs `gptqmodel` (an ADR) or a 15 GB bf16 download, which needs disk space freed first.
+2. The `accelerate` offload comparison is still open. The coordinator agreed to install it in the venv for measurement only, provided nothing in the repository imports it.
+3. Copy-compute overlap (prefetch on a second CUDA stream) is untested.
+4. Reviews: an independent Claude subagent reported 11 findings; Codex round 1 reported 6 medium findings, round 2 reported 4 medium and 2 low, round 3 reported 3 medium and 1 low, round 4 reported 3 medium and 2 low, round 5 reported 2 medium and 3 low, round 6 reported 2 medium and 3 low, round 7 reported 3 medium and 2 low, round 8 reported 2 medium and 2 low, and round 9 reported 3 medium and 1 low. All are fixed and recorded in the eval. Ruslan chose to merge after fixing round 9, without another Codex round. One check needs the GPU: compare the resident loader's logits with `from_pretrained`.
+
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 
 Branch `claude/t1-mapper-hub-a864f6`. [mapper-hub.md](mapper-hub.md) is the design: every model gets an encoder into a shared space and a decoder out of it, so a library of N models needs 2N parts where direct mappers need N × (N − 1). The eval and its pass rule are in [evals.md](evals.md) under T1a, fixed before any run. No GPU was used and no model was downloaded.
@@ -839,7 +878,6 @@ PR #62, branch `claude/p5d-clean-install`. The Clean install workflow packs the 
 
 Branch `claude/p5e-launch-docs`. The README opens with **Install**: a global install from GitHub today and by name once the user publishes `@pricepepel/context-ledger` (with `--access public`), `npx` for one-off commands, first run, data in `~/.context-ledger`, connecting agents, upgrading and removing, and what this release leaves out. `tests/launch-docs.test.mjs` runs the commands the section shows. **Next owner:** the user publishes the package. With P5a–P5e merged, what is left of P5 is the license key (ADR-13), the user's product decision.
 
-
 ## Current checkpoint — S1 swarm demo (2026-11-21)
 
 Branch `claude/swarm-demo`. Read the S1 section of [the eval log](evals.md) and [the run sheet](swarm-demo.md). `/swarm/` runs up to 200 agents at once on local OpenAI-compatible model servers (`SWARM_URLS`, loopback only), shows each agent live, checks each quote against its report, and combines verified answers beside the generator's truth. A seeded simulation, labelled on every number, runs without a GPU.
@@ -881,3 +919,33 @@ Branch `ruslan/p3c-sign-readonly`. `openStore(path, { readOnly: true })` opens a
 `tests/fixtures/count-opens.cjs` is a `--require` preload that logs every `DatabaseSync` a process opens; use it to count connections in other CLI tests.
 
 Known and accepted: a ledger someone switched to WAL mode cannot be read read-only from a read-only folder without its `-wal` and `-shm` files.
+
+## Current checkpoint — watchdog design for the latent team (2026-11-21)
+
+Docs only, written on `ruslan/console-direction` (commit a467e6f) and brought onto `main` with W1. Cards W1 to W3 are on the board as Backlog; nobody has claimed them.
+
+- [The watchdog design](watchdog-security.md), version 2: one code watchdog per squad of up to 5 latent subagents and one code supervisor per run. It separates what holds by construction, what an exact check verifies, what is only a statistical check, and what is not covered, for four promises: honest hand-offs, hallucination, unnecessary actions, sensitive data.
+- [The research report](watchdog-research.md) behind it: about 95 sources, with the verification status of each group stated at the end.
+- The main design decisions are listed under "Decisions taken" in the design. The one that touches the runtime: production squads use soft thoughts with no adapter, because only then is every thought an exact, recorded mix of tokens.
+- No code and no evals in `docs/evals.md` yet. The evals are drafted in the design and move to the eval log when a card is claimed.
+
+Next steps:
+
+1. Leo and Ali read the design, in particular open question 3 (soft thoughts only).
+2. Claim W1 first. Its first results are new numbers on our own runs: how often a replay matches, how often team and solver agree, and how often the squad changes the answer at all.
+3. W2 is required before the latent team is given real project files or tools.
+
+## Current checkpoint — W1 latent team watchdogs: integrity and audits (2026-11-22)
+
+Branch `claude/w1-watchdog-integrity-82aa3b`, PR #73 (to `main`, which it also brings the watchdog design to: the cherry-picked commit a467e6f from `ruslan/console-direction`). Card W1, built by Claude Code for Ruslan. The design is [watchdog-security.md](watchdog-security.md); evals, results and three review rounds are in the W1 section of [the eval log](evals.md).
+
+- **What it is.** One code watchdog per squad (`runtime/latent_team/watchdog.py`): hooks on the model's base see every input and hidden state, the watchdog derives each soft thought's record (16 token ids and weights) itself, and seven exact checks run per question: turn structure against its own plan, configuration (soft, no adapter, no LoRA, weights unchanged and pinned), legibility, span ledger with mask and position checks, a keyed per-row memory checksum at every hand-off, numbers, and budgets. Two statistical scores (degenerate record, relative Mahalanobis distance) are measured, not trusted. Reports are number-only and HMAC-signed (`reports.py`); the supervisor (`supervisor.py`) decides by the fail-closed table; the guard (`guard.py`) runs sampled audits (replay, mismatched memory, solver alone) and the fallback; both service routes go through it, and a hold is HTTP 409 with no answer.
+- **Threshold set.** `runtime/latent_team/thresholds/qwen2.5-3b-instruct-soft-m40.json`: quantiles only, pinned to the weights hash. The distance reference statistics stay on the GPU machine (`~/w1/out/reference.pt`); the service uses them only when `LATENT_WATCH_REFERENCE` points at a file whose SHA-256 the threshold set names. Without it, releases are marked `unscreened`.
+- **Measured** on block 1 of GSM8K test (200 questions; details in the eval log, "W1 results"): no exact-check failure on clean runs; replay matched on 100% (answer, every top token, memory bitwise equal at every hand-off), so replay stays an exact check; team and solver alone agree on 81.5% (the squad changed the answer on 18.5%); another question's memory changed the answer on 20%; the statistical scores' false alarms were 2.0% (degenerate), 0.5% (distance) and 2.5% (supervisor rule), and they are no signal of a wrong answer (AUROC 0.38 and 0.62); all 19 injected faults were caught on 64 of 64 questions by the check named for each; the watchdog's checks cost 2.2% of median wall time, and audits at 1 in 20 plus every flagged run about 18% more on average.
+
+Next steps:
+
+1. **A human security review** of the PR before merge (watchdog, signatures, fail-closed routes).
+2. Leo and Ali: confirm "soft thoughts only" as the production rule (design decision 9).
+3. W2 (data gateway) is stacked on this branch; W3 (calibrated abstention) on W2.
+4. Not covered, by design and stated in the code: a change made in place in the middle of a turn, and a rewrite of the answer text after decoding (both need code inside the trusted runtime); interrupting a model call that stalls needs a timeout outside the process.
