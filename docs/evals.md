@@ -9911,3 +9911,21 @@ Ruslan asked whether the two models could share a project memory in the middle i
 - **`memory-all`** (diagnostic): the receiver reads every record. It separates "the memory lost the fact" from "the query step missed it".
 - **Pilot.** 12 test contexts at 48k tokens (seeds 60000 to 60011), receiver Fable, memory written by Astra (the cross-model case). `full` is rerun on any of these contexts whose earlier `full` call did not answer, so every comparison is paired on the same contexts.
 - **Rule.** `memory − full` on pooled accuracy, paired by context: useful when the lower bound of the 95% interval is above −0.05 and the per-hand-off cost (receiver calls only) is lower; reported beside the build cost. With 12 contexts this is a pilot: a clear loss stops the idea, a near-tie calls for a larger run.
+
+### X1 v2: shared-memory pilot results (2026-11-30)
+
+Six test contexts at 48k tokens (seeds 60000 to 60005); Astra wrote each memory from the whole log, Fable answered the checklist; `full`, `pull` and `oracle` are Fable's answers on the same six contexts from the earlier run. A harness bug stopped the first attempt after two contexts (a receiver's queries mentioned the "rate limit" setting and were taken for a usage-limit notice); it was fixed with a test and the rest resumed.
+
+| Arm | Accuracy | Per hand-off cost (list price) | Mean time |
+| --- | --- | --- | --- |
+| `full` | 1.00 | $0.681 | 19.2 s |
+| `memory-all` (reads every record) | **1.00** | **$0.076** | **11.4 s** |
+| `memory` (index, queries, 40 records) | 0.78 | $0.077 | 24.0 s |
+| `pull` (queries over the log) | 0.72 | $0.126 | 28.6 s |
+| `oracle` (selection keyed on the checklist) | 0.73 | $0.110 | 19.8 s |
+
+- `memory-all − full`: accuracy 0.000 [0.000, 0.000], cost −$0.605 [−0.610, −0.601] per hand-off, on 6 contexts.
+- `memory − full` (the primary arm as defined): accuracy −0.222 [−0.294, −0.150]; it **loses** by the rule. Its misses are in the query step: ticket by description (0 of 6), count on a cluster (2 of 6), pending shards (2 of 6), who to call (3 of 6). The records were in the memory, as `memory-all` shows.
+- **Build cost.** A memory averaged 175 records and about 7,000 output tokens; building it cost $0.726 at list price and took 146 s (Astra). Paid once per project, it is covered after the second hand-off or question round: one hand-off costs $0.80 with the memory against $0.68 with the full log, two cost $0.88 against $1.36.
+- **Reading.** Writing the project state once as structured records keeps every checklist answer for a reader at about a ninth of the per-hand-off cost and in about 60% of the time. Searching the memory, like searching the log, loses facts; the whole memory is small enough (about 6 to 8k tokens) to send.
+- **Limits.** Six contexts, synthetic logs, one writer (Astra) and one reader (Fable), one size (48k). Not yet run: Astra as reader, Fable as writer, 120k logs, a memory updated incrementally as the work happens instead of written once at the end, and a memory larger than a reader should take whole.
