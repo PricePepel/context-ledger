@@ -9797,3 +9797,53 @@ Codex, read-only, two parts, same severity scale. No high or medium finding. It 
 - *(low, to Backlog card H17)* A fence opened on a `-` item can outlive the item, so an unindented heading right after the item's indented content is missed.
 
 Neither form appears in docs/evals.md. Rounds: 7 (cost, not the gate). After this round only this entry, the board and the handoff changed.
+
+## X1 — Fable to Astra mediator pilot (defined 2026-11-30, before any run)
+
+Ruslan asked for a bridge that makes Claude Fable 5.2 (`claude-fable-5-2`) and GPT-6.2 Astra (`gpt-6.2-astra`) talk to each other more cheaply and faster than a plain hand-off, ideally "latent". Neither API accepts or returns any latent state, so a latent link between the two is impossible from outside the providers; only a hop between open companion models could be latent, and that does not change either closed model's bill. What a mediator can change is what the receiving model reads. This card tests the cheapest such mediator first: local selection of the sender's context, with no model call in the middle.
+
+### X1: what is tested
+
+The receiver gets a long shared context (an agent work log) and ten questions about it, in one call, and answers all ten in one JSON object. Arms differ only in what part of the context it reads:
+
+| Arm | What the receiver reads | Role |
+| --- | --- | --- |
+| `full` | The whole context | Reference; every arm is paired against it |
+| `goal` | Lines picked by BM25 (plain JavaScript, CPU) for a fixed task statement, 10% of the context's characters, in original order with line numbers | **Primary.** What a sender-side mediator can pick without knowing the questions |
+| `oracle` | Lines picked by BM25 for the ten actual questions, 10% budget | Upper bound of local selection; it knows the questions, which a real hand-off does not |
+| `cascade` | `oracle` plus the instruction to answer `NEED_FULL_CONTEXT` when the evidence is missing; if any answer is that, the call is repeated with `full` and both calls are counted | Tests the router the research ranked first: selection with a fallback |
+| `none` | The questions only | Contamination and guessing floor, on 6 contexts per receiver |
+
+A second, separate measurement answers the "tokenizer in the middle" question: one 12k-token context is rendered in four formats (plain log lines, Markdown, JSON lines, compact `key: value`) and sent to each model with an empty task; the provider-reported input tokens, net of the CLI's fixed overhead, give the tokens per character of each format on each tokenizer.
+
+### X1: items
+
+- **Generator.** `evals/bridge/items.mjs`, seeded, synthetic, invented names only, so neither model can know the answers (training cutoffs: Fable June 2026, Astra 2026-05-18).
+- **Per context, ten questions:** three current values of facts that were later corrected (the old value is in the log too), two exact identifiers, two carried constraints, two two-hop facts, and one question the log does not answer (expected `unknown`). Near-miss distractors (the same kind of fact for other services) sit in the filler.
+- **Sizes** by the repository's chars/4 estimate: 15 contexts at about 12k tokens and 15 at about 48k, per receiver; different seeds for the two receivers.
+- **Receivers.** Fable through the desktop app's Claude Code 2.1.330 with every source of extra context stripped and a per-call spend cap; Astra through `codex exec` with user config and rules ignored, read-only sandbox in an empty folder. Reasoning effort low on both, fixed and logged.
+
+### X1: metrics
+
+- **Accuracy** per question, by the deterministic grader in `evals/bridge/grade.mjs`: the answer must contain the expected value and, for a corrected fact, must not contain the old one; the unanswerable question is right only when the answer says `unknown`. Accuracy is the share of the nine answerable questions; the unanswerable one is reported on its own.
+- **Modelled API cost** per context: provider-reported input tokens net of the CLI's fixed overhead (median of three empty calls per CLI, measured first) at list price, uncached ($8 per million input and $40 per million output, reasoning included, on both models). This is the plain-API cost Ruslan's question is about. The cost the CLI itself reports is recorded as a second figure.
+- **Wall time** of the call (and, for `cascade`, of both calls).
+- **Failures.** An infrastructure failure (timeout, CLI crash, usage limit) is retried up to twice and, if it persists, excluded from accuracy and counted for the failure gate. A model failure (unparseable reply, refusal, budget overflow) counts every question as wrong.
+
+### X1: pass rule (fixed before any run)
+
+- **Unit.** A context (cluster). For each context, the difference `arm − full` in accuracy, cost and time. Intervals are paired t intervals over contexts (95%), pooled over both receivers (60 contexts), with receiver-level results reported as secondary.
+- **Validity gates, checked first.** `full` accuracy at least 0.90; `none` accuracy at most 0.05 on the answerable questions; failures at most 5% per arm. If a gate fails, the generator is fixed and the run repeated, and nothing is interpreted.
+- **A mediator wins** when (a) the lower bound of its accuracy difference is above −0.05, (b) the upper bound of its modelled cost difference is below zero, and (c) the lower bound of its difference on the identifier and constraint questions alone is above −0.10.
+- **It loses** when the upper bound of the accuracy difference is below −0.05, or when its cost is not lower. Anything else is inconclusive.
+- **Primary claim:** `goal` against `full`. `oracle` and `cascade` are secondary and labelled as such; `cascade` also reports its escalation rate and how often an escalation was needed (the `oracle` answer was wrong).
+- **Futility stop.** After the first 10 contexts per receiver, if the upper bound of `goal − full` accuracy is below −0.05 on both receivers, `goal` stops and the remaining calls go to `oracle` and `cascade` only.
+- **Power.** With 60 clusters the accuracy interval is expected to be several points wide; a miss on (a) may be lack of power and is reported as such, with the measured width.
+
+### X1: spend
+
+About 190 calls in all: 6 calibration calls, 8 format calls, 180 receiver calls (30 contexts x 3 arms x 2 receivers, plus `none` on 6 contexts per receiver and `cascade` fallbacks). Estimated at $40 to $60 list-equivalent including Astra's fixed overhead of about 25,000 input tokens per call; the harness stops when its running list-price total passes $75. These are subscription calls through the two CLIs, as Ruslan chose on 2026-11-30.
+
+### X1: not in this pilot
+
+The sender-written summary, the structured graph packet from the sender, pull over MCP, and the latent open-companion arm. They need sender calls, MCP wiring or the GPU, and follow only if local selection is worth building on. Public benchmarks (GACC-Bench, LongHealth) come after the synthetic control holds.
