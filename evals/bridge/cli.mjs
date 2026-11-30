@@ -1,0 +1,98 @@
+// X1: one receiver call through a stripped CLI. Fable runs through the desktop app's
+// Claude Code (2.1.290 or newer is needed for claude-fable-5-2); every source of extra
+// context is turned off, because an unstripped call loaded 662k tokens of tools and was
+// billed $10.59 at list price. Astra runs through codex exec with user config and rules
+// ignored, in an empty read-only folder. Each CLI's fixed overhead is measured with
+// empty calls and subtracted (docs/evals.md, "X1: metrics"). Nothing runs on import.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '../handoff/agents.mjs';
+
+export const DEFAULT_CLAUDE = process.env.BRIDGE_CLAUDE ??
+  'C:/Users/Asus/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330/9424831ad51c/claude.exe';
+
+let scratch;
+function workDir() {
+  if (!scratch) {
+    scratch = mkdtempSync(join(tmpdir(), 'bridge-'));
+    writeFileSync(join(scratch, 'empty-mcp.json'), '{"mcpServers":{}}');
+  }
+  return scratch;
+}
+
+export function claudeArgs({ model = 'claude-fable-5-2', system, maxUsd, effort = 'low', mcpConfig }) {
+  return ['-p', '--model', model, '--output-format', 'json', '--tools', '', '--strict-mcp-config',
+    '--mcp-config', mcpConfig, '--setting-sources', '', '--disable-slash-commands', '--no-chrome',
+    '--no-session-persistence', '--effort', effort, '--max-budget-usd', String(maxUsd), '--system-prompt', system];
+}
+
+export function codexArgs({ model = 'gpt-6.2-astra', effort = 'low', cwd }) {
+  return ['exec', '-m', model, '--sandbox', 'read-only', '--skip-git-repo-check', '--ignore-user-config',
+    '--ignore-rules', '--ephemeral', '--json', '-C', cwd, '-c', `model_reasoning_effort=${effort}`, '-'];
+}
+
+/** Claude's --output-format json: one result object. */
+export function parseClaude(stdout) {
+  let result;
+  try { result = JSON.parse(stdout); } catch { result = undefined; }
+  const usage = result?.usage ?? {};
+  return {
+    reply: String(result?.result ?? ''),
+    ok: Boolean(result) && !result.is_error,
+    error: result?.is_error ? String(result.result ?? result.subtype ?? 'error').slice(0, 300) : (result ? null : 'unparseable CLI output'),
+    input: (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),
+    cached: usage.cache_read_input_tokens ?? 0,
+    output: usage.output_tokens ?? 0,
+    cliCostUsd: typeof result?.total_cost_usd === 'number' ? result.total_cost_usd : null,
+    apiMs: result?.duration_api_ms ?? null,
+  };
+}
+
+/** codex exec --json events: the last agent message, usage summed over turns. */
+export function parseCodex(stdout) {
+  let reply = '';
+  let error = null;
+  const tokens = { input: 0, cached: 0, output: 0 };
+  let tools = 0;
+  let completed = false;
+  for (const line of String(stdout).split('\n')) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event?.type === 'item.completed' && event.item?.type === 'agent_message') reply = String(event.item.text ?? '');
+    if (event?.type === 'item.started' && event.item && !['agent_message', 'reasoning'].includes(event.item.type)) tools += 1;
+    if (event?.type === 'turn.completed') {
+      completed = true;
+      const u = event.usage ?? {};
+      tokens.input += u.input_tokens ?? 0;
+      tokens.cached += u.cached_input_tokens ?? 0;
+      tokens.output += (u.output_tokens ?? 0) + (u.reasoning_output_tokens ?? 0);
+    }
+    if (event?.type === 'error' || event?.type === 'turn.failed') error = String(event.message ?? event.error?.message ?? 'error').slice(0, 300);
+  }
+  return { reply, ok: completed && !error, error: error ?? (completed ? null : 'no completed turn'), ...tokens,
+    cliCostUsd: null, apiMs: null, tools };
+}
+
+/**
+ * One call. receiver 'fable' | 'astra'. system: the instructions; message: the user turn.
+ * cli: { fable: {command, prefix, shell}, astra: {...} } (the fake CLI in tests).
+ * Returns the parsed call plus { ms, infra } where infra marks an infrastructure failure.
+ */
+export async function call(receiver, { system, message, maxUsd = 2, timeoutMs = 600000, cli } = {}) {
+  const dir = workDir();
+  if (receiver === 'fable') {
+    const tool = cli?.fable ?? { command: DEFAULT_CLAUDE, prefix: [], shell: false };
+    const res = await run(tool, claudeArgs({ system, maxUsd, mcpConfig: join(dir, 'empty-mcp.json') }),
+      { cwd: dir, input: message, timeoutMs });
+    const parsed = parseClaude(res.stdout);
+    return { ...parsed, ms: res.ms, infra: res.timedOut || (!parsed.ok && !res.stdout.trim()) ? (res.timedOut ? 'timeout' : `exit ${res.code}: ${res.stderr.slice(-200)}`) : null };
+  }
+  const tool = cli?.astra ?? { command: 'codex', prefix: [], shell: process.platform === 'win32' };
+  // Codex has no system-prompt flag: the instructions lead the message.
+  const res = await run(tool, codexArgs({ cwd: dir }), { cwd: dir, input: `${system}\n\n${message}`, timeoutMs });
+  const parsed = parseCodex(res.stdout);
+  const infra = res.timedOut ? 'timeout' : (!parsed.ok && /limit|rate|quota|network|connect/i.test(`${parsed.error} ${res.stderr}`))
+    ? `infra: ${(parsed.error ?? res.stderr).slice(0, 200)}` : null;
+  return { ...parsed, ms: res.ms, infra };
+}
