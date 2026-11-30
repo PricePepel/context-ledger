@@ -13,7 +13,8 @@ export const DEFAULT_CLAUDE = process.env.BRIDGE_CLAUDE ??
   'C:/Users/Asus/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330/9424831ad51c/claude.exe';
 
 /** A subscription limit notice in place of an answer ("You've hit your 5-hour limit"). */
-export const LIMIT_REPLY = /hit your [\w -]*limit|usage limit|rate limit/i;
+// Only the notice itself: a real answer can contain "rate limit" (a setting in the logs).
+export const LIMIT_REPLY = /^\s*You[’']ve hit your [\w -]*limit/i;
 
 let scratch;
 function workDir() {

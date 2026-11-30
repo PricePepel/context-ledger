@@ -212,7 +212,7 @@ export async function pilot2(options) {
           spent += row.cost ?? 0;
           appendFileSync(path, JSON.stringify(row) + '\n');
           console.log(`${receiver} ${context.id} ${arm} ${row.infra ? 'INFRA ' + row.infra.slice(0, 80) : `acc=${row.accuracy.toFixed(2)} $${row.cost.toFixed(3)} ${row.ms}ms`} total=$${spent.toFixed(2)}`);
-          if (row.infra && USAGE_LIMIT.test(row.infra)) stopped = row.infra;
+          if (row.infra && (LIMIT_REPLY.test(row.infra.replace(/^infra: /, '')) || /usage limit/i.test(row.infra))) stopped = row.infra;
         });
       }
     }

@@ -119,6 +119,9 @@ test('X1 a usage-limit notice from the Claude CLI is an infrastructure failure, 
   const { call, LIMIT_REPLY } = await import('../evals/bridge/cli.mjs');
   assert.ok(LIMIT_REPLY.test("You've hit your 5-hour limit · resets 1pm (America/Tijuana)"));
   assert.ok(!LIMIT_REPLY.test('{"q1": "5293"}'));
+  // A real answer that mentions a "rate limit" setting is not a limit notice.
+  assert.ok(!LIMIT_REPLY.test('{"queries": ["gateway rate limit current production"]}'));
+  assert.ok(!LIMIT_REPLY.test('the usage limit of the export job is 40'));
   const dir = mkdtempSync(join(tmpdir(), 'x1lim-'));
   try {
     const script = join(dir, 'limit.mjs');
