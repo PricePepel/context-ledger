@@ -14,10 +14,10 @@ const evalsPath = 'docs/evals.md';
 const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
 // A fence closes only on a run of the same character at least as long as the one that
 // opened it, alone on its line (CommonMark), so a shorter run inside it is text (H16 round 1).
-// A fence may also open on a list item's line ("- ```md"); its closing run sits at the
-// item's indent, which the closer allows (H16 round 5).
+// A fence may also open on a list item's line ("- ```md", "10. ~~~"); its closing run may
+// be indented by up to three spaces more than the item's content (H16 rounds 5 and 6).
 const fenceRun = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/u;
-const fenceClose = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u;
+const fenceClose = /^( *)(`{3,}|~{3,})[ \t]*$/u;
 // A level-2 ATX heading as CommonMark reads it: up to three spaces of indent, a space or
 // tab after "##", optional closing hashes. It is compared as "## " and its text with runs
 // of spaces and tabs made one space, so spacing cannot hide a repeat (H16 round 3).
@@ -43,12 +43,12 @@ export function sectionHeadings(text) {
       // or a fence (CommonMark HTML block 2; H16 round 4).
       if (bare.includes('-->')) comment = false;
     } else if (fence) {
-      const close = fenceClose.exec(bare)?.[1];
-      if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
+      const [, indent = '', close] = fenceClose.exec(bare) ?? [];
+      if (close && close[0] === fence.run[0] && close.length >= fence.run.length && indent.length <= fence.indent + 3) fence = null;
     } else if (/^ {0,3}<!--/u.test(bare)) {
       comment = !bare.slice(bare.indexOf('<!--') + 4).includes('-->');
     } else if (opens) {
-      fence = marker;
+      fence = { run: marker, indent: bare.indexOf(marker) };
     } else {
       const text = levelTwo.exec(bare)?.[1]?.replace(/[ \t]+/gu, ' ');
       // "## ###" is an empty heading: its hashes are the closing sequence.

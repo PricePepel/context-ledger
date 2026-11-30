@@ -116,4 +116,3 @@ test('the PR template asks for a walkthrough, evidence and both review parts', (
   assert.match(template, /both parts \(spec, then code\)/u);
   assert.match(template, /every finding fixed with a regression test \(a low finding from the last round may go to a Backlog card\)/u, 'the checklist asks for the same fix rule as AGENTS.md');
 });
-
