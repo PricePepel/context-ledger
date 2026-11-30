@@ -132,6 +132,45 @@ test('X1 a usage-limit notice from the Claude CLI is an infrastructure failure, 
   }
 });
 
+test('X1 shared memory: parse, index without values, search, and reuse of one build by both memory arms', async () => {
+  const { memoryIndex, parseMemory, renderRecord, searchMemory } = await import('../evals/bridge/memory.mjs');
+  const text = '```json\n{"entity":"billing","attribute":"port","value":"5293","scope":"production","status":"current","history":["4817","4900"],"source":["L12"]},\n' +
+    'not json\n{"entity":"search","attribute":"timeout","value":"30","scope":"staging","status":"current"}\n{"broken": \n```';
+  const records = parseMemory(text);
+  assert.equal(records.length, 2);
+  assert.equal(renderRecord(records[0], 0), 'M1 billing | port | 5293 | production | current | earlier: 4817 -> 4900 | L12');
+  const index = memoryIndex(records);
+  assert.ok(index.includes('billing: port') && !index.includes('5293'));
+  assert.deepEqual(searchMemory(records, ['billing port production'], 1).map(s => s.slice(0, 2)), ['M1']);
+  const dir = mkdtempSync(join(tmpdir(), 'x1mem-'));
+  try {
+    writeFileSync(join(dir, 'bridge-baseline.json'), JSON.stringify({ fable: { baseline: 1000 }, astra: { baseline: 25000 } }));
+    const cli = { fable: { command: process.execPath, prefix: [fake, 'claude'], shell: false },
+      astra: { command: process.execPath, prefix: [fake, 'codex'], shell: false } };
+    await pilot2({ dir, cli, receivers: ['fable'], arms: ['memory', 'memory-all', 'full'], contexts: 2, tokens: 2000, parallel: 6, maxUsd: 100 });
+    const fs = await import('node:fs');
+    assert.equal(fs.readdirSync(join(dir, 'memory')).length, 2, 'one memory per context, built once');
+    const rows = fs.readFileSync(join(dir, 'bridge2-test-rows.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.ok(rows.filter(r => r.arm === 'memory').every(r => r.calls === 2 && r.sender === 'astra'));
+    assert.ok(rows.filter(r => r.arm === 'memory-all').every(r => r.calls === 1));
+    const out = report2(dir, 'bridge2-test-rows.jsonl');
+    assert.equal(out.memory.n, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('X1 v2 a reply that was a limit notice is not counted and runs again', async () => {
+  const { countedRows } = await import('../evals/bridge/run2.mjs');
+  const rows = [{ receiver: 'fable', context: 'c', arm: 'full', reply: "You've hit your 5-hour limit", accuracy: 0 },
+    { receiver: 'fable', context: 'c', arm: 'pull', infra: 'timeout' },
+    { receiver: 'fable', context: 'd', arm: 'full', reply: '{}', accuracy: 0.5 },
+    { receiver: 'fable', context: 'd', arm: 'full', reply: '{}', accuracy: 1 }];
+  const counted = countedRows(rows);
+  assert.equal(counted.length, 1);
+  assert.equal(counted[0].accuracy, 1, 'the last run of an arm counts');
+});
+
 test('X1 v2 pull index is the glossary only, with no graded value', () => {
   const c = contexts[2];
   const index = pullIndex(c);

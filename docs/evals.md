@@ -9901,3 +9901,13 @@ The Fable-receiver arms (`full`, `pull`, `oracle`, `none`) ran on the 30 test co
 On the 54 contexts-and-arms that did answer (not a verdict: every arm is missing 11 to 13 contexts): `full` 1.00 (19), `pull` 0.69 (17), `oracle` 0.75 (18), `none` 0.00. The direction matches the development smoke: the cheap bridges lose about a quarter of the checklist.
 
 Ruslan paused the benchmark on 2026-11-30. Not run: the 36 failed calls, the Astra-receiver arms, and the `packet` arm (it needs Astra as the writer). Before any further run: state the expected share of his Claude and Codex limits, get his yes, and run with lower parallelism.
+
+### X1 v2: the shared-memory arm (defined 2026-11-30, before it runs)
+
+Ruslan asked whether the two models could share a project memory in the middle instead of handing over the log. Both models touch such a memory only through text (tools over MCP in a product; two CLI calls here), so the memory is a shared notebook, not a latent link; what it changes is that the project's state is worked out once and stored, so the receiver asks for a current value instead of reconstructing it from scattered log lines.
+
+- **Writing.** The sending model reads the whole log once and writes the memory: one JSON record per fact, with fields `entity`, `attribute`, `value`, `scope` (production, staging or none), `status` (current, superseded, proposed, open, closed, failed, verified, claimed), `history` (earlier values in order) and `source` (log line numbers). The writer never sees the checklist. The memory is stored per context and reused by every receiver arm; its cost is reported separately as the build cost, because in use it is paid once per project, not per hand-off.
+- **`memory`** (primary): the receiver sees the memory's index (each entity with its attributes, no values) and the checklist, writes up to 8 queries, gets the 40 best-matching records (BM25 over the rendered records), and answers. Two receiver calls, as `pull`.
+- **`memory-all`** (diagnostic): the receiver reads every record. It separates "the memory lost the fact" from "the query step missed it".
+- **Pilot.** 12 test contexts at 48k tokens (seeds 60000 to 60011), receiver Fable, memory written by Astra (the cross-model case). `full` is rerun on any of these contexts whose earlier `full` call did not answer, so every comparison is paired on the same contexts.
+- **Rule.** `memory − full` on pooled accuracy, paired by context: useful when the lower bound of the 95% interval is above −0.05 and the per-hand-off cost (receiver calls only) is lower; reported beside the build cost. With 12 contexts this is a pilot: a clear loss stops the idea, a near-tie calls for a larger run.

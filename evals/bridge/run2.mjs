@@ -10,10 +10,11 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { call } from './cli.mjs';
+import { LIMIT_REPLY, call } from './cli.mjs';
 import { parseReply } from './grade.mjs';
 import { FORMAT_HELP, gradeReply2 } from './grade2.mjs';
 import { DEV_SEEDS, TEST_SEED_BASE, makeContext2, renderLog2 } from './items2.mjs';
+import { WRITER_SYSTEM, loadMemory, memoryIndex, parseMemory, renderRecord, saveMemory, searchMemory } from './memory.mjs';
 import { DIR, USAGE_LIMIT } from './run.mjs';
 import { select } from './select.mjs';
 import { modelledCost, pairedInterval } from './stats.mjs';
@@ -79,6 +80,11 @@ const PACKET_SYSTEM = 'You are an AI agent handing your project over to another 
   'and blockers, Contacts and vendors, Identifiers, Other state. Copy values, names and identifiers exactly. Do not run ' +
   'any command or tool.';
 
+const MEMORY_QUERY_SYSTEM = 'You are an AI agent taking over a project from another agent. The project state is kept ' +
+  'in a shared memory of fact records; you see its index (entities and their attributes) and can search it. Reply with ' +
+  'exactly one JSON object {"queries": [...]} holding up to 8 short search queries for the records you need for the ' +
+  'checklist, and nothing else.';
+
 /** The index a pull receiver starts from: the log's own glossary of services, and its shape. */
 export function pullIndex(context) {
   const notes = context.lines.map((l, i) => ({ l, i })).filter(({ l }) => l.text.startsWith('note: '));
@@ -119,6 +125,40 @@ export async function runArm2(receiver, context, arm, base, options, sender) {
     shared = renderLog2(context, select(context.lines, queries.length ? queries : [context.task], 0.10));
     label = 'search results';
     extra = { queries };
+  } else if (arm === 'memory' || arm === 'memory-all') {
+    // The memory is built once per context by the sending model and reused; its cost is the build cost.
+    // Two memory arms of one context may run at once: they share one build.
+    options.building ??= new Map();
+    const key = `${sender}|${context.id}`;
+    if (!loadMemory(options.dir, sender, context.id) && !options.building.has(key)) {
+      options.building.set(key, (async () => {
+        const result = await call(sender, { system: WRITER_SYSTEM, message: `Work log:\n${renderLog2(context)}\n`,
+          maxUsd: cap(renderLog2(context)) + 1, cli: options.cli });
+        if (result.infra) return { infra: result.infra };
+        const built = costOf(sender, result, base);
+        const memory = { records: parseMemory(result.reply), rawLines: result.reply.split('\n').length,
+          buildCost: built.cost, buildMs: result.ms, buildOutput: built.output };
+        saveMemory(options.dir, sender, context.id, memory);
+        return memory;
+      })());
+    }
+    const pending = options.building.has(key) ? await options.building.get(key) : null;
+    if (pending?.infra) { options.building.delete(key); return { infra: pending.infra, calls }; }
+    const memory = loadMemory(options.dir, sender, context.id);
+    extra = { sender, records: memory.records.length, buildCost: memory.buildCost, buildMs: memory.buildMs };
+    if (arm === 'memory-all') {
+      shared = memory.records.map((r, i) => renderRecord(r, i)).join('\n');
+      label = 'shared project memory, every record';
+    } else {
+      const ask = `${context.task}\n\nShared project memory index (entity: attributes):\n${memoryIndex(memory.records)}\n\n` +
+        `Release checklist:\n${checklist(context)}\n`;
+      const first = await once(receiver, MEMORY_QUERY_SYSTEM, ask);
+      if (first.infra) return { infra: first.infra, calls };
+      const queries = (parseReply(first.reply)?.queries ?? []).filter(q => typeof q === 'string').slice(0, 8);
+      shared = searchMemory(memory.records, queries.length ? queries : [context.task], 40).join('\n');
+      label = 'shared project memory, records matching your queries';
+      extra.queries = queries;
+    }
   } else if (arm === 'packet') {
     const writer = await once(sender, PACKET_SYSTEM, `Shared work log:\n${renderLog2(context)}\n`);
     if (writer.infra) return { infra: writer.infra, calls };
@@ -151,7 +191,8 @@ async function pool(tasks, size) {
 export async function pilot2(options) {
   const base = JSON.parse(readFileSync(join(options.dir, 'bridge-baseline.json'), 'utf8'));
   const path = join(options.dir, 'bridge2-test-rows.jsonl');
-  const done = new Set(load(path).filter(r => !r.infra).map(r => `${r.receiver}|${r.context}|${r.arm}`));
+  // A limit notice that was once graded as an answer is not done either: it runs again.
+  const done = new Set(countedRows(load(path)).map(r => `${r.receiver}|${r.context}|${r.arm}`));
   let spent = load(path).reduce((s, r) => s + (r.cost ?? 0), 0);
   let stopped = null;
   const tasks = [];
@@ -181,10 +222,20 @@ export async function pilot2(options) {
   return { spent, stopped };
 }
 
+/** Rows that count: no infrastructure failure, no limit notice in place of an answer, the last run of each arm. */
+export function countedRows(all) {
+  const last = new Map();
+  for (const r of all) {
+    if (r.infra || LIMIT_REPLY.test(String(r.reply ?? ''))) continue;
+    last.set(`${r.receiver}|${r.context}|${r.arm}`, r);
+  }
+  return [...last.values()];
+}
+
 export function report2(dir, file = 'bridge2-rows.jsonl') {
-  const rows = load(join(dir, file)).filter(r => !r.infra);
+  const rows = countedRows(load(join(dir, file)));
   const out = {};
-  for (const arm of ['full', 'pull', 'packet', 'oracle', 'lexical', 'none']) {
+  for (const arm of ['full', 'pull', 'packet', 'memory', 'memory-all', 'oracle', 'lexical', 'none']) {
     const xs = rows.filter(r => r.arm === arm);
     if (!xs.length) continue;
     const kinds = {};
@@ -200,13 +251,13 @@ export function report2(dir, file = 'bridge2-rows.jsonl') {
     const diffs = rows.filter(r => r.arm === a).map(r => by.get(`${r.receiver}|${r.context}|${b}`) && r.accuracy - by.get(`${r.receiver}|${r.context}|${b}`).accuracy).filter(x => x !== undefined);
     return pairedInterval(diffs);
   };
-  for (const arm of ['pull', 'packet', 'oracle']) out[`${arm}-full`] = pair(arm, 'full');
+  for (const arm of ['pull', 'packet', 'memory', 'memory-all', 'oracle']) out[`${arm}-full`] = pair(arm, 'full');
   out['oracle-lexical'] = pair('oracle', 'lexical');
   const costPair = arm => {
     const by = new Map(rows.map(r => [`${r.receiver}|${r.context}|${r.arm}`, r]));
     return pairedInterval(rows.filter(r => r.arm === arm).map(r => by.get(`${r.receiver}|${r.context}|full`) && r.cost - by.get(`${r.receiver}|${r.context}|full`).cost).filter(x => x !== undefined));
   };
-  for (const arm of ['pull', 'packet', 'oracle']) out[`${arm}-full cost`] = costPair(arm);
+  for (const arm of ['pull', 'packet', 'memory', 'memory-all', 'oracle']) out[`${arm}-full cost`] = costPair(arm);
   return out;
 }
 
