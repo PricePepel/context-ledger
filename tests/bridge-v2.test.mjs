@@ -115,6 +115,23 @@ test('X1 v2 messages: excerpts are labelled, every arm carries the whole checkli
   }
 });
 
+test('X1 a usage-limit notice from the Claude CLI is an infrastructure failure, not an answer', async () => {
+  const { call, LIMIT_REPLY } = await import('../evals/bridge/cli.mjs');
+  assert.ok(LIMIT_REPLY.test("You've hit your 5-hour limit · resets 1pm (America/Tijuana)"));
+  assert.ok(!LIMIT_REPLY.test('{"q1": "5293"}'));
+  const dir = mkdtempSync(join(tmpdir(), 'x1lim-'));
+  try {
+    const script = join(dir, 'limit.mjs');
+    writeFileSync(script, 'process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(JSON.stringify({type:"result",is_error:false,' +
+      'result:"You\\u2019ve hit your 5-hour limit \\u00b7 resets 1pm",usage:{input_tokens:0,output_tokens:0}})));');
+    const result = await call('fable', { system: 's', message: 'm', cli: { fable: { command: process.execPath, prefix: [script], shell: false } } });
+    assert.equal(result.ok, false);
+    assert.match(result.infra, /limit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('X1 v2 pull index is the glossary only, with no graded value', () => {
   const c = contexts[2];
   const index = pullIndex(c);

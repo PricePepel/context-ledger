@@ -12,6 +12,9 @@ import { run } from '../handoff/agents.mjs';
 export const DEFAULT_CLAUDE = process.env.BRIDGE_CLAUDE ??
   'C:/Users/Asus/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330/9424831ad51c/claude.exe';
 
+/** A subscription limit notice in place of an answer ("You've hit your 5-hour limit"). */
+export const LIMIT_REPLY = /hit your [\w -]*limit|usage limit|rate limit/i;
+
 let scratch;
 function workDir() {
   if (!scratch) {
@@ -86,6 +89,10 @@ export async function call(receiver, { system, message, maxUsd = 2, timeoutMs = 
     const res = await run(tool, claudeArgs({ system, maxUsd, mcpConfig: join(dir, 'empty-mcp.json') }),
       { cwd: dir, input: message, timeoutMs });
     const parsed = parseClaude(res.stdout);
+    // A usage-limit notice comes back as the reply text: it is not an answer.
+    if (LIMIT_REPLY.test(parsed.reply) || LIMIT_REPLY.test(parsed.error ?? '')) {
+      return { ...parsed, ok: false, ms: res.ms, infra: `infra: ${(parsed.error ?? parsed.reply).slice(0, 200)}` };
+    }
     return { ...parsed, ms: res.ms, infra: res.timedOut || (!parsed.ok && !res.stdout.trim()) ? (res.timedOut ? 'timeout' : `exit ${res.code}: ${res.stderr.slice(-200)}`) : null };
   }
   const tool = cli?.astra ?? { command: 'codex', prefix: [], shell: process.platform === 'win32' };

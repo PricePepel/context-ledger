@@ -9893,3 +9893,11 @@ The receiver takes over a project and must prepare the next production release; 
 | `none` | The checklist only, on 6 contexts per direction | 1 receiver |
 
 **Directions:** Fable to Astra and Astra to Fable (the packet writer is the sender; `full`, `pull` and `oracle` depend only on the receiver). **Size:** 30 test contexts at 48k tokens per direction, first; the number of contexts for a verdict is re-sized from the measured discordance after these 30, as the review recommended. **Primary comparisons:** `pull − full` and `packet − full` on pooled accuracy of the scored items, paired by context; win, lose and inconclusive by the X1 rule (lower bound above −0.05 and lower cost). Per-type results are descriptive. **Cost:** modelled list-price cost of every call, sender and receiver, net of each CLI's measured overhead; wall time end to end.
+
+### X1 v2: first test-seed run, incomplete; benchmark paused (2026-11-30)
+
+The Fable-receiver arms (`full`, `pull`, `oracle`, `none`) ran on the 30 test contexts at 48k tokens, 8 calls at a time, in 4 minutes. 36 of the 96 arm runs (11 `full`, 13 `pull`, 12 `oracle`) came back as Claude's subscription notice "You've hit your 5-hour limit" instead of an answer, and the harness scored them as wrong answers. The CLI bills Ruslan's own Claude subscription, the same 5-hour pool as his interactive sessions, so this run and the same day's research workflows exhausted it. The harness now treats such a notice as an infrastructure failure (a test covers it).
+
+On the 54 contexts-and-arms that did answer (not a verdict: every arm is missing 11 to 13 contexts): `full` 1.00 (19), `pull` 0.69 (17), `oracle` 0.75 (18), `none` 0.00. The direction matches the development smoke: the cheap bridges lose about a quarter of the checklist.
+
+Ruslan paused the benchmark on 2026-11-30. Not run: the 36 failed calls, the Astra-receiver arms, and the `packet` arm (it needs Astra as the writer). Before any further run: state the expected share of his Claude and Codex limits, get his yes, and run with lower parallelism.
