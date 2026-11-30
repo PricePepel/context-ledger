@@ -7011,3 +7011,50 @@ Predictions, written before the run:
   - text_notes passes each agent's note to the Solver and caps each note at its budget;
   - the eval runner writes every system and the McNemar comparisons.
 - The full runtime suite still passes.
+
+### Run 1 results (2026-11-29, reader LoRA, test seed 0): the gate fails
+
+The raw reports and checkpoints stay outside the repository (`~/c17/run1` in WSL). Every system answered the same 300 test questions in the same order (`combine` checks this). Qwen2.5-3B-Instruct, bf16, RTX 4090 Laptop, under the shared GPU lock.
+
+| System | Accuracy | sum / price / chain | Mean tokens | s / question |
+|---|---|---|---|---|
+| single_full (ceiling) | 1.000 | 1.00 / 1.00 / 1.00 | 166.7 | 2.07 |
+| alone (floor) | 0.000 | 0 / 0 / 0 | 64.8 | 1.15 |
+| text_notes@3 (8 tokens per note) | 0.027 | 0 / 0.08 / 0 | 182.9 | 2.42 |
+| base_latent (latent_sealed, untrained) | 0.000 | 0 / 0 / 0 | 103.5 | 2.31 |
+| base_random (random_sealed, untrained) | 0.000 | 0 / 0 / 0 | 129.6 | 2.61 |
+| **trained_latent** | **0.007** | 0 / 0 / 0.02 | 21.9 | 0.55 |
+| **trained_random** | **0.007** | 0 / 0 / 0.02 | 32.3 | 1.40 |
+| rreader_random (random_reader) | 0.013 | 0 / 0.02 / 0.02 | 21.6 | 0.57 |
+
+| Test | Only first right / only second right | Exact p | Verdict |
+|---|---|---|---|
+| **Gate:** trained_latent vs trained_random | 2 / 2 | 1.00 | **fails** (difference 0.0 points) |
+| trained_latent vs random_reader | 2 / 4 | 0.69 | |
+| trained_latent vs text_notes | 2 / 8 | 0.11 | |
+| trained_latent vs alone | 2 / 0 | 0.50 | |
+| base_latent vs base_random | 0 / 0 | 1.00 | |
+
+Training (750 optimizer steps each):
+
+| Run | Trainable | Loss, first 20 batches to last 20 | Dev accuracy (60) | Time | Peak GiB |
+|---|---|---|---|---|---|
+| soft: adapter + reader LoRA | 262,144 + 7,372,800 | 3.57 to 0.474 | 0.000 | 66 min | 14.58 |
+| random: reader LoRA only | 7,372,800 | 1.79 to 0.460 | 0.033 | 32 min | 7.67 |
+
+Reading:
+- **The trained thoughts carry no facts that this test can see.** The trained team, with its thoughts or with random ones, answers 2 of 300, no better than the Solver with the ask alone (0 of 300). The trained Solver learned the answer's form. It writes `a + b + c = s.` and `The answer is s.` in about 22 tokens, picks the right family from the ask, and makes up the numbers.
+- **The adapter added nothing.** Both runs flattened at about the same loss (0.474 and 0.460), and the reader trained on random thoughts did as well as the one trained with the adapter. With the thinking agents frozen, the gradient through 24 latent steps did not teach the adapter to put a number into the thoughts.
+- **The text hand-off was weak too** (8 of 300), so it is not a ceiling for the latent team. At 8 tokens the base model rarely copied its fact. It wrote openings such as "The given fact about…" and was cut off. A longer budget or a stricter note prompt would be a fairer text baseline. It was not run.
+- Scope: one model, one training size, m = 8, a reader LoRA of rank 16 on the attention projections.
+
+### Run 2 plan (written 2026-11-29 after run 1's negative result, before run 2)
+
+Run 1 failed the gate (results below). Both of its training runs flattened at the same loss, about 0.47, with the thinking agents frozen. So the second attempt lets the thinking agents learn to write:
+
+- **The LoRA is on in every turn** (`train --lora-scope all`): the thinking agents write with it and the Solver reads with it. The adapter still trains with soft thoughts. The random control trains the same LoRA, everywhere, on random thoughts.
+- Learning rate 5e-4 (run 1: 2e-4). Everything else as in run 1: 3,000 questions, batch 4, 750 steps, m = 8, 256 new tokens.
+- **A fresh test set:** seed 1 (run 1 used seed 0), so nothing about run 2's design was chosen on its test questions. Base systems on it: single_full and alone. text_notes and the untrained latent systems are not rerun; run 1 measured them.
+- **The gate is unchanged:** trained_latent against trained_random from one eval run, at least 10 points and p < 0.001.
+- What run 2 can and cannot show: with the LoRA in the writers, the keys and values of any latent step (random ones too) can learn to carry the facts. If that happens, trained_random and random_reader rise above alone, and the gate then measures only what the thought vectors add.
+- Known channel in both runs (Codex review, high): each thinking agent's turn-closing tokens stay visible to the Solver, and they were computed while the agent read its fact. It is open to every arm alike, so it does not bias the gate. It does mean "beats alone" is not proof that the latent steps carry the facts.

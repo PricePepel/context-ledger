@@ -45,6 +45,7 @@ FAMILIES = ("sum", "price", "chain")
 SPLITS = {"train": (TRAIN_NAMES, TRAIN_OBJECTS, TRAIN_ITEMS, 1),
           "dev": (TRAIN_NAMES, TRAIN_OBJECTS, TRAIN_ITEMS, 2),
           "test": (TEST_NAMES, TEST_OBJECTS, TEST_ITEMS, 3)}
+TASK = "c17-split-facts"
 GATE_MARGIN = 0.10
 GATE_P = 0.001
 
@@ -182,10 +183,15 @@ def accuracy(results):
 def combine(reports):
     """One report from several eval runs on the same questions: the systems, per-family
     accuracy, the gate and the secondary comparisons."""
-    systems = {}
+    systems, origin = {}, {}
     first = None
-    for report in reports:
+    fields = ("model", "split", "count", "seed", "steps", "maxNewTokens")
+    protocol = {tuple(r.get(f) for f in fields) for r in reports}
+    if len(protocol) != 1:
+        raise ValueError("the reports were run with different models, splits, counts, seeds, steps or token budgets")
+    for index, report in enumerate(reports):
         for key, value in report["systems"].items():
+            origin[key] = index
             if key in systems:
                 raise ValueError(f"system {key} appears in two reports")
             questions = [r["question"] for r in value["results"]]
@@ -201,8 +207,14 @@ def combine(reports):
             by.setdefault(row["family"], []).append(row)
         families[key] = {family: accuracy(rows) for family, rows in sorted(by.items())}
     out = {"systems": {k: v["summary"] for k, v in systems.items()}, "byFamily": families, "comparisons": {}}
+    out["protocol"] = dict(zip(fields, protocol.pop()))
     if "trained_latent" in systems and "trained_random" in systems:
+        # The gate's two arms must come from one eval run: one checkpoint, loaded once (Codex
+        # review of C17 run 1: two reports could pair checkpoints or step counts).
+        if origin["trained_latent"] != origin["trained_random"]:
+            raise ValueError("trained_latent and trained_random come from different eval runs")
         out["gate"] = gate(systems["trained_latent"]["results"], systems["trained_random"]["results"])
+        out["gate"]["heldOut"] = out["protocol"]["split"] == "test" and out["protocol"]["count"] >= 300
     for a, b in SECONDARY:
         if a in systems and b in systems:
             out["comparisons"][f"{a} vs {b}"] = exact_mcnemar(systems[a]["results"], systems[b]["results"])
@@ -217,7 +229,11 @@ def train_parser(sub):
                    help="soft trains the adapter and the reader; random trains only the reader (the control)")
     p.add_argument("--steps", type=int, default=8, help="latent steps per thinking agent")
     p.add_argument("--count", type=int, default=3000, help="training questions")
-    p.add_argument("--dev-count", type=int, default=60, help="dev questions scored after training")
+    p.add_argument("--dev-count", type=int, default=150, help="dev questions scored after training")
+    p.add_argument("--lora-scope", choices=("reader", "all"), default="reader",
+                   help="reader: the LoRA is on only while the solver reads (run 1); all: the thinking agents "
+                        "write with it too (run 2)")
+    p.add_argument("--max-new-tokens", type=int, default=256, help="decoding budget of the dev eval")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--batch", type=int, default=4, help="questions per forward pass")
     p.add_argument("--grad-accum", type=int, default=1, help="batches per optimizer step")
@@ -288,13 +304,14 @@ def train(team, items, args, dev=(), log=print):
 
     shim = _setup_args(args)
     groups = setup(team, shim)
-    team.reader_lora = True  # the thinking agents write on the base weights
+    # reader: the thinking agents write on the base weights; all: they write with the LoRA too.
+    team.reader_lora = args.lora_scope == "reader"
     params = [p for group in groups.values() for p in group]
     optimizer = torch.optim.AdamW(params, lr=args.lr)
     cuda = str(team.device).startswith("cuda")
     if cuda:
         torch.cuda.reset_peak_memory_stats()
-    record = {"task": "c17-split-facts", "model": team.model_name, "config": dict(vars(args)),
+    record = {"task": TASK, "model": team.model_name, "config": dict(vars(args)),
               "trainable": {name: sum(p.numel() for p in group) for name, group in groups.items()},
               "examples": len(items), "history": [], "skipped": 0}
     log(json.dumps({"event": "start", "trainable": record["trainable"], "examples": len(items)}))
@@ -307,6 +324,23 @@ def train(team, items, args, dev=(), log=print):
         team.adapter.train()
     set_lora_training(team.model, True)
     step, pending, window, losses, start = 0, 0, [], [], time.perf_counter()
+    record["skippedUpdates"] = 0
+
+    def optimizer_step(pending):
+        """One update from the `pending` batches whose gradients are summed in params
+        (Codex review of C17 run 1: the last window was lost when its last batch was skipped,
+        and a finite loss with a non-finite gradient reached AdamW)."""
+        nonlocal step
+        if pending < args.grad_accum:
+            rescale_remainder(params, args.grad_accum, pending)
+        norm = torch.nn.utils.clip_grad_norm_(params, args.max_grad_norm if args.max_grad_norm > 0 else math.inf)
+        if math.isfinite(float(norm)):
+            optimizer.step()
+            step += 1
+        else:
+            record["skippedUpdates"] += 1
+        optimizer.zero_grad(set_to_none=True)
+
     for chunk in batches:
         loss = split_loss(team, chunk, args.steps, args.mode)
         value = float(loss.detach())
@@ -319,15 +353,10 @@ def train(team, items, args, dev=(), log=print):
         window.append(value)
         losses.append(value)
         pending += 1
-        if pending == args.grad_accum or chunk is batches[-1]:
-            if pending < args.grad_accum:
-                rescale_remainder(params, args.grad_accum, pending)
-            if args.max_grad_norm > 0:
-                torch.nn.utils.clip_grad_norm_(params, args.max_grad_norm)
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
-            step, pending = step + 1, 0
-            if step % args.log_every == 0:
+        if pending == args.grad_accum:
+            optimizer_step(pending)
+            pending = 0
+            if step % args.log_every == 0 and window:
                 entry = {"step": step, "loss": round(sum(window) / len(window), 5),
                          "seconds": round(time.perf_counter() - start, 1)}
                 if cuda:
@@ -335,6 +364,8 @@ def train(team, items, args, dev=(), log=print):
                 record["history"].append(entry)
                 log(json.dumps(entry))
                 window.clear()
+    if pending:
+        optimizer_step(pending)
     if team.adapter is not None:
         team.adapter.eval()
     set_lora_training(team.model, False)
@@ -344,10 +375,10 @@ def train(team, items, args, dev=(), log=print):
     record["seconds"] = round(time.perf_counter() - start, 1)
     if cuda:
         record["peakMemoryGB"] = round(torch.cuda.max_memory_allocated() / 2 ** 30, 2)
-    save_checkpoint(team, shim, args.out, {"scope": "reader", "task": "c17-split-facts"})
+    save_checkpoint(team, shim, args.out, {"scope": args.lora_scope, "task": TASK})
     if dev:
         with torch.no_grad():
-            results = run_latent(team, list(dev), args.steps, args.mode, args.batch)
+            results = run_latent(team, list(dev), args.steps, args.mode, args.batch, args.max_new_tokens)
         record["devAccuracy"] = accuracy(results)
     path = os.path.join(args.out, "train-log.json")
     os.makedirs(args.out, exist_ok=True)
@@ -419,14 +450,17 @@ def evaluate(team, items, args, log=print):
         adapter = os.path.join(args.checkpoint, "adapter")
         checkpoints = team.load_checkpoints(adapter=adapter if os.path.isdir(adapter) else None,
                                             lora=os.path.join(args.checkpoint, "lora"))
-        if not team.reader_lora:
-            raise SystemExit("the checkpoint's LoRA is not a reader LoRA")
+        if checkpoints["lora"].get("task") != TASK:
+            raise SystemExit("the checkpoint was not written by latent_team.split_facts train")
     tag = args.tag or ("trained" if args.checkpoint else "base")
     report = {"model": args.model, "split": args.split, "count": args.count, "seed": args.seed, "steps": args.steps,
-              "checkpoints": checkpoints, "systems": {}}
+              "maxNewTokens": args.max_new_tokens, "checkpoint": args.checkpoint, "checkpoints": checkpoints,
+              "systems": {}}
     for kind in kinds:
         key = system_key(kind, tag)
-        torch.manual_seed(_seed(args.seed, key))
+        # Seeded by the system's kind, not its key: the random arms of every checkpoint draw
+        # the same noise whatever --tag says (Codex review of C17 run 1).
+        torch.manual_seed(_seed(args.seed, kind))
         with torch.no_grad():
             results = run_system(team, kind, items, args)
         report["systems"][key] = {"summary": summarize(results), "results": results}
@@ -467,6 +501,10 @@ def main(argv=None, team=None, log=print):
         return out
     if args.command == "train":
         problems = check_train(args)
+        if os.path.isdir(args.out) and os.listdir(args.out):
+            # A second run into the same folder would leave the first run's adapter beside the
+            # new LoRA, and eval would load both (Codex review of C17 run 1).
+            problems.append(f"--out {args.out} is not empty; train into a new folder")
         if problems:
             parser.error("; ".join(problems))
     if team is None:
