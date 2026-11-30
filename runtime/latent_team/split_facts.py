@@ -9,15 +9,17 @@
 
 Every question is synthetic (make_question): three fact sentences and an ask, and the
 answer needs all three facts. Thinking agent k sees fact k and the ask (scale.deal); the
-solver sees only the ask; the team is sealed (team.chain), so the facts reach the solver
-only through the latent steps. Training and test use disjoint names and objects.
+solver sees only the ask; the team is sealed (team.chain), so the facts can reach the solver
+only through what each thinking agent leaves visible: its latent steps and its turn-closing
+tokens, both computed while it read its fact. Training and test use disjoint names and objects.
 
 What trains (the base weights stay frozen): the thought adapter of C13 (soft thoughts only)
 and a LoRA that is on only while the solver reads and answers (scope "reader",
 team._writing), so the thinking agents write on the base weights; --lora-scope all puts the
 LoRA in their turns too (run 2). --mode random trains
-the same reader on random thoughts and no adapter: the control that tells "the reader reads
-any latent step's keys and values" apart from "the thought vectors carry the facts".
+the same reader on random thoughts and no adapter: a control for what a reader can learn from
+the agents' keys and values without trained thoughts. Random thoughts take their norm from the
+agent's own state, so they are not free of the fact either.
 
 The generator, the hands and the statistics need only the standard library; torch is
 imported where a model runs.
@@ -218,10 +220,15 @@ def combine(reports):
             raise ValueError("trained_latent and trained_random come from different eval runs")
         source = reports[origin["trained_latent"]]
         lora = (source.get("checkpoints") or {}).get("lora") or {}
+        made = source.get("provenance") or {}
         if lora.get("task") != TASK:
             raise ValueError("trained_latent and trained_random were not run on a checkpoint split_facts trained")
+        # Codex review round 3: a random-reader checkpoint, or one with no run id, could stand
+        # in for the trained pair. The gate's checkpoint is a soft run with its adapter.
+        if made.get("trainedMode") != "soft" or not made.get("adapter") or not (made.get("runId") or made.get("legacy")):
+            raise ValueError("the gate needs a soft run's checkpoint, with its adapter and a run id")
         out["gate"] = gate(systems["trained_latent"]["results"], systems["trained_random"]["results"])
-        out["gate"]["checkpoint"] = {"runId": lora.get("runId"), "scope": lora.get("scope")}
+        out["gate"]["checkpoint"] = {k: made.get(k) for k in ("runId", "legacy", "scope")}
         rows = len(systems["trained_latent"]["results"])
         protocol = out["protocol"]
         out["gate"]["heldOut"] = (protocol["split"] == "test" and protocol["count"] == rows == HELD_OUT["count"]
@@ -291,7 +298,7 @@ def claim_folder(out):
     import uuid
     os.makedirs(out, exist_ok=True)
     if any(name != CLAIM for name in os.listdir(out)):
-        raise FileExistsError(f"{out} is not empty; train into a new folder")
+        raise FileExistsError("the output folder is not empty; train into a new folder")
     run_id = uuid.uuid4().hex
     with open(os.path.join(out, CLAIM), "x") as handle:
         json.dump({"task": TASK, "runId": run_id}, handle)
@@ -375,13 +382,16 @@ def train(team, items, args, dev=(), log=print):
         # Logged after an applied update only, so a step number is never repeated or 0, and
         # the last (partial) window is logged too (Codex review round 2 of C17).
         if applied and window and (step % args.log_every == 0 or final):
-            entry = {"step": step, "loss": round(sum(window) / len(window), 5),
-                     "seconds": round(time.perf_counter() - start, 1)}
-            if cuda:
-                entry["peakMemoryGB"] = round(torch.cuda.max_memory_allocated() / 2 ** 30, 2)
-            record["history"].append(entry)
-            log(json.dumps(entry))
-            window.clear()
+            log_entry()
+
+    def log_entry():
+        entry = {"step": step, "loss": round(sum(window) / len(window), 5),
+                 "seconds": round(time.perf_counter() - start, 1)}
+        if cuda:
+            entry["peakMemoryGB"] = round(torch.cuda.max_memory_allocated() / 2 ** 30, 2)
+        record["history"].append(entry)
+        log(json.dumps(entry))
+        window.clear()
 
     for chunk in batches:
         loss = split_loss(team, chunk, args.steps, args.mode)
@@ -400,6 +410,9 @@ def train(team, items, args, dev=(), log=print):
             pending = 0
     if pending:
         optimizer_step(pending, final=True)
+    if step and window and (not record["history"] or record["history"][-1]["step"] != step):
+        # The last applied update was not logged: the batches after it were skipped (round 3).
+        log_entry()
     if step == 0:
         # Nothing trained: no checkpoint, so eval cannot load untrained weights as "trained".
         raise RuntimeError("no update was applied: every loss or gradient was non-finite")
@@ -459,14 +472,22 @@ def load_trained(team, folder):
         with open(path) as handle:
             return json.load(handle)
     lora, adapter = config("lora"), config("adapter")
-    if lora is None or lora.get("task") != TASK or not lora.get("runId"):
+    if lora is None or lora.get("task") != TASK:
         raise SystemExit("the checkpoint was not written by latent_team.split_facts train")
+    # Run 1 (2026-11-29) was written before run ids. Such a checkpoint loads only when neither
+    # part has one, and the report marks it legacy (Codex review round 3).
+    legacy = not lora.get("runId") and (adapter is None or not adapter.get("runId"))
+    if not legacy and not lora.get("runId"):
+        raise SystemExit("the adapter and the LoRA come from different training runs")
     if lora.get("trainedMode") == "soft" and adapter is None:
         raise SystemExit("a soft run's checkpoint has no adapter")
-    if adapter is not None and adapter.get("runId") != lora["runId"]:
+    if adapter is not None and (adapter.get("runId") != lora.get("runId") or adapter.get("task") != TASK):
         raise SystemExit("the adapter and the LoRA come from different training runs")
-    return team.load_checkpoints(adapter=os.path.join(folder, "adapter") if adapter is not None else None,
-                                 lora=os.path.join(folder, "lora"))
+    loaded = team.load_checkpoints(adapter=os.path.join(folder, "adapter") if adapter is not None else None,
+                                   lora=os.path.join(folder, "lora"))
+    provenance = {"runId": lora.get("runId"), "legacy": legacy, "scope": lora.get("scope", "all"),
+                  "trainedMode": lora.get("trainedMode"), "adapter": adapter is not None}
+    return loaded, provenance
 
 
 def system_key(kind, tag):
@@ -502,15 +523,19 @@ def evaluate(team, items, args, log=print):
     unknown = set(kinds) - set(KINDS)
     if unknown:
         raise SystemExit(f"unknown systems: {sorted(unknown)}")
-    checkpoints = {}
+    checkpoints, provenance = {}, None
     if args.checkpoint:
         if set(kinds) - {"latent", "random"}:
             # They would keep the base systems' names while running on trained weights.
             raise SystemExit("with --checkpoint only the latent and random systems run")
-        checkpoints = load_trained(team, args.checkpoint)
+        checkpoints, provenance = load_trained(team, args.checkpoint)
+        if "latent" in kinds and provenance["trainedMode"] != "soft":
+            # Soft thoughts with a reader trained on random ones are not "trained thoughts".
+            raise SystemExit("the latent system needs a checkpoint trained with --mode soft")
     tag = args.tag or ("trained" if args.checkpoint else "base")
     report = {"model": args.model, "split": args.split, "count": args.count, "seed": args.seed, "steps": args.steps,
               "maxNewTokens": args.max_new_tokens, "checkpoint": args.checkpoint, "checkpoints": checkpoints,
+              "provenance": provenance,
               "systems": {}}
     for kind in kinds:
         key = system_key(kind, tag)

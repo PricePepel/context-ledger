@@ -136,6 +136,7 @@ class StatisticsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             combine([latent, random])
         both = {"steps": 8, "split": "test", "count": 2, "checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1", "scope": "reader"}},
+                "provenance": {"runId": "r1", "legacy": False, "scope": "reader", "trainedMode": "soft", "adapter": True},
                 "systems": {**latent["systems"], **random["systems"]}}
         with self.assertRaises(ValueError):  # no checkpoint: the names alone prove no training
             combine([dict(both, checkpoints={})])
@@ -146,7 +147,16 @@ class StatisticsTest(unittest.TestCase):
         report = combine([both, dict(other, steps=8)])
         self.assertEqual(report["protocol"]["steps"], 8)
         self.assertFalse(report["gate"]["heldOut"])  # 2 questions, not the 300 of the protocol
-        self.assertEqual(report["gate"]["checkpoint"], {"runId": "r1", "scope": "reader"})
+        self.assertEqual(report["gate"]["checkpoint"], {"runId": "r1", "legacy": False, "scope": "reader"})
+        # Codex review round 3: a random-reader checkpoint, or one without a run id, is not
+        # the trained pair.
+        for made in ({"trainedMode": "random", "adapter": False, "runId": "r1"},
+                     {"trainedMode": "soft", "adapter": True, "runId": None, "legacy": False},
+                     {"trainedMode": "soft", "adapter": False, "runId": "r1"}, None):
+            with self.assertRaises(ValueError):
+                combine([dict(both, provenance=made), dict(other, steps=8)])
+        legacy = {"trainedMode": "soft", "adapter": True, "runId": None, "legacy": True, "scope": "reader"}
+        self.assertTrue(combine([dict(both, provenance=legacy), dict(other, steps=8)])["gate"]["checkpoint"]["legacy"])
 
     def test_held_out_means_the_whole_protocol(self):
         from latent_team.split_facts import combine
@@ -155,13 +165,17 @@ class StatisticsTest(unittest.TestCase):
 
         def report(**change):
             base = {"split": "test", "count": 300, "steps": 8, "maxNewTokens": 256,
-                    "checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1"}},
+                    "checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1"}}, "provenance": {"runId": "r1", "legacy": False, "scope": "reader", "trainedMode": "soft", "adapter": True},
                     "systems": {"trained_latent": {"summary": summary, "results": rows([True] * 300, names)},
                                 "trained_random": {"summary": summary, "results": rows([False] * 300, names)}}}
             return {**base, **change}
         self.assertTrue(combine([report()])["gate"]["heldOut"])
         for change in ({"split": "dev"}, {"steps": 1}, {"maxNewTokens": 1}, {"count": 299}):
             self.assertFalse(combine([report(**change)])["gate"]["heldOut"], change)
+        # Declared 300, answered 299 (round 3: the row count was not tested on its own).
+        short = report()
+        short["systems"] = {k: dict(v, results=v["results"][:299]) for k, v in short["systems"].items()}
+        self.assertFalse(combine([short])["gate"]["heldOut"])
 
     def test_combine_reports_the_gate_families_and_comparisons(self):
         from latent_team.split_facts import combine
@@ -169,7 +183,7 @@ class StatisticsTest(unittest.TestCase):
         trained = rows([True] * 30 + [False] * 70)
         for row in trained[:50]:
             row["family"] = "price"
-        report = combine([{"checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1", "scope": "reader"}}, "systems": {"trained_latent": {"summary": summary, "results": trained},
+        report = combine([{"checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1", "scope": "reader"}}, "provenance": {"runId": "r1", "legacy": False, "scope": "reader", "trainedMode": "soft", "adapter": True}, "systems": {"trained_latent": {"summary": summary, "results": trained},
                                        "trained_random": {"summary": summary, "results": rows([False] * 100)}}},
                           {"systems": {"alone": {"summary": summary, "results": rows([False] * 100)}}}])
         self.assertTrue(report["gate"]["passed"])
@@ -489,6 +503,59 @@ class RunnerTest(unittest.TestCase):
                 main(["eval", "--checkpoint", again, *evaluate, "--out", os.path.join(folder, "partial.json")],
                      team=tiny_team(), **quiet)
 
+    def test_a_random_reader_checkpoint_cannot_run_the_trained_latent_system(self):
+        from latent_team.split_facts import main
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "random")
+            main(["train", "--mode", "random", "--count", "4", "--dev-count", "0", "--steps", "1", "--batch", "4",
+                  "--lora-rank", "2", "--device", "cpu", "--out", out], team=tiny_team(), log=lambda line: None)
+            with self.assertRaises(SystemExit):
+                main(["eval", "--checkpoint", out, "--systems", "latent,random", "--count", "3", "--steps", "1",
+                      "--device", "cpu", "--out", os.path.join(folder, "r.json")], team=tiny_team(),
+                     log=lambda line: None)
+
+    def test_a_run_1_checkpoint_without_run_ids_loads_as_legacy(self):
+        """Round 3: run 1 was written before run ids; it loads only when neither part has one."""
+        from latent_team.split_facts import main
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "soft")
+            main(["train", "--count", "4", "--dev-count", "0", "--steps", "1", "--batch", "4", "--rank", "2",
+                  "--lora-rank", "2", "--device", "cpu", "--out", out], team=tiny_team(), log=lambda line: None)
+
+            def strip(part, name):
+                path = os.path.join(out, part, name)
+                with open(path) as handle:
+                    config = json.load(handle)
+                config.pop("runId")
+                with open(path, "w") as handle:
+                    json.dump(config, handle)
+            strip("lora", "lora.json")
+            evaluate = ["--systems", "latent,random", "--count", "3", "--steps", "1", "--max-new-tokens", "2",
+                        "--device", "cpu"]
+            with self.assertRaises(SystemExit):  # one part still has a run id: not a run 1 checkpoint
+                main(["eval", "--checkpoint", out, *evaluate, "--out", os.path.join(folder, "a.json")],
+                     team=tiny_team(), log=lambda line: None)
+            strip("adapter", "adapter.json")
+            report = main(["eval", "--checkpoint", out, *evaluate, "--out", os.path.join(folder, "b.json")],
+                          team=tiny_team(), log=lambda line: None)
+            self.assertTrue(report["provenance"]["legacy"])
+
+    def test_the_last_applied_update_is_logged_when_later_batches_are_skipped(self):
+        from latent_team import split_facts
+        real = split_facts.split_loss
+        calls = []
+
+        def loss(team, chunk, steps, mode):
+            calls.append(1)
+            value = real(team, chunk, steps, mode)
+            return value if len(calls) == 1 else value * float("nan")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(split_facts, "split_loss", loss):
+            record = split_facts.main(["train", "--count", "8", "--dev-count", "0", "--steps", "1", "--batch", "4",
+                                       "--log-every", "25", "--rank", "2", "--lora-rank", "2", "--device", "cpu",
+                                       "--out", os.path.join(folder, "run")], team=tiny_team(), log=lambda line: None)
+        self.assertEqual(record["optimizerSteps"], 1)
+        self.assertEqual([entry["step"] for entry in record["history"]], [1])
+
     def test_two_runs_cannot_claim_one_folder(self):
         from latent_team.split_facts import claim_folder
         with tempfile.TemporaryDirectory() as folder:
@@ -602,6 +669,7 @@ class RunnerTest(unittest.TestCase):
             combined = main(["combine", base, trained, "--out", os.path.join(folder, "c17.json")],
                             log=lambda line: None)
             self.assertIn("passed", combined["gate"])
+            self.assertTrue(combined["gate"]["checkpoint"]["runId"])
             self.assertIn("trained_latent vs text_notes", combined["comparisons"])
             self.assertEqual(set(combined["byFamily"]["alone"]), {"sum", "price", "chain"})
 

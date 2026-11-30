@@ -10005,7 +10005,7 @@ This card does not touch security, export or signing, so no human review is requ
 
 ## C17 — Train the latent team on split facts (defined 2026-11-29, before the code and any run)
 
-Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the thoughts are the only way the facts can reach the Solver, and asks whether trained thoughts then carry facts.
+Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the Solver never sees a fact, only what the thinking agents leave in the shared memory. It asks whether trained thoughts then let the Solver answer better than random thoughts do.
 
 ### Task (synthetic only)
 
@@ -10106,8 +10106,8 @@ Training (750 optimizer steps each):
 | random: reader LoRA only | 7,372,800 | 1.79 to 0.460 | 0.033 | 32 min | 7.67 |
 
 Reading:
-- **The trained thoughts carry no facts that this test can see.** The trained team, with its thoughts or with random ones, answers 2 of 300, no better than the Solver with the ask alone (0 of 300). The trained Solver learned the answer's form. In the raw answers (read outside the repository) all 300 have the trained form `a + b + c = s.` then `The answer is s.`, in the family the ask names, at 21.9 tokens on average. Their numbers look made up. 65 of the 900 operands are one of the question's fact numbers, against 75 of 831 operands with random thoughts.
-- **No benefit from the adapter was seen.** The loss, logged every 25 steps, stayed between 0.45 and 0.57 from step 150 to step 750 in both runs (apart from one 0.86 at step 575 in the soft run). The reader trained on random thoughts scored as well as the one trained with the adapter. This does not show that the thoughts hold no trace of a number, only that the Solver did not get a usable one: it could not recover all three facts.
+- **The run detected no advantage for trained thoughts over random thoughts read by the same reader.** The trained team, with its thoughts or with random ones, answers 2 of 300, no better than the Solver with the ask alone (0 of 300). The trained Solver learned the answer's form. In the raw answers (read outside the repository) all 300 have the trained form `a + b + c = s.` then `The answer is s.`, in the family the ask names, at 21.9 tokens on average. Their numbers look made up. 65 of the 900 operands are one of the question's fact numbers, against 75 of 831 operands with random thoughts.
+- **No benefit from the adapter was seen.** The loss, logged every 25 steps, stayed between 0.45 and 0.57 from step 150 to step 750 in both runs (apart from one 0.86 at step 575 in the soft run). The reader trained on random thoughts scored as well as the one trained with the adapter. This does not show that the thoughts hold no trace of a number. The gate scores whole answers, so a Solver that recovered some facts, or recovered all three and then added wrongly, would also score zero. The operand counts above have no chance baseline either; they only compare the two arms.
 - **The text hand-off was weak too** (8 of 300), so it is not a ceiling for the latent team. At 8 tokens, 547 of the 900 notes held no number at all. Many began "The team needs the…" or "The given fact…" and was cut off. A longer budget or a stricter note prompt would be a fairer text baseline. It was not run.
 - Scope: one model, one training size, m = 8, a reader LoRA of rank 16 on the attention projections.
 
@@ -10129,11 +10129,11 @@ Run 1 failed the gate (results below). Both of its training runs levelled off at
   - The first start (2026-11-29 18:00) died with the session that launched it, and left this card's lock in place until 2026-11-30 09:08.
   - It restarted at 09:08, detached. Ruslan asked to stop all training, and the coordinating session stopped it (SIGTERM to the run's process group). The script released the lock and its queue file itself.
 - No checkpoint was written. No trained system ran on seed 1. **Run 2 has no result**: it neither passes nor fails the gate, and nothing in it bears on whether trained thoughts carry facts.
-- Restart only on Ruslan's word, as planned above: `train --mode soft --lora-scope all --lr 5e-4` and `train --mode random --lora-scope all --lr 5e-4`, each into a new folder, then `eval --seed 1 --checkpoint <folder>`. Stage 1's report is `~/c17/run2/base.json` in WSL.
+- Restart only on Ruslan's word, as planned above: `train --mode soft --lora-scope all --lr 5e-4` and `train --mode random --lora-scope all --lr 5e-4`, each into a new folder, then `eval --seed 1 --checkpoint <soft folder> --systems latent,random --out trained.json` and `eval --seed 1 --checkpoint <random folder> --tag rreader --systems random --out rreader.json`, and `combine` with stage 1's report. Stage 1's report is `~/c17/run2/base.json` in WSL.
 
 ### C17 outcome
 
-- **The card's gate failed in the one run that finished** (run 1: 2 of 300 against 2 of 300, p = 1). On this task, a thought adapter with a reader LoRA did not make the latent hand-off carry facts.
+- **The card's gate failed in the one run that finished** (run 1: 2 of 300 against 2 of 300, p = 1). On this task, a thought adapter with a reader LoRA gave trained thoughts no measurable advantage over random ones. Whether any fact got through in part is not measured.
 - Run 2's question was whether thinking agents that also learn to write could do it. It was stopped before a result, so that stays open.
 - **C16 is not unblocked.** Its choice remains between one agent and a vote of N samples.
 
@@ -10165,3 +10165,16 @@ Not a repeat of an earlier entry: none of these is the same rule or API misuse a
 9. *(low, docs)* The value ranges were incomplete and the answers do repeat across sets. The `latent_sealed` comparison was missing from the run 1 table. The 750-step equivalence did not name the original batch, and the run 2 restart line gave `eval` training flags. All four are corrected above.
 
 Repeat check: item 7 breaks the section 6 rule on terminal output. No earlier C-cycle entry reports it for the Python runtime. `scripts/check.mjs` reads JavaScript sinks only, and a Python print of a user value cannot be told from a safe one by pattern, so no check rule is added.
+
+**Round 3** (commit 8d1cae6, after main was merged in). The figures reproduced again, including the answer overlap across the two test seeds. Findings, all fixed in the next commit:
+
+1. *(medium, docs)* The reading still said the Solver "could not recover all three facts" and that training "did not make the hand-off carry facts". The gate scores whole answers. The reading and the outcome now say the run detected no advantage over random thoughts, and they note that partial recovery is not measured and that the operand counts have no chance baseline.
+2. *(medium, code)* A checkpoint trained on random thoughts could run as `trained_latent`, and `combine` accepted a report with no run id. `eval` now refuses the latent system on a checkpoint not trained with soft thoughts. Every eval run records the checkpoint's provenance: run id, scope, mode, whether an adapter loaded. The gate needs a soft run with its adapter and a run id, or the legacy mark below. Tests: `test_a_random_reader_checkpoint_cannot_run_the_trained_latent_system`, `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`.
+3. *(medium, code)* Round 2's run id check refused run 1's own checkpoints, which were written before run ids. A checkpoint with no run id in either part now loads, marked `legacy`. One with a run id in one part only is refused. Run 1's two checkpoints load as legacy (checked outside the repository). Test: `test_a_run_1_checkpoint_without_run_ids_loads_as_legacy`.
+4. *(low, docs)* The module description still said facts reach the Solver only through the latent steps, and the cycle's opening framed the thoughts as the only route. Both now name the closing tokens and the state-derived norm of random thoughts.
+5. *(low, docs)* The run 2 restart line lacked `--systems` and `--out`. It now gives both eval commands and the `combine`.
+6. *(low, code)* The last applied update could be missing from the log when the batches after it were skipped. It is logged now. Test: `test_the_last_applied_update_is_logged_when_later_batches_are_skipped`.
+7. *(low, code)* An error could print the output path raw (section 6). The message no longer includes it.
+8. *(low, tests)* The held-out test did not try a report that declares 300 questions but answers 299. It does now.
+
+Repeat check: item 7 repeats round 2's item 7 (the section 6 terminal rule, in this module). The fix removes the path from the message. As round 2 says, no `scripts/check.mjs` pattern can tell a Python message carrying user text from a safe one. The module's printed lines all go through `json.dumps` now, and the one exception message carries no user value.
