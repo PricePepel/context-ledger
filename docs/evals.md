@@ -6167,6 +6167,66 @@ Not done, and why:
 
 Suites after the fixes: hub tests 51 (38 without torch, 13 skipped; all 51 pass in WSL with torch on the CPU). Runtime suite: 491 tests pass, 115 skipped (no torch on Windows). `node scripts/check.mjs`: 350 files, no findings. `npm run -s test:graph`: pass. `node --test tests/*.test.mjs` (Windows, twice, while L5 was training on the GPU and other sessions were running): 735 of 748 pass, 12 skipped, 1 failed both times, the spend-log test of `tests/handoff-bench.test.mjs` (2 log rows where 6 are expected). That file passes alone, 12 of 12, and this card changes no JavaScript, so the failure is recorded as a load flake of the full run and not investigated further here. `npx playwright test` was not run: no JavaScript or browser code changed.
 
+## T1b — pivot chains on L5 mappers (defined 2026-11-30, before any run)
+
+T1a's step 1 asks whether two direct mappers run one after the other through a pivot model's cache keep the quality of a direct mapper. Its compared route, Phi-3.5 → Qwen2.5-3B, cannot be judged: L5 pair 4 (its `direct` arm) ran out of memory, so step 1 as written ends in "no verdict". This card replaces step 1's route table with routes the L5 mappers can run now. Nothing is trained.
+
+### T1b: why these routes
+
+- **Round trips first.** A route that starts and ends at one model has a comparator that needs no direct mapper: that model's own reading, and the last hop fed the true intermediate cache (`oracle`). Every hop uses one tokenizer (the Qwen2.5 sizes share a byte-identical `tokenizer.json`), so token cuts and refusals cannot confound the result.
+- **A three-hop route with a real direct mapper.** Qwen2.5-3B → 1.5B → 3B → 0.5B ends where L5 pair 6 (Qwen2.5-3B → 0.5B, `direct`) ends. It is the only route with a registered direct comparator and no training.
+- **Longer loops, exploratory.** Four and five models on the loop of pairs 2 and 3 show how the loss grows per hop. They carry no verdict.
+
+| Route | Models | Hops (L5 checkpoint id) | Primary comparator |
+| --- | --- | --- | --- |
+| `r1` | Qwen2.5-3B → 1.5B → 3B | pair 2 `d78fb9b0b57fb8c2`, pair 3 `9282c18a81d57258` | `oracle` (pair 3 on the true 1.5B cache) |
+| `r2` | Qwen2.5-1.5B → 3B → 1.5B | pair 3, pair 2 | `oracle` (pair 2 on the true 3B cache) |
+| `d5` | Qwen2.5-3B → 1.5B → 3B → 0.5B | pairs 2, 3, 6 `8854abe07d1c5584` | `direct` (pair 6) |
+| `k3`, `k4` | the loop of pairs 2 and 3 with four and five models | pairs 2, 3, 2 (, 3) | none (exploratory) |
+
+All checkpoints record alignment rule 2. The runner refuses a route whose hops use different rules, a checkpoint whose id is not the registered one, and a document whose intermediate tokens differ between the two hops around a model.
+
+### T1b: items, decoding and score
+
+- **Items.** L5's 200 main items (`~/l5-mappers/compare/items.json`, `main`), in their order, at L5's 384-token cap. This replaces T1a's 300 M2b-S items at 256 tokens, because every L5 comparator and every sender summary was measured on these items. The runner records a digest of the item IDs.
+- **Mismatched donor.** The next item with a different passage, wrapping at the end (L5's rule).
+- **Decoding.** Greedy, 24 new tokens, L5's M2b document and question format.
+- **Score.** Token F1 and hit rate, as `latent_compare.stats.score`. Paired bootstrap 95% intervals of the per-item difference, 10,000 resamples, seed 0.
+
+### T1b: arms
+
+| Arm | What the last model gets |
+| --- | --- |
+| `hub` | The first model's cache of the passage, through every hop |
+| `mismatched` | The same route run on the donor passage |
+| `zeroed` | The route with the first model's cache set to zero |
+| `oracle` | Only the last hop, fed the true cache of the model before it |
+| `direct` | `d5` only: L5 pair 6 on the first model's cache |
+| `text` | The last model reads the passage, cut as the last hop cuts it |
+| `t2t` | The last model reads the first model's saved L5 summary |
+
+### T1b: pass rule per route (fixed before any run)
+
+1. **Carries the passage.** `hub − mismatched` and `hub − zeroed` both have the interval above zero.
+2. **Beats the text summary.** `hub − t2t` has the interval above zero.
+3. **Primary comparison, one per route.** `r1` and `r2`: `hub − oracle`. `d5`: `hub − direct`. The word is **keeps quality** when the interval's lower end is above −0.05 F1, **loses quality** when the whole interval is below zero, and **inconclusive** otherwise. −0.05 is the margin of T1a and of L5's recipe check.
+
+- A route gets a verdict only if all 200 items have every arm. A failed arm is recorded and counted, never scored as zero.
+- `hub − text` (F1 and hit rate) and `hub − oracle` hit rate are reported for every route and are not gates. Stage 2 trains SQuAD's short answers, so F1 against reading the passage favours the mapped arms; the hit rate is read beside it.
+- One seed per mapper. A difference smaller than about 0.03 F1 between routes is not claimed: the half-recipe and full-recipe Phi-3.5 → Qwen2.5-1.5B mappers differ by 0.026 on these items.
+- The three routes are three separate claims with one primary comparison each; no correction across routes is applied, and each claim is about its own route.
+
+### T1b: what a result means for the hub
+
+- `r1` and `r2` keep quality: a predicted intermediate cache is almost as good as the true one, so pivot routes built from direct mappers are worth testing across tokenizers next.
+- They lose quality: the second hop does not tolerate the first hop's error. The split hub (T1c), which trains every part on the others' outputs, is the next step, not more chains.
+- `d5` is the strictest test (two predicted caches in a row); a pass there is strong evidence for chaining, a fail is not evidence against two-hop routes.
+
+### T1b: runner and checks
+
+- `runtime/latent_hub/chain_eval.py`: `python -m latent_hub.chain_eval --route r1 --out ~/t1b` in the GPU environment, under the GPU lock. A 50-item smoke run (`--limit 50`) comes first. Results with model answers stay on the GPU machine; this section records aggregates only.
+- `runtime/tests/test_chain_eval.py`: the verdict logic on the standard library; with torch, tiny random models show that two hops equal T1a's `hub.chain` prototype, that the `oracle` arm feeds the last hop the true cache, that `zeroed` is deterministic, and that different intermediate tokens are refused.
+
 ## H15 — Token file write survives a slow PowerShell (defined 2026-11-27, before the code)
 
 Card: H15 on the delivery board. Scope: how `src/token.mjs` writes the token file on Windows, and the server's listen callback that waits for it. The read path and the ACL checks themselves are not changed.
