@@ -97,6 +97,15 @@ class StatisticsTest(unittest.TestCase):
         a = rows([True] * 60 + [False] * 940)
         b = rows([False] * 60 + [True] * 48 + [False] * 892)
         self.assertFalse(gate(a, b)["passed"])
+        # Each condition on its own (Codex review round 2): 12 / 2 of 100 has the 10-point
+        # margin but p = 0.013; 120 / 60 of 1000 has p < 0.001 but a 6-point margin.
+        result = gate(rows([True] * 12 + [False] * 88), rows([False] * 10 + [True] * 2 + [False] * 88))
+        self.assertAlmostEqual(result["difference"], 0.10)
+        self.assertGreater(result["p"], 0.001)
+        self.assertFalse(result["passed"])
+        result = gate(rows([True] * 120 + [False] * 880), rows([False] * 120 + [True] * 60 + [False] * 820))
+        self.assertLess(result["p"], 0.001)
+        self.assertFalse(result["passed"])
 
     def test_p_is_not_rounded(self):
         from latent_team.split_facts import exact_mcnemar
@@ -126,8 +135,10 @@ class StatisticsTest(unittest.TestCase):
                   "systems": {"trained_random": {"summary": summary, "results": rows([False, False])}}}
         with self.assertRaises(ValueError):
             combine([latent, random])
-        both = {"steps": 8, "split": "test", "count": 2,
+        both = {"steps": 8, "split": "test", "count": 2, "checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1", "scope": "reader"}},
                 "systems": {**latent["systems"], **random["systems"]}}
+        with self.assertRaises(ValueError):  # no checkpoint: the names alone prove no training
+            combine([dict(both, checkpoints={})])
         other = {"steps": 1, "split": "test", "count": 2,
                  "systems": {"alone": {"summary": summary, "results": rows([False, False])}}}
         with self.assertRaises(ValueError):
@@ -135,6 +146,22 @@ class StatisticsTest(unittest.TestCase):
         report = combine([both, dict(other, steps=8)])
         self.assertEqual(report["protocol"]["steps"], 8)
         self.assertFalse(report["gate"]["heldOut"])  # 2 questions, not the 300 of the protocol
+        self.assertEqual(report["gate"]["checkpoint"], {"runId": "r1", "scope": "reader"})
+
+    def test_held_out_means_the_whole_protocol(self):
+        from latent_team.split_facts import combine
+        summary = {"accuracy": 0}
+        names = [f"q{i}" for i in range(300)]
+
+        def report(**change):
+            base = {"split": "test", "count": 300, "steps": 8, "maxNewTokens": 256,
+                    "checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1"}},
+                    "systems": {"trained_latent": {"summary": summary, "results": rows([True] * 300, names)},
+                                "trained_random": {"summary": summary, "results": rows([False] * 300, names)}}}
+            return {**base, **change}
+        self.assertTrue(combine([report()])["gate"]["heldOut"])
+        for change in ({"split": "dev"}, {"steps": 1}, {"maxNewTokens": 1}, {"count": 299}):
+            self.assertFalse(combine([report(**change)])["gate"]["heldOut"], change)
 
     def test_combine_reports_the_gate_families_and_comparisons(self):
         from latent_team.split_facts import combine
@@ -142,7 +169,7 @@ class StatisticsTest(unittest.TestCase):
         trained = rows([True] * 30 + [False] * 70)
         for row in trained[:50]:
             row["family"] = "price"
-        report = combine([{"systems": {"trained_latent": {"summary": summary, "results": trained},
+        report = combine([{"checkpoints": {"lora": {"task": "c17-split-facts", "runId": "r1", "scope": "reader"}}, "systems": {"trained_latent": {"summary": summary, "results": trained},
                                        "trained_random": {"summary": summary, "results": rows([False] * 100)}}},
                           {"systems": {"alone": {"summary": summary, "results": rows([False] * 100)}}}])
         self.assertTrue(report["gate"]["passed"])
@@ -293,6 +320,22 @@ class SplitLossTest(unittest.TestCase):
         self.assertTrue(base)
         self.assertTrue(all(p.grad is None for p in base))
 
+    def test_the_sealed_loss_hides_the_prompts_from_the_solver_forward(self):
+        from latent_team.split_facts import split_loss, question_set
+        team = tiny_team()
+        calls = []
+        real = team.forward
+
+        def spy(*args, **kwargs):
+            calls.append(kwargs.get("hide"))
+            return real(*args, **kwargs)
+        team.forward = spy
+        with torch.no_grad():
+            split_loss(team, question_set("train", 1), 1, "soft")
+        solver = calls[-1]
+        self.assertIsNotNone(solver)
+        self.assertGreater(int(solver.sum()), 0)
+
     def test_the_default_latent_loss_is_the_three_agent_loss(self):
         from latent_team.team import LATENT_PROMPTS, target_loss
         from tests.test_latent_training import target
@@ -386,18 +429,22 @@ class RunnerTest(unittest.TestCase):
         from latent_team import split_facts
         from latent_team.lora import lora_parameters
         real = split_facts.split_loss
+        calls = []
 
         def loss(team, chunk, steps, mode):
+            calls.append(1)
             value = real(team, chunk, steps, mode)
+            if len(calls) > 1:
+                return value
             first = lora_parameters(team.model)[0]
             # A finite value whose gradient is not: d sqrt(x) / dx at 0 is infinite.
             return value + 0 * torch.sqrt(first.sum() * 0)
         team = tiny_team()
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(split_facts, "split_loss", loss):
-            record = split_facts.main(["train", "--count", "8", "--dev-count", "0", "--steps", "1", "--batch", "4",
+            record = split_facts.main(["train", "--count", "12", "--dev-count", "0", "--steps", "1", "--batch", "4",
                                        "--rank", "2", "--lora-rank", "2", "--device", "cpu", "--out",
                                        os.path.join(folder, "run")], team=team, log=lambda line: None)
-        self.assertEqual((record["optimizerSteps"], record["skippedUpdates"]), (0, 2))
+        self.assertEqual((record["optimizerSteps"], record["skippedUpdates"]), (2, 1))
         self.assertTrue(all(torch.isfinite(p).all() for p in lora_parameters(team.model)))
 
     def test_the_writer_scope_trains_a_lora_the_thinking_agents_use(self):
@@ -414,6 +461,85 @@ class RunnerTest(unittest.TestCase):
             fresh = tiny_team()
             fresh.load_checkpoints(lora=os.path.join(out, "lora"))
             self.assertFalse(fresh.reader_lora)
+
+    def test_a_mixed_or_partial_checkpoint_is_refused(self):
+        """Codex review round 2: an adapter from one run beside a LoRA from another, or a soft
+        run without its adapter, loaded as one trained system."""
+        import shutil
+        from latent_team.split_facts import main
+        quiet = dict(log=lambda line: None)
+        args = ["--count", "4", "--dev-count", "0", "--steps", "1", "--batch", "4", "--rank", "2", "--lora-rank",
+                "2", "--device", "cpu"]
+        evaluate = ["--systems", "latent", "--count", "3", "--steps", "1", "--max-new-tokens", "2", "--device", "cpu"]
+        with tempfile.TemporaryDirectory() as folder:
+            soft, other = os.path.join(folder, "soft"), os.path.join(folder, "other")
+            main(["train", *args, "--out", soft], team=tiny_team(), **quiet)
+            main(["train", "--mode", "random", *args, "--out", other], team=tiny_team(), **quiet)
+            main(["eval", "--checkpoint", soft, *evaluate, "--out", os.path.join(folder, "ok.json")],
+                 team=tiny_team(), **quiet)
+            shutil.rmtree(os.path.join(soft, "lora"))
+            shutil.copytree(os.path.join(other, "lora"), os.path.join(soft, "lora"))
+            with self.assertRaises(SystemExit):
+                main(["eval", "--checkpoint", soft, *evaluate, "--out", os.path.join(folder, "mixed.json")],
+                     team=tiny_team(), **quiet)
+            again = os.path.join(folder, "again")
+            main(["train", *args, "--out", again], team=tiny_team(), **quiet)
+            shutil.rmtree(os.path.join(again, "adapter"))
+            with self.assertRaises(SystemExit):
+                main(["eval", "--checkpoint", again, *evaluate, "--out", os.path.join(folder, "partial.json")],
+                     team=tiny_team(), **quiet)
+
+    def test_two_runs_cannot_claim_one_folder(self):
+        from latent_team.split_facts import claim_folder
+        with tempfile.TemporaryDirectory() as folder:
+            claim_folder(folder)
+            with self.assertRaises(FileExistsError):
+                claim_folder(folder)
+
+    def test_a_checkpoint_runs_only_the_latent_systems(self):
+        from latent_team.split_facts import main
+        with tempfile.TemporaryDirectory() as folder:
+            ckpt = os.path.join(folder, "soft")
+            main(["train", "--count", "4", "--dev-count", "0", "--steps", "1", "--batch", "4", "--rank", "2",
+                  "--lora-rank", "2", "--device", "cpu", "--out", ckpt], team=tiny_team(), log=lambda line: None)
+            with self.assertRaises(SystemExit):
+                main(["eval", "--checkpoint", ckpt, "--systems", "alone,latent", "--count", "3", "--device", "cpu",
+                      "--out", os.path.join(folder, "r.json")], team=tiny_team(), log=lambda line: None)
+
+    def test_a_run_with_no_applied_update_saves_nothing(self):
+        from latent_team import split_facts
+        real = split_facts.split_loss
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+                split_facts, "split_loss", lambda *a: real(*a) * float("nan")):
+            out = os.path.join(folder, "run")
+            with self.assertRaises(RuntimeError):
+                split_facts.main(["train", "--count", "8", "--dev-count", "0", "--steps", "1", "--batch", "4",
+                                  "--lora-rank", "2", "--device", "cpu", "--out", out], team=tiny_team(),
+                                 log=lambda line: None)
+            self.assertFalse(os.path.exists(os.path.join(out, "lora")))
+
+    def test_the_log_has_each_applied_step_once_and_the_last_one(self):
+        from latent_team.split_facts import main
+        lines = []
+        with tempfile.TemporaryDirectory() as folder:
+            record = main(["train", "--count", "20", "--dev-count", "0", "--steps", "1", "--batch", "4",
+                           "--grad-accum", "2", "--log-every", "2", "--rank", "2", "--lora-rank", "2", "--device",
+                           "cpu", "--out", os.path.join(folder, "run")], team=tiny_team(), log=lines.append)
+        steps = [entry["step"] for entry in record["history"]]
+        self.assertEqual(record["optimizerSteps"], 3)  # 5 batches, two per step, the last alone
+        self.assertEqual(steps, [2, 3])
+
+    def test_printed_lines_escape_what_a_tag_contains(self):
+        from latent_team.split_facts import main
+        lines = []
+        with tempfile.TemporaryDirectory() as folder:
+            main(["eval", "--systems", "random", "--tag", "x\nFAKE " + chr(0x202E), "--count", "3", "--steps", "1",
+                  "--max-new-tokens", "2", "--device", "cpu", "--out", os.path.join(folder, "r.json")],
+                 team=tiny_team(), log=lines.append)
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertNotIn("\n", line)
+            self.assertNotIn(chr(0x202E), line)
 
     def test_the_split_loss_is_the_sealed_team_with_the_ask_only(self):
         from latent_team.split_facts import hands, question_set, split_loss
@@ -443,8 +569,17 @@ class RunnerTest(unittest.TestCase):
             b = split_facts.main(["eval", "--systems", "random", "--tag", "b", "--out", os.path.join(folder, "b.json"),
                                   *common], team=tiny_team(), log=lambda line: None)
         self.assertEqual(modes, ["soft", "random", "random"])
-        self.assertEqual([r["answer"] for r in a["systems"]["a_random"]["results"]],
-                         [r["answer"] for r in b["systems"]["b_random"]["results"]])
+        seeds = []
+        real_seed = torch.manual_seed
+        teams = {"a": tiny_team(), "b": tiny_team()}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(torch, "manual_seed",
+                                                                         lambda n: seeds.append(n) or real_seed(n)):
+            for tag in ("a", "b"):
+                split_facts.main(["eval", "--systems", "random", "--tag", tag, "--out",
+                                  os.path.join(folder, f"{tag}.json"), *common], team=teams[tag],
+                                 log=lambda line: None)
+        self.assertEqual(len(seeds), 2)
+        self.assertEqual(seeds[0], seeds[1])
 
     def test_eval_writes_every_system_and_combine_gates_them(self):
         from latent_team.split_facts import main
