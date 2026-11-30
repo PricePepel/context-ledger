@@ -285,9 +285,19 @@ class SummarySourceTest(unittest.TestCase):
         # Codex round 8, finding 3: a positive lower end rounded to 0.0, and a rate just over 5 s rounded to 5.0.
         self.assertTrue(analysis.above_zero({"low": 0.0, "lowExact": 0.00001}))
         self.assertFalse(analysis.above_zero({"low": 0.0, "lowExact": 0.0}))
-        over = {"lengths": {"2048": {"prefillSeconds": 10.2401, "prefillSecondsExact": 10.24001}}}
+        # Codex round 9, finding 4: the rounded value sits on the limit, so only the exact one fails it.
+        over = {"lengths": {"2048": {"prefillSeconds": 10.24, "prefillSecondsExact": 10.24001}}}
         self.assertFalse(analysis.s2(over)["pass"])
         self.assertTrue(analysis.s2({"lengths": {"2048": {"prefillSeconds": 10.24}}})["pass"])
+
+    def test_a_run_whose_pinning_failed_decides_nothing(self):
+        # Codex round 9, finding 2.
+        timing = {"mode": "cpu", "pinned": False, "lengths": {"2048": {"prefillSeconds": 20.0}}}
+        result = analysis.s2(timing)
+        self.assertIsNone(result["pass"])
+        self.assertIn("pinning failed", result["warning"])
+        self.assertFalse(analysis.s2({**timing, "pinned": True})["pass"])
+        self.assertFalse(analysis.s2({**timing, "mode": "disk"})["pass"])    # disk is never pinned
 
     def test_a_failed_move_is_outside_the_table_and_missing_files_are_incomplete(self):
         # Review finding 2: S3 failing used to read as "only a mapper could carry it", and a
@@ -359,6 +369,27 @@ class ItemSetTest(unittest.TestCase):
                 json.dump(wrong, handle)
             with self.assertRaises(ValueError):
                 analysis.report(out, l2)
+
+    def test_a_missing_baseline_does_not_hide_a_measured_s2_failure(self):
+        # Codex round 9, finding 1: report() raised before it reached the verdict.
+        import json
+        import os
+        import tempfile
+
+        from latent_compare.run import fingerprint
+        manifest = {"main": [{"id": f"main-{i:03}"} for i in range(analysis.PLANNED_ITEMS)]}
+        slow = {"model": "m", "checkpoint": "c170", "mode": "cpu", "layers": 32, "streamedLayers": 16,
+                "pinned": True, "itemsId": fingerprint(manifest),
+                "lengths": {"2048": {"prefillSeconds": 20.0}}}
+        with tempfile.TemporaryDirectory() as l2, tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(l2, "receive"))
+            with open(os.path.join(l2, "items.json"), "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            with open(os.path.join(out, "timing-cpu-50.json"), "w", encoding="utf-8") as handle:
+                json.dump(slow, handle)
+            result = analysis.report(out, l2)
+        self.assertIn("no qwen1.5 answer file", result["quality"]["incomplete"])
+        self.assertTrue(result["verdict"].startswith("do not build: the read-once"))
 
     def test_files_without_a_fingerprint_are_listed_as_unverified(self):
         result = analysis.check_items({"qwen14": {"model": "qwen14", "results": {}}}, {"main": []},

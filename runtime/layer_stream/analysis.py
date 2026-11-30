@@ -55,6 +55,10 @@ def paired(a, b):
     return {**compare(left, right), "a": round(mean(left), 4), "b": round(mean(right), 4), "lowExact": low}
 
 
+class BaselineMissing(ValueError):
+    """The small model's own answers are absent or unusable, so Q1 and Q2 cannot be decided."""
+
+
 def above_zero(result):
     return bool(result) and result.get("lowExact", result["low"]) > 0
 
@@ -89,10 +93,12 @@ def quality(receives, planned=None):
     answers stand in (unit tests). The report always passes L2's planned set, so a missing or
     errored baseline answer leaves every comparison partial instead of shrinking the set
     (Codex round 4)."""
+    if SMALL not in receives:
+        raise BaselineMissing(f"There is no {SMALL} answer file.")
     small = receives[SMALL]
     small_text = arm_f1(small, "text")
     if not small_text:
-        raise ValueError(f"{SMALL} has no main-set text answers to compare with.")
+        raise BaselineMissing(f"{SMALL} has no main-set text answers to compare with.")
     planned = set(planned) if planned is not None else set(small_text)
     items = len(planned)
 
@@ -103,7 +109,7 @@ def quality(receives, planned=None):
 
     small_text = within(small_text)
     if not small_text:
-        raise ValueError(f"{SMALL} has no answers to the planned items.")
+        raise BaselineMissing(f"{SMALL} has no answers to the planned items.")
     baseline_missing = items - len(small_text)
     # No items in common gives None (Codex round 2); partial coverage is reported, not decided on.
     q1_all = {key: paired(within(arm_f1(receives[key], "text")), small_text) for key in BIG_READERS if key in receives}
@@ -152,8 +158,13 @@ def s2(timing):
     # median rounded to 0.1 ms, so their rate is recomputed from that, not from the rounded rate.
     seconds = row.get("prefillSecondsExact", row["prefillSeconds"])
     rate = seconds / int(S2_LENGTH) * 1000
-    return {"secondsPer1kTokens": round(rate, 4), "limit": S2_LIMIT_SECONDS_PER_1K,
-            "pass": rate <= S2_LIMIT_SECONDS_PER_1K}
+    result = {"secondsPer1kTokens": round(rate, 4), "limit": S2_LIMIT_SECONDS_PER_1K,
+              "pass": rate <= S2_LIMIT_SECONDS_PER_1K}
+    # S2 is defined on pinned host memory. A run whose pinning failed fell back to pageable
+    # copies: kept as a diagnostic, but it decides nothing (Codex round 9).
+    if timing.get("mode") == "cpu" and timing.get("pinned") is False:
+        result.update({"pass": None, "warning": "pinning failed: pageable copies, not the planned configuration"})
+    return result
 
 
 def stream_rate(resident, streamed, length=S2_LENGTH):
@@ -328,7 +339,12 @@ def report(out, l2):
     planned = planned_ids(items_file)   # in the manifest's order
     # Timing files are checked too: their passages come from the same manifest (Codex round 7).
     result = {"timings": timings, "provenance": check_runs(runs),
-              "items": check_items(receives, items_file, sorted(runs.items())), "quality": quality(receives, planned)}
+              "items": check_items(receives, items_file, sorted(runs.items()))}
+    try:
+        result["quality"] = quality(receives, planned)
+    except BaselineMissing as missing:
+        # Q1 and Q2 become incomplete; a measured S1 or S2 failure still decides row 1 (Codex round 9).
+        result["quality"] = {"incomplete": str(missing), "q1Pass": None, "q2Pass": None, "q2Passing": []}
     if os.path.exists(os.path.join(out, "exact-resident.json")) and os.path.exists(os.path.join(out, "exact-cpu-50.json")):
         result["exact"] = exactness(load(os.path.join(out, "exact-resident.json")),
                                     load(os.path.join(out, "exact-cpu-50.json")), planned[:EXACT_ITEMS])
@@ -341,7 +357,7 @@ def report(out, l2):
             rates = {key: stream_rate(timings["resident"], t) for key, t in timings.items() if key != "resident"}
             result["secondsPerGiBStreamed"] = {key: round(rate, 4) for key, rate in rates.items() if rate is not None}
     exact, provenance = result.get("exact", {}), result["provenance"] or {}
-    from_streamed = summary_source(receives[SMALL], result["quality"]["q2Passing"], provenance)
+    from_streamed = summary_source(receives.get(SMALL, {}), result["quality"]["q2Passing"], provenance)
     result["summaryFromStreamed"] = from_streamed
     result["verdict"] = verdict(exact.get("s1Pass"), result.get("s2", {}).get("pass"), exact.get("s3Pass"),
                                 result["quality"]["q1Pass"], result["quality"]["q2Pass"], from_streamed)
