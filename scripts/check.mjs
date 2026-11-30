@@ -8,6 +8,68 @@ import { extname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
 
+// Card H16: a level-2 heading in docs/evals.md names one card's section. Repeats that were
+// already there are listed in evals-duplicate-headings.json; any other repeat is a finding.
+const evalsPath = 'docs/evals.md';
+const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
+// A fence closes only on a run of the same character at least as long as the one that
+// opened it, alone on its line (CommonMark), so a shorter run inside it is text (H16 round 1).
+// A fence may also open on a list item's line ("- ```md", "10. ~~~"); its closing run may
+// be indented by up to three spaces more than the item's content (H16 rounds 5 and 6).
+const fenceRun = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/u;
+const fenceClose = /^( *)(`{3,}|~{3,})[ \t]*$/u;
+// A level-2 ATX heading as CommonMark reads it: up to three spaces of indent, a space or
+// tab after "##", optional closing hashes. It is compared as "## " and its text with runs
+// of spaces and tabs made one space, so spacing cannot hide a repeat (H16 round 3).
+const levelTwo = /^ {0,3}##(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/u;
+const byteOrderMark = String.fromCodePoint(0xfeff);
+
+// The level-2 headings outside code fences, with each one's offset. The check and its
+// baseline test both read headings through this one scan (H16 round 2).
+export function sectionHeadings(text) {
+  const headings = [];
+  let fence = null;
+  let comment = false;
+  let index = 0;
+  for (const line of text.split('\n')) {
+    // A byte order mark before the first heading does not hide it (the raw-character
+    // rule still reports the mark itself).
+    const bare = (index === 0 && line.startsWith(byteOrderMark) ? line.slice(1) : line).replace(/\r$/u, '');
+    const marker = fenceRun.exec(bare)?.[1];
+    // A backtick run with a backtick after it is not a fence opener (CommonMark).
+    const opens = marker && !(marker[0] === '`' && bare.slice(bare.indexOf(marker) + marker.length).includes('`'));
+    if (comment) {
+      // An HTML comment block runs to the line holding "-->": nothing in it is a heading
+      // or a fence (CommonMark HTML block 2; H16 round 4).
+      if (bare.includes('-->')) comment = false;
+    } else if (fence) {
+      const [, indent = '', close] = fenceClose.exec(bare) ?? [];
+      if (close && close[0] === fence.run[0] && close.length >= fence.run.length && indent.length <= fence.indent + 3) fence = null;
+    } else if (/^ {0,3}<!--/u.test(bare)) {
+      comment = !bare.slice(bare.indexOf('<!--') + 4).includes('-->');
+    } else if (opens) {
+      fence = { run: marker, indent: bare.indexOf(marker) };
+    } else {
+      const text = levelTwo.exec(bare)?.[1]?.replace(/[ \t]+/gu, ' ');
+      // "## ###" is an empty heading: its hashes are the closing sequence.
+      if (text && !/^#+$/u.test(text)) headings.push({ index, heading: `## ${text}` });
+    }
+    index += line.length + 1;
+  }
+  return headings;
+}
+
+export function repeatedHeadings(text, allowed = knownRepeats) {
+  const counts = new Map();
+  const repeats = [];
+  for (const { index, heading } of sectionHeadings(text)) {
+    const count = (counts.get(heading) ?? 0) + 1;
+    counts.set(heading, count);
+    if (count > (allowed.get(heading) ?? 1)) repeats.push({ index, heading });
+  }
+  return repeats;
+}
+
 const binaryExtensions = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
   '.mp4', '.webm', '.pdf', '.zip', '.gz', '.sqlite', '.pt',
@@ -347,6 +409,11 @@ export function checkFile(path, bytes, { browser = false } = {}) {
       for (const match of code.matchAll(listenReference)) {
         add(match.index, 'loopback-only', "listen passed along instead of called, so its host cannot be checked; call listen({ port, host: '127.0.0.1' }) directly (AGENTS.md section 6: loopback only)");
       }
+    }
+  }
+  if (path === evalsPath) {
+    for (const { index, heading } of repeatedHeadings(text)) {
+      add(index, 'repeated-heading', `"${terminalLabel(heading.slice(3))}" is already a section heading in docs/evals.md; add to that section, or name this card's section differently (card H16)`);
     }
   }
   return findings;

@@ -1,0 +1,31 @@
+{
+  "note": "Card H16: level-2 headings in docs/evals.md that were already repeated on 2026-11-29, with their allowed count. Card H17 removes the repeats and deletes this file. Do not add to it.",
+  "headings": {
+    "## Core bug scan — 2026-11-06": 2,
+    "## Cycle 1 — Transcript import and retrieval": 2,
+    "## Cycle 10 — Bounded MCP results and discovery (defined 2026-11-11, before implementation)": 2,
+    "## Cycle 11 — Latent runtime performance baseline (defined 2026-11-12, before measuring)": 2,
+    "## Cycle 12 — Multi-LLM latent runtime (defined 2026-11-12, before measuring)": 2,
+    "## Cycle 13 — Tuning the latent hand-off (defined 2026-11-12, before any run)": 2,
+    "## Cycle 14 — Self-distilled targets for the LoRA hand-off (defined 2026-11-13, before any run)": 2,
+    "## Cycle 2 — Portable handoff": 2,
+    "## Cycle 3 — Semantic graph handoff": 2,
+    "## Cycle 4 — M0 two-party negotiation (defined 2026-11-07, before implementation)": 2,
+    "## Cycle 6 — M2a warm latent pool (defined 2026-11-07, before implementation)": 2,
+    "## Cycle 6b — Better latent reads: verified quotes and concrete values (defined 2026-11-07, before implementation)": 2,
+    "## Cycle 7 — two-agent demo: Claude Code and Codex share context (2026-11-07)": 2,
+    "## Cycle 9 — tune M2a toward the closed model, and finish the M2c measurement (defined 2026-11-09, before tuning)": 2,
+    "## G12 — Export for code-graph tools (defined 2026-11-17, before the code; revised after trying the real Graphify and after review round 1)": 2,
+    "## G7 — Quoted or inferred nodes (defined 2026-11-17, before the code)": 2,
+    "## Housekeeping H1–H5 and G10 (defined 2026-11-16, before implementation)": 2,
+    "## Results — 2026-11-06": 2,
+    "## Results — Cycle 10, 2026-11-11": 2,
+    "## Results — Cycle 11 (latent runtime performance), 2026-11-12": 2,
+    "## Results — Cycle 12 (multi-LLM latent runtime), 2026-11-12": 2,
+    "## Results — Cycle 3, 2026-11-06": 2,
+    "## Results — Cycle 4, 2026-11-07": 2,
+    "## Results — Cycle 6 (M2a), 2026-11-07": 2,
+    "## Results — Cycle 9 (M2a tuning), 2026-11-09": 2,
+    "## Results — Cycle 9 (M2c measurement), 2026-11-09": 2
+  }
+}
