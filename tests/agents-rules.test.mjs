@@ -69,3 +69,50 @@ test('the section 6 rule fails on a removed rule list, a second copy, or a manua
   assert.notEqual(sectionSixProblems(agents.replace(checkerLine, `${checkerLine}\n- Before a PR, look through the changed files\n  and scan them for raw bidi characters.`)).length, 0, 'a scan on a wrapped line');
   assert.notEqual(sectionSixProblems(agents.replace(checkerLine, `${checkerLine}\n- The server binds to loopback only.`)).length, 0, 'the listen rule restated');
 });
+
+// Card H16: practices from spec-kit (clarify), superpowers (spec then code review, fresh
+// evidence), the Google review guide (severity labels) and the OpenAI harness post (short map).
+// The checks look for each part, and for the stop rule staying as strong as before.
+const sectionFour = agents => agents.split('## 4.')[1].split('## 5.')[0];
+
+test('AGENTS.md section 4 asks for clarifications, two-part reviews and fresh evidence', () => {
+  const four = sectionFour(read('AGENTS.md'));
+  const one = four.split(/\n1\. /u)[1].split(/\n2\. /u)[0];
+  assert.match(one, /Clarifications:/u, 'a clarifications list under the eval');
+  assert.match(one, /up to five/iu, 'capped, so it stays cheap');
+  assert.match(one, /Q: .*A: /u, 'recorded as question and answer');
+  assert.match(one, /Clarifications: none/u, 'or says there are none');
+  const three = four.split(/\n3\. /u)[1].split(/\n4\. /u)[0];
+  assert.match(three, /after your last change/iu, 'evidence is fresh');
+  const review = four.split(/\n4\. /u)[1].split(/\n5\. /u)[0];
+  assert.match(review, /different agent or model/u, 'still independent');
+  assert.match(review, /human[^.]*security, export or signing/u, 'still a human for security');
+  assert.match(review, /- Spec:[^\n]*eval/u, 'a spec part against the eval');
+  assert.match(review, /support every claim/u, 'claims checked against results');
+  assert.match(review, /- Code:[^\n]*tests that would fail/u, 'a code part that checks the tests');
+  assert.match(review, /not your chat history/u, 'the reviewer is not anchored');
+  assert.match(review, /never tell it what not to flag/u, 'the reviewer is not muzzled');
+  assert.match(review, /Every defect it reports, high, medium or low, is a finding/u, 'a low defect is still a finding');
+  assert.match(review, /High and medium findings block/u, 'the stop rule is unchanged');
+  assert.match(review, /not a defect is labelled `Nit`, `Optional` or `FYI`: it does not block[^.]*never dropped silently/u, 'only comments that are not defects skip the fix, and they are kept');
+  const five = four.split(/\n5\. /u)[1].split(/\n6\. /u)[0];
+  assert.match(five, /^Fix the findings, each with a regression test/u, 'every finding is fixed with a test, as before H16');
+  assert.match(five, /review the fixed diff again until a round, on the final diff, has no high or medium finding/u, 'the last review covers the final diff');
+  assert.match(five, /low finding from that last round goes to a Backlog card/u, 'a late low finding is kept');
+  assert.match(five, /names the commit it reviewed/u, 'the last review is tied to a commit');
+  assert.doesNotMatch(four, /\b(?:may|can) (?:skip|merge with)\b[^.]*\b(?:high|medium)\b/iu, 'a smoke test: no "may skip" or "can merge with" exception for high or medium findings; other wordings are for the spec review');
+});
+
+test('the rules file stays a short map', () => {
+  assert.ok(read('AGENTS.md').split('\n').length <= 90, 'AGENTS.md at most 90 lines');
+  assert.ok(read('.github/pull_request_template.md').split('\n').length <= 40, 'PR template at most 40 lines');
+});
+
+test('the PR template asks for a walkthrough, evidence and both review parts', () => {
+  const template = read('.github/pull_request_template.md');
+  assert.match(template, /^## Walkthrough\r?$/mu);
+  assert.match(template, /^## Evidence\r?$/mu);
+  assert.match(template, /Clarifications:/u);
+  assert.match(template, /both parts \(spec, then code\)/u);
+  assert.match(template, /every finding fixed with a regression test \(a low finding from the last round may go to a Backlog card\)/u, 'the checklist asks for the same fix rule as AGENTS.md');
+});
