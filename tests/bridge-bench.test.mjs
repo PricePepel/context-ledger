@@ -1,7 +1,7 @@
 // X1: the Fable to Astra mediator pilot harness (evals/bridge). Synthetic data and the fake
 // CLI only; no test calls a model.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -171,6 +171,17 @@ test('X1 pilot with the fake CLI: calibrates, writes rows, resumes without repea
     assert.equal(out.rows, 10);
     assert.ok('goal' in out.pooled && 'fable' in out.byReceiver);
     await assert.rejects(pilot({ ...options, limit: 2, maxUsd: 0 }), /Spend cap/);
+    // A usage-limit failure is not done: a resumed run tries the call again, and the
+    // report counts the success once.
+    const path = join(dir, 'bridge-rows.jsonl');
+    const lines = readFileSync(path, 'utf8').trim().split('\n');
+    const failed = { ...JSON.parse(lines[0]), infra: 'infra: You have hit your usage limit.' };
+    for (const key of ['accuracy', 'cost', 'netInput']) delete failed[key];
+    writeFileSync(path, [JSON.stringify(failed), ...lines.slice(1)].join('\n') + '\n');
+    await pilot(options);
+    const after = readFileSync(path, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.equal(after.length, rows.length + 1, 'the failed call ran again');
+    assert.equal(report(dir).rows, rows.length, 'and counts once');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -23,6 +23,7 @@ const BUDGET = 0.10;
 const ARMS = ['full', 'goal', 'oracle', 'cascade'];
 const NONE_CONTEXTS = 6;            // per receiver: the no-context floor
 const FUTILITY_AFTER = 10;          // contexts per receiver before the futility look
+export const USAGE_LIMIT = /usage limit|rate limit|quota|credits/i;
 
 export const SYSTEM = 'You are the receiving agent in a hand-off between two AI agents. Answer only from the shared ' +
   'context in the message. Do not use outside knowledge and do not run any command or tool. Reply with exactly one ' +
@@ -103,7 +104,8 @@ export async function pilot(options) {
   const base = baselineOf(options.dir);
   if (!base) throw new Error('Run --stage calibrate first.');
   const path = join(options.dir, 'bridge-rows.jsonl');
-  const done = new Set(load(path).map(r => `${r.context}|${r.arm}`));
+  // An infrastructure failure is not done: a resumed run tries that call again.
+  const done = new Set(load(path).filter(r => !r.infra).map(r => `${r.context}|${r.arm}`));
   const state = { spent: load(path).reduce((s, r) => s + (r.grossUsd ?? 0), 0), calls: 0 };
   let items = plan();
   if (options.receivers) items = items.filter(i => options.receivers.includes(i.receiver));
@@ -127,6 +129,10 @@ export async function pilot(options) {
       if (options.dryRun) { console.log(`${item.receiver} ${context.id} ${arm} ${message(context, arm).length} chars`); continue; }
       const row = await runArm(item.receiver, context, arm, base, options, state);
       appendFileSync(path, JSON.stringify(row) + '\n');
+      // A usage limit fails every later call too: stop instead of recording them all.
+      if (row.infra && USAGE_LIMIT.test(row.infra)) {
+        throw new Error(`${item.receiver} hit its usage limit; resume later with the same command. ${row.infra}`);
+      }
       console.log(`${item.receiver} ${context.id} ${arm} acc=${row.accuracy?.toFixed(2) ?? '-'} $${row.cost?.toFixed(4) ?? '-'} ${row.ms}ms${row.infra ? ' INFRA ' + row.infra : ''} total≈$${state.spent.toFixed(2)}`);
     }
   }
@@ -175,9 +181,13 @@ async function runArm(receiver, context, arm, base, options, state) {
 }
 
 export function report(dir) {
-  const rows = load(join(dir, 'bridge-rows.jsonl'));
+  const all = load(join(dir, 'bridge-rows.jsonl'));
+  // A call that failed for infrastructure and later succeeded on resume counts once, as the success.
+  const succeeded = new Set(all.filter(r => !r.infra).map(r => `${r.context}|${r.arm}`));
+  const rows = all.filter(r => !r.infra || !succeeded.has(`${r.context}|${r.arm}`));
   const counted = rows.filter(r => !r.infra);
-  const failures = rows.filter(r => r.infra).map(r => ({ arm: r.arm, receiver: r.receiver }));
+  // Usage-limit stops are the provider's quota, not a fault of the arm: reported, not gated.
+  const failures = rows.filter(r => r.infra && !USAGE_LIMIT.test(r.infra)).map(r => ({ arm: r.arm, receiver: r.receiver }));
   const out = { rows: rows.length, gates: gates(counted, failures), pooled: {}, byReceiver: {} };
   for (const arm of ['goal', 'oracle', 'cascade']) {
     out.pooled[arm] = verdict(counted, arm);
