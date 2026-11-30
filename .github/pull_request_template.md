@@ -18,7 +18,7 @@
 - [ ] Acceptance eval written in `docs/evals.md` before implementation, with its `Clarifications:` list (or `Clarifications: none`)
 - [ ] Tests added: node:test and, for browser flows, Playwright
 - [ ] `node scripts/check.mjs`, `npm run -s test:graph`, `node --test tests/*.test.mjs`, `npx playwright test` and, in `runtime/`, `python -m unittest discover -s tests -t .` pass locally, quoted under Evidence
-- [ ] Independent review by a different agent or model, in both parts (spec, then code); high and medium findings fixed with regression tests; `Nit`, `Optional` and `FYI` items logged
+- [ ] Independent review by a different agent or model, in both parts (spec, then code); every finding fixed with a regression test (a low finding from the last round may go to a Backlog card); `Nit`, `Optional` and `FYI` comments logged
 - [ ] Each repeated review finding (AGENTS.md section 4, step 5) became a `scripts/check.mjs` rule or an API change, or `docs/evals.md` says why no pattern can catch it
 - [ ] Review outcome recorded in `docs/evals.md`
 - [ ] `docs/handoff.md` updated for the next owner

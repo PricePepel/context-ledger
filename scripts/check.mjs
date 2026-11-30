@@ -27,6 +27,7 @@ const byteOrderMark = String.fromCodePoint(0xfeff);
 export function sectionHeadings(text) {
   const headings = [];
   let fence = null;
+  let comment = false;
   let index = 0;
   for (const line of text.split('\n')) {
     // A byte order mark before the first heading does not hide it (the raw-character
@@ -35,14 +36,21 @@ export function sectionHeadings(text) {
     const marker = fenceRun.exec(bare)?.[1];
     // A backtick run with a backtick after it is not a fence opener (CommonMark).
     const opens = marker && !(marker[0] === '`' && bare.slice(bare.indexOf(marker) + marker.length).includes('`'));
-    if (fence) {
+    if (comment) {
+      // An HTML comment block runs to the line holding "-->": nothing in it is a heading
+      // or a fence (CommonMark HTML block 2; H16 round 4).
+      if (bare.includes('-->')) comment = false;
+    } else if (fence) {
       const close = fenceClose.exec(bare)?.[1];
       if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
+    } else if (/^ {0,3}<!--/u.test(bare)) {
+      comment = !bare.slice(bare.indexOf('<!--') + 4).includes('-->');
     } else if (opens) {
       fence = marker;
     } else {
       const text = levelTwo.exec(bare)?.[1]?.replace(/[ \t]+/gu, ' ');
-      if (text) headings.push({ index, heading: `## ${text}` });
+      // "## ###" is an empty heading: its hashes are the closing sequence.
+      if (text && !/^#+$/u.test(text)) headings.push({ index, heading: `## ${text}` });
     }
     index += line.length + 1;
   }

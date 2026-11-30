@@ -9474,13 +9474,13 @@ Acceptance (synthetic data only):
 - E3. `tests/check.test.mjs`: a new repeated `## ` heading in docs/evals.md is a `repeated-heading` finding at its line, also with CRLF; other files are not checked; a baseline heading passes at its count and fails at one more; fenced and `### ` headings are ignored; trailing spaces do not hide a repeat; the committed docs/evals.md has no repeats beyond the baseline, and the baseline has at most 26 headings.
 - E4. Every earlier test still passes, including the H12 section 6 and H13 repeated-finding tests.
 - E6. AGENTS.md step 5: fix the high and medium findings with regression tests, and review the fixed diff again until a round on the final diff has none; no sentence in section 4 lets a blocking finding through.
-- E5. The guard, on the next 10 cards reviewed under H16. Review rounds are a cost, not a quality measure: a thorough review that keeps finding real defects takes more rounds, and a rubber stamp takes one. So the gate is an audit, run once the tenth card merges:
-  - Eligible cards change code (`src/`, `public/`, `scripts/`, `runtime/` or `bin/`), not only docs. The H16 list is the first 10 eligible cards merged after H16; the earlier list is the last 10 eligible cards merged before it. Both are listed here, in merge order, with their merge commits.
-  - Sampling: the seed is the first 8 hex digits of the tenth H16 card's merge commit. Shuffle each list with it (Fisher-Yates, a 32-bit xorshift seeded with that number) and take the first 3. Record the picks here before any audit runs.
+- E5. The guard, on the next 10 cards reviewed under H16. Review rounds are a cost, not a quality measure: a thorough review that keeps finding real defects takes more rounds, and a rubber stamp takes one. So the gate is an audit, run once the tenth such card merges:
+  - Who counts: a card is under H16 when its first review round is recorded after H16's merge commit and it changes code (`src/`, `public/`, `scripts/`, `runtime/` or `bin/`), not only docs. A card already in review when H16 merges is under neither list. The H16 list is the first 10 such cards to merge; the earlier list is the last 10 code-changing cards merged before H16. Both are listed here, in merge order, with their merge commits.
+  - Sampling: seed `s` is the first 8 hex digits of the tenth H16 card's merge commit, read as an unsigned 32-bit number (0 becomes 1). Shuffle each list with Fisher-Yates from the last index down: for `i` from 9 to 1, step xorshift32 (`s ^= s << 13; s ^= s >>> 17; s ^= s << 5`, unsigned) and swap item `i` with item `s % (i + 1)`. Take the first 3 of each. Record the picks here before any audit runs.
   - Packet, the same shape for all 6: the card's acceptance criteria only (no clarifications, results or review entries), and its merged diff without `docs/evals.md`, `docs/handoff.md` and `docs/delivery-board.md`. Prompt: list every high or medium defect left in this diff against these criteria, with file and line. One model and setting for all 6, other than any of their reviewers, not told which list a card came from.
   - Adjudication: Ruslan confirms or rejects each high or medium finding. If one disputed finding decides the gate, a second model audits that card with the same packet, and only a finding both confirm counts.
   - Gate: revert if the 3 H16 cards have at least two more confirmed defects in total than the 3 earlier ones.
-  - Process gate, on all 10: both review parts are recorded, each citing at least one file and line it checked; the last round names a commit, and `git diff --stat <that commit> <merge>^2` shows only `docs/evals.md`, `docs/handoff.md` or `docs/delivery-board.md`; that round has no high or medium finding. Any card that fails this also triggers a revert.
+  - Process gate, on all 10: each review part records what it checked (the acceptance criteria it went through and the file and line or command output behind each conclusion), and Ruslan reads those records for all 10. The last round names a commit; `git diff <that commit> <merge>^2` outside the three docs files is empty, `git show --remerge-diff <merge>` shows no code change from conflict resolution, and the docs changes after that commit only record evidence or the review outcome. That round has no high or medium finding. Any card that fails this also triggers a revert.
   - Cost, reported but not a gate: the review rounds each card records.
   - Revert scope: the AGENTS.md section 4 and PR template changes, and the H16 tests in `tests/agents-rules.test.mjs` that assert them, with the reason recorded here. The repeated-heading check and its tests stay.
 
@@ -9523,3 +9523,16 @@ Codex, read-only, two parts, on 01b0264. Six medium, three low, no high.
 - *(low, fixed)* The stop-rule assertion now calls itself a smoke test.
 - *(low, fixed)* `tests/agents-rules.test.mjs` had mixed line endings; it is LF again.
 - *(low, noted)* The repeated-heading check and its tests were written before this eval; that is recorded at the top of this section and in the PR checklist.
+
+### H16 Codex review, round 4 (2026-11-29)
+
+Codex, read-only, two parts, on 2460f9b (main merged in). Five medium, three low, no high. It ran the check on the docs/evals.md of main, W1, T4, C17 and L5: no findings on any.
+
+- *(medium)* E5 picked cards by merge date, so a card reviewed before H16 that merged after could trigger a revert. Fixed: a card counts only when its first review round is recorded after H16 merges; cards in review at that moment are in neither list.
+- *(medium)* The process gate compared the reviewed commit with the PR parent only, missing conflict resolutions, and let any edit to the docs files through. Fixed: it also checks `git show --remerge-diff` for code changes, and later docs edits may only record evidence or the outcome.
+- *(medium)* One cited line per part could pass a rubber stamp on the 7 cards the audit does not sample. Fixed: each part records the criteria it checked and the evidence behind each conclusion, and Ruslan reads those records for all 10.
+- *(medium)* The PR checklist still asked only for high and medium fixes after round 3 restored the all-findings rule. Fixed, with a test that the checklist states the same rule as AGENTS.md.
+- *(medium)* Three backticks inside an HTML comment opened a fence and hid a repeat. Fixed: an HTML comment block runs to its `-->` line and holds no headings or fences.
+- *(low, fixed)* The shuffle is now exact: xorshift32 with shifts 13, 17 and 5, zero seed as 1, and the index rule written out.
+- *(low, fixed)* The handoff now names the zero-finding last round.
+- *(low, fixed)* `## ###` is an empty heading; `tests/agents-rules.test.mjs` no longer ends with a blank line.

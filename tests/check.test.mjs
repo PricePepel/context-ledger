@@ -615,6 +615,15 @@ test('card H16 round 3: heading spacing and closing hashes cannot hide a repeat,
   assert.deepEqual(repeatedHeadings(nbsp, none), [], 'a no-break space after the run does not close the fence');
 });
 
+test('card H16 round 4: backticks in an HTML comment open no fence, and a hash-only heading is empty', async () => {
+  const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
+  const none = new Map();
+  assert.equal(repeatedHeadings('## A\n<!--\n```\n-->\n## A\n', none).length, 1, 'the repeat after the comment is found');
+  assert.equal(repeatedHeadings('## A\n<!-- note -->\n## A\n', none).length, 1, 'a one-line comment ends at once');
+  assert.deepEqual(sectionHeadings('<!--\n## A\n-->\n').map(found => found.heading), [], 'a heading inside a comment is text');
+  assert.deepEqual(sectionHeadings('## ###\n## ###\n## #\n').map(found => found.heading), [], 'closing hashes only');
+});
+
 test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
   const { readFileSync } = await import('node:fs');
   const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
