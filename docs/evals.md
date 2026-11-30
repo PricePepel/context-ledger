@@ -9551,3 +9551,13 @@ Codex, read-only, two parts, on 09a8f02, same severity scale. One medium, two lo
 - *(medium)* Counting all disputed findings or none could miss a deciding dispute: with a margin of 1 and one dispute on each side, both counts give 1, but confirming only the H16 one gives 2. Fixed: E5 works out the lowest margin (disputes on the earlier cards only) and the highest (disputes on the H16 cards only).
 - *(low, fixed)* A fence in a `10.` list item ignored its closing run indented four spaces, which hid a real repeat after the list. The closer may now sit up to three spaces past the item's content; outside a list, a four-space indent is still text.
 - *(low, fixed)* `tests/agents-rules.test.mjs` ended with a blank line again; it ends with one newline now.
+
+### H16 Codex review, round 7 (2026-11-29) — last round, on commit 46b5704
+
+Codex, read-only, two parts, same severity scale. No high or medium finding. It confirmed the round 6 fixes, found no test that cannot fail and no section 6 regression, and ran the check with no findings on main and the W1, T4, C17 and L5 snapshots of docs/evals.md.
+
+- Spec: the clarification, two-part review, fresh-evidence and PR template changes match the eval; E5's audit is pending by design.
+- *(low, to Backlog card H17)* A top-level fence opened with two spaces can close on a four-space run, since the closer's indent is measured from the opener and not from the enclosing block.
+- *(low, to Backlog card H17)* A fence opened on a `-` item can outlive the item, so an unindented heading right after the item's indented content is missed.
+
+Neither form appears in docs/evals.md. Rounds: 7 (cost, not the gate). After this round only this entry, the board and the handoff changed.
