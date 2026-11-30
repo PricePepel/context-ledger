@@ -9478,7 +9478,7 @@ Acceptance (synthetic data only):
   - Who counts: a card is under H16 when its first review round is recorded after H16's merge commit and it changes code (`src/`, `public/`, `scripts/`, `runtime/` or `bin/`), not only docs. A card already in review when H16 merges is under neither list. The H16 list is the first 10 such cards to merge; the earlier list is the last 10 code-changing cards merged before H16. Both are listed here, in merge order, with their merge commits.
   - Sampling: seed `s` is the first 8 hex digits of the tenth H16 card's merge commit, read as an unsigned 32-bit number (0 becomes 1). Shuffle each list with Fisher-Yates from the last index down: for `i` from 9 to 1, step xorshift32 (`s ^= s << 13; s ^= s >>> 17; s ^= s << 5`, unsigned) and swap item `i` with item `s % (i + 1)`. Take the first 3 of each. Record the picks here before any audit runs.
   - Packet, the same shape for all 6: the card's acceptance criteria only (no clarifications, results or review entries), and its merged diff without `docs/evals.md`, `docs/handoff.md` and `docs/delivery-board.md`. Prompt: list every high or medium defect left in this diff against these criteria, with file and line. One model and setting for all 6, other than any of their reviewers, not told which list a card came from.
-  - Adjudication: Ruslan confirms or rejects each high or medium finding. If one disputed finding decides the gate, a second model audits that card with the same packet, and only a finding both confirm counts.
+  - Adjudication: Ruslan confirms or rejects each high or medium finding, and marks any he cannot settle as disputed. Work out the margin twice, counting no disputed finding and counting all of them. If the two margins fall on different sides of the gate, a second model audits each card with a disputed finding, with the same packet, and a disputed finding counts only if both models report it.
   - Gate: revert if the 3 H16 cards have at least two more confirmed defects in total than the 3 earlier ones.
   - Process gate, on all 10: each review part records what it checked (the acceptance criteria it went through and the file and line or command output behind each conclusion), and Ruslan reads those records for all 10. The last round names a commit; `git diff <that commit> <merge>^2` outside the three docs files is empty, `git show --remerge-diff <merge>` shows no code change from conflict resolution, and the docs changes after that commit only record evidence or the review outcome. That round has no high or medium finding. Any card that fails this also triggers a revert.
   - Cost, reported but not a gate: the review rounds each card records.
@@ -9536,3 +9536,10 @@ Codex, read-only, two parts, on 2460f9b (main merged in). Five medium, three low
 - *(low, fixed)* The shuffle is now exact: xorshift32 with shifts 13, 17 and 5, zero seed as 1, and the index rule written out.
 - *(low, fixed)* The handoff now names the zero-finding last round.
 - *(low, fixed)* `## ###` is an empty heading; `tests/agents-rules.test.mjs` no longer ends with a blank line.
+
+### H16 Codex review, round 5 (2026-11-29)
+
+Codex, read-only, two parts, on fac0ee8, with the severity scale written into the prompt. One medium, one low, no high. It found no regression in development quality from the AGENTS.md changes and no test that cannot fail.
+
+- *(medium)* E5's adjudication covered one deciding disputed finding but not several that decide it together. Fixed: the margin is worked out with and without every disputed finding, and when the two fall on different sides of the gate, each disputed finding needs a second model's confirmation.
+- *(low, fixed)* A fence opened on a list item's line (`` - ```md ``) was missed, exposing its example heading and hiding the real repeat after it. Fixed, with a test of the reported offset.

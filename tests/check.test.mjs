@@ -624,6 +624,13 @@ test('card H16 round 4: backticks in an HTML comment open no fence, and a hash-o
   assert.deepEqual(sectionHeadings('## ###\n## ###\n## #\n').map(found => found.heading), [], 'closing hashes only');
 });
 
+test('card H16 round 5: a fence opened on a list item hides its example, and the real repeat after it is found', async () => {
+  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const text = '## A\n- ```md\n  ## A\n  ```\n## A\n';
+  assert.deepEqual(repeatedHeadings(text, new Map()).map(repeat => repeat.index), [text.lastIndexOf('## A')]);
+  assert.deepEqual(repeatedHeadings('## A\n1. ~~~\n   ## A\n   ~~~\n', new Map()), [], 'a numbered item too');
+});
+
 test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
   const { readFileSync } = await import('node:fs');
   const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
