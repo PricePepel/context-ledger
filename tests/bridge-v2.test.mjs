@@ -1,0 +1,132 @@
+// X1 v2: the hand-off checklist data set, its grader and its runner. Synthetic data and the
+// fake CLI only; no test calls a model.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { diagnose } from '../evals/bridge/diagnose2.mjs';
+import { canon, gradeOne, gradeReply2 } from '../evals/bridge/grade2.mjs';
+import { DEV_SEEDS, SERVICES, TEST_SEED_BASE, makeContext2, renderLog2 } from '../evals/bridge/items2.mjs';
+import { message2, report2, smoke } from '../evals/bridge/run2.mjs';
+
+const fake = fileURLToPath(new URL('../evals/bridge/fake-cli.mjs', import.meta.url));
+const contexts = DEV_SEEDS.slice(0, 6).map(s => makeContext2(s, 12000));
+const answerOf = q => (q.grade.type === 'unknown' ? null : q.grade.answer);
+
+test('X1 v2 contexts are deterministic, near their size, and dev and test seeds never overlap', () => {
+  assert.deepEqual(makeContext2(DEV_SEEDS[0], 12000), makeContext2(DEV_SEEDS[0], 12000));
+  for (const c of contexts) {
+    const chars = renderLog2(c).length;
+    assert.ok(chars > 12000 * 4 * 0.9 && chars < 12000 * 4 * 1.4, `size ${chars}`);
+  }
+  assert.ok(DEV_SEEDS.every(s => s < TEST_SEED_BASE));
+});
+
+test('X1 v2 checklist: every kind once or as a mirror pair, and mirror pairs disagree', () => {
+  for (const c of contexts) {
+    const kinds = c.questions.map(q => q.kind);
+    for (const k of ['latest', 'scoped', 'constraint', 'reason', 'failed', 'open-items', 'two-hop', 'identifier',
+      'verified', 'count', 'history', 'partial', 'conflict', 'unknown']) assert.ok(kinds.includes(k), k);
+    const pairs = {};
+    for (const q of c.questions.filter(x => x.pair)) (pairs[q.pair] ??= []).push(q.grade.answer);
+    assert.equal(Object.keys(pairs).length, 3);
+    for (const answers of Object.values(pairs)) assert.deepEqual([...answers].sort(), [false, true]);
+  }
+});
+
+test('X1 v2 answers are in the log, and the unknown item is not', () => {
+  for (const c of contexts) {
+    const words = new Set(canon(renderLog2(c)).split(' '));
+    for (const q of c.questions) {
+      const t = q.grade.type;
+      if (t === 'value' || t === 'reason') assert.ok(canon(q.grade.answer).split(' ').every(w => words.has(w)), `${q.kind}: ${q.grade.answer}`);
+      if (t === 'set') for (const m of q.grade.answer) assert.ok(canon(m).split(' ').every(w => words.has(w)), `${q.kind}: ${m}`);
+    }
+    const unknown = c.questions.find(q => q.kind === 'unknown');
+    const svc = Object.keys(SERVICES).find(s => unknown.lexical.includes(` ${s} `));
+    assert.ok(!c.lines.some(l => l.text.includes(`${svc} legal approval code`)), 'no answer for the unknown item');
+    assert.ok(c.lines.some(l => l.text.includes('legal approval code')), 'a sibling service has one');
+  }
+});
+
+test('X1 v2 fact templates are also written for decoy entities', () => {
+  const marks = ['hard limit:', 'decision:', 'for the record,', 'tried the', 'release blocker for', 'comes from',
+    'migrated shard', 'settled:', 'outage:', 'audit is open', 'back off the', 'recap for the record'];
+  for (const c of contexts) {
+    for (const mark of marks) {
+      const n = c.lines.filter(l => l.text.includes(mark)).length;
+      assert.ok(n >= 2, `${mark} appears ${n} times`);
+    }
+  }
+});
+
+test('X1 v2 paraphrase defeats keyword selection on some kinds, the lexical twin does not', () => {
+  const d = diagnose(DEV_SEEDS.map(s => makeContext2(s, 12000)));
+  const drop = ['two-hop', 'identifier', 'history', 'conflict'].filter(k => d[k].lexical - d[k].paraphrased >= 0.5);
+  assert.ok(drop.length >= 3, JSON.stringify(d));
+  assert.ok(d['shortcut-last-value'].paraphrased <= 0.8, 'the last-set-line shortcut must fail often');
+});
+
+test('X1 v2 grading is exact', () => {
+  assert.equal(gradeOne({ type: 'value', answer: '5293' }, '5293'), 1);
+  assert.equal(gradeOne({ type: 'value', answer: '5293' }, '5293 MB'), 1);
+  assert.equal(gradeOne({ type: 'value', answer: '5293' }, 'moved from 4900 to 5293'), 0);
+  assert.equal(gradeOne({ type: 'value', answer: 'billing' }, 'billing-v2'), 0);
+  assert.equal(gradeOne({ type: 'value', answer: 'Kessel patch' }, 'the Kessel patch'), 1);
+  assert.equal(gradeOne({ type: 'boolean', answer: true }, true), 1);
+  assert.equal(gradeOne({ type: 'boolean', answer: true }, 'yes'), 1);
+  assert.equal(gradeOne({ type: 'boolean', answer: false }, 'no, so yes'), 0);
+  assert.equal(gradeOne({ type: 'count', answer: 3 }, 3), 1);
+  assert.equal(gradeOne({ type: 'count', answer: 3 }, 'three'), 0);
+  assert.equal(gradeOne({ type: 'set', answer: ['a-x', 'b-y'] }, ['b-y', 'a-x']), 1);
+  assert.equal(gradeOne({ type: 'set', answer: ['a-x', 'b-y'] }, ['a-x', 'b-y', 'c-z']), 0);
+  assert.equal(gradeOne({ type: 'set', answer: ['a-x', 'b-y'] }, 'a-x, b-y'), 0);
+  assert.equal(gradeOne({ type: 'reason', answer: 'Varnel', candidates: ['Varnel', 'Ostrik'] }, 'the Varnel compliance rules'), 1);
+  assert.equal(gradeOne({ type: 'reason', answer: 'Varnel', candidates: ['Varnel', 'Ostrik'] }, 'Varnel or Ostrik'), 0);
+  assert.equal(gradeOne({ type: 'unknown' }, null), 1);
+  assert.equal(gradeOne({ type: 'unknown' }, 'unknown'), 1);
+  assert.equal(gradeOne({ type: 'unknown' }, 'QXT-12345'), 0);
+});
+
+test('X1 v2 a perfect reply scores 1, mirror pairs need both halves, a fabricated unknown is counted', () => {
+  const c = contexts[0];
+  const perfect = Object.fromEntries(c.questions.map(q => [q.id, answerOf(q)]));
+  const g = gradeReply2(c, JSON.stringify(perfect));
+  assert.equal(g.accuracy, 1);
+  assert.equal(g.fabricated, 0);
+  assert.equal(g.items.length, c.questions.length - 3, 'three mirror pairs score as three items');
+  const half = c.questions.find(q => q.pair);
+  const broken = gradeReply2(c, JSON.stringify({ ...perfect, [half.id]: !half.grade.answer }));
+  assert.ok(broken.accuracy < 1);
+  assert.equal(broken.items.find(i => i.id === half.pair).score, 0);
+  const unknown = c.questions.find(q => q.kind === 'unknown');
+  assert.equal(gradeReply2(c, JSON.stringify({ ...perfect, [unknown.id]: 'ABC-12345' })).fabricated, 1);
+});
+
+test('X1 v2 messages: excerpts are labelled, every arm carries the whole checklist with types', () => {
+  const c = contexts[1];
+  assert.ok(message2(c, 'full').includes('(complete)'));
+  assert.ok(message2(c, 'oracle').includes('(excerpt)'));
+  assert.ok(message2(c, 'oracle').length < message2(c, 'full').length * 0.25);
+  for (const arm of ['full', 'oracle', 'lexical', 'none']) {
+    for (const q of c.questions) assert.ok(message2(c, arm).includes(`${q.id} (${q.format}): `), `${arm} ${q.id}`);
+  }
+});
+
+test('X1 v2 smoke with the fake CLI writes graded rows and a report', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'x1v2-'));
+  try {
+    writeFileSync(join(dir, 'bridge-baseline.json'), JSON.stringify({ fable: { baseline: 1000 }, astra: { baseline: 25000 } }));
+    const cli = { fable: { command: process.execPath, prefix: [fake, 'claude'], shell: false },
+      astra: { command: process.execPath, prefix: [fake, 'codex'], shell: false } };
+    await smoke({ dir, cli, plan: [[DEV_SEEDS[0], 2000]], receivers: ['fable', 'astra'], arms: ['full', 'oracle'] });
+    const out = report2(dir);
+    assert.equal(out.full.n, 2);
+    assert.equal(out.oracle.n, 2);
+    assert.ok(out.oracle.cost < out.full.cost);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

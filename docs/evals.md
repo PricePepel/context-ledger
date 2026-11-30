@@ -9847,3 +9847,49 @@ About 190 calls in all: 6 calibration calls, 8 format calls, 180 receiver calls 
 ### X1: not in this pilot
 
 The sender-written summary, the structured graph packet from the sender, pull over MCP, and the latent open-companion arm. They need sender calls, MCP wiring or the GPU, and follow only if local selection is worth building on. Public benchmarks (GACC-Bench, LongHealth) come after the synthetic control holds.
+
+### X1 v1 result: the data set was too easy (2026-11-30)
+
+The v1 pilot ran 30 contexts with Fable as receiver and 4 with Astra (Codex reached its usage limit; the rest was cancelled). Validity gates held (full text 1.00, no context 0.00, no failures). Question-aware selection scored 1.00 on all 34 contexts at about one eighth of the full-text cost (−$0.29 [−0.36, −0.22] per context), and its accuracy interval had zero width; goal-only selection scored 0.22 everywhere; the cascade escalated in 33 of 33 contexts, every time on the unanswerable question, and cost 13% more than full text. The questions reused the log's words, so v1 measured keyword overlap, not hand-off quality. These numbers are not used as a verdict.
+
+The tokenizer check of v1 stands (one 12k-token log, provider-reported tokens net of the CLI overhead):
+
+| Format | Fable 5.2 | Astra |
+| --- | --- | --- |
+| Plain log lines | 17,563 | 11,269 |
+| Markdown | 19,341 | 13,637 |
+| JSON lines | 24,670 | 14,963 |
+| Compact `n\|a\|text` | 15,401 | 10,624 |
+
+Fable's tokenizer charges about 1.55 times as many tokens as Astra's for the same text; the compact format is 6 to 12% cheaper than plain lines and JSON lines 33 to 40% dearer.
+
+### X1 v2: the hand-off data set (defined 2026-11-30, before the test-seed runs)
+
+The receiver takes over a project and must prepare the next production release; the questions are its release checklist, answered as one typed JSON object. Generator `evals/bridge/items2.mjs`, grader `grade2.mjs`, model-free checks `diagnose2.mjs`. An independent review of the first draft shaped these rules:
+
+- **Every fact family is also written for decoy entities** with the same templates, so a line's wording does not reveal that it is graded.
+- **Late recap lines and unadopted proposals** restate or suggest other values, and half the value histories end on a revert, so "the last number mentioned" or "the last line that sets the value" is not the answer (the last-set-line shortcut is right on 70% of the latest-value checks; checked without a model).
+- **Paraphrased checklist and lexical twin.** The checklist names services by their role and uses other verbs; each item has a twin in the log's own words. Keyword selection keyed on the paraphrased checklist loses the answer line for who-to-call, ticket-by-description, value-at-the-outage and the agreed region (recall 0 to 0.2 against 1.0 for the twins, dev seeds, no model).
+- **Exact typed grading.** Strings compared whole after normalising case, width, spacing, articles and units; booleans; integers; lists compared as exact sets. No "contains", so a stale value cannot hide in a longer answer.
+- **Mirror pairs.** Each yes/no check comes with its mirror (one true, one false); the pair scores as one item, right only if both are.
+- **The generator is the solver.** Answers come from the event model that writes the log.
+
+**Checklist per context (16 scored items):** current production value after revisions and a revert (2), scoped value with a staging decoy, worker limit applied to two planned runs (mirror pair), deploy freeze tied to audits for two services (mirror pair), reason for a decision (decoy decisions carry reasons of the same kind), the fix already tried without effect, open release blockers (set), who to call at a component's supplier (two hops), services still on a cluster (count after a move back and an unexecuted plan), value in effect at an outage, shards not yet migrated (set), whether two claimed fixes were verified (mirror pair), the region the lead settled between two agents, and a value that exists only for a sibling service (expected null; a concrete answer counts as a fabrication).
+
+**Seeds.** Ten development seeds (50000 to 50009) were used to build and check the generator. Every reported result uses test seeds from 60000, never seen while building it.
+
+**Development smoke (Fable, dev seeds, not a verdict):** full text 1.00 on 12k, 48k and 120k logs (every item type right; one 120k call cost $1.65 at list price and took 16 s); keyword selection keyed on the paraphrased checklist 0.68 (−0.32 [−0.54, −0.10] against full text on 4 contexts) and 0.73 at 120k; keyword selection on the lexical twins 0.78; no context 0.00. A grader fix during the smoke ("Lurus" for "Lurus patch") was applied to every saved reply by `regrade2.mjs`.
+
+**What this means for the gates.** For Fable, full text is at the ceiling even at 120k tokens, so a bridge can only match full text on quality, never beat it; the bridge question is which cheaper arm keeps 1.00. The full-text gate becomes "at least 0.90" (items are sound), and the question of whether a bridge can beat full text is asked only of a receiver whose full-text score falls below 0.95.
+
+### X1 v2: arms for the test-seed run (fixed before it)
+
+| Arm | What the receiver reads | Calls |
+| --- | --- | --- |
+| `full` | The whole log | 1 receiver |
+| `pull` | A short index (the service roles and the day headings), then the receiver writes up to 8 search queries; BM25 returns up to 10% of the log for them; the receiver answers | 2 receiver |
+| `packet` | A hand-off the sender model writes from the whole log under a 1,500-token budget, with fixed sections (current values, constraints, decisions and reasons, failed attempts, open items, contacts, identifiers); the writer never sees the checklist | 1 sender + 1 receiver |
+| `oracle` | BM25 keyed on the paraphrased checklist, 10% (upper bound of selection; a real hand-off does not have the checklist) | 1 receiver |
+| `none` | The checklist only, on 6 contexts per direction | 1 receiver |
+
+**Directions:** Fable to Astra and Astra to Fable (the packet writer is the sender; `full`, `pull` and `oracle` depend only on the receiver). **Size:** 30 test contexts at 48k tokens per direction, first; the number of contexts for a verdict is re-sized from the measured discordance after these 30, as the review recommended. **Primary comparisons:** `pull − full` and `packet − full` on pooled accuracy of the scored items, paired by context; win, lose and inconclusive by the X1 rule (lower bound above −0.05 and lower cost). Per-type results are descriptive. **Cost:** modelled list-price cost of every call, sender and receiver, net of each CLI's measured overhead; wall time end to end.
