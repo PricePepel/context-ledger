@@ -27,6 +27,26 @@ from latent_compare import models, prompting, prompts, report, run, stats, vllm_
 from .chat_template_fixtures import FAMILIES, TemplateTokenizer
 
 
+# These tests describe the harness with the one mapper it had when it was written (M2b-S,
+# Phi-3.5-mini to Qwen2.5-1.5B): their fixtures hold results for that pair only. Mappers
+# registered since (L5) are taken out of the table while this module runs and put back after;
+# tests/test_latent_pairs.py checks what L5 registered.
+_REGISTERED = {}
+
+
+def setUpModule():
+    _REGISTERED.update(models.MAPPERS)
+    only = {pair: spec for pair, spec in models.MAPPERS.items() if spec["card"] == "M2b-S"}
+    models.MAPPERS.clear()
+    models.MAPPERS.update(only)
+
+
+def tearDownModule():
+    models.MAPPERS.clear()
+    models.MAPPERS.update(_REGISTERED)
+    _REGISTERED.clear()
+
+
 def squad_rows(count=3200, titles=40):
     """Synthetic rows shaped like SQuAD's: several titles, an answer that is in its passage."""
     rows = []
