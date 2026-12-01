@@ -63,7 +63,7 @@ def run(argv, env, out, library=None, opener=https_open):
     except LibraryError as error:
         print(str(error), file=out)
         return 2
-    folder = os.path.expanduser(args.folder or env.get("LATENT_HUB") or DEFAULT_FOLDER)
+    folder = os.path.abspath(os.path.expanduser(args.folder or env.get("LATENT_HUB") or DEFAULT_FOLDER))
     keys = []
     for model in args.model:
         key = buildkey.key_of(model, env)

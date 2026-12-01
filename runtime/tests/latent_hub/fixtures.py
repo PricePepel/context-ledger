@@ -17,6 +17,7 @@ from latent_hub.safetensors_file import FORMAT, write
 HUB = "hub-test-1"
 MODEL_A = "org-test/sender-test"
 MODEL_B = "org-test/receiver-test"
+MODEL_C = "org-test/third-test"
 BASE = "https://files.example.invalid/mappers"
 
 
@@ -62,14 +63,14 @@ def part_record(role, build, data, gate="passed"):
             "bytes": len(data), "gate": gate, "card": "T1d-test"}
 
 
-def manifest(env, overrides=None):
+def manifest(env, overrides=None, models=(MODEL_A, MODEL_B), routes=((MODEL_A, MODEL_B),)):
     """(manifest dict, {sha256: bytes}) for a split hub over the two cached models.
     Route A -> B is measured and passed; B -> A was never measured. overrides maps
     (role, model) to the bytes to list instead of a good part."""
     overrides = overrides or {}
     builds, parts, files = {}, [], {}
     keys = {}
-    for model in (MODEL_A, MODEL_B):
+    for model in models:
         fields = buildkey.describe(model, env)
         key = build_key(fields["model"], fields["revision"], fields["weights"], fields["quantisation"],
                         fields["kvDtype"], fields["tokenizer"], fields["shape"])
@@ -83,15 +84,15 @@ def manifest(env, overrides=None):
             "hub": {"id": HUB, "kind": "split", "slots": 2, "dim": 4, "alignment": 2, "maxTokens": 256,
                     "document": "docs/mapper-hub.md"},
             "builds": builds, "parts": parts,
-            "routes": [{"sender": keys[MODEL_A], "receiver": keys[MODEL_B], "status": "passed", "f1": 0.5,
-                        "card": "T1d-test"}],
+            "routes": [{"sender": keys[sender], "receiver": keys[receiver], "status": "passed", "f1": 0.5,
+                        "card": "T1d-test"} for sender, receiver in routes],
             "canary": {"passage": "The test door is green.", "question": "What colour is the door?",
                        "expect": "green"}}
     return body, files, keys
 
 
-def library(env, overrides=None):
-    body, files, keys = manifest(env, overrides)
+def library(env, overrides=None, **more):
+    body, files, keys = manifest(env, overrides, **more)
     return Library(body), files, keys
 
 

@@ -74,7 +74,7 @@ def parse(data, name="The file"):
         _refuse(name, data, "its header is not a JSON object")
     try:
         header = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeats)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):   # RecursionError: JSON nested too deep
         _refuse(name, data, "its header is not JSON without repeated keys")
     if not isinstance(header, dict):
         _refuse(name, data, "its header is not a JSON object")
@@ -127,7 +127,7 @@ def check_header(metadata, part, hub_id, name="The file"):
     if "config" in metadata:
         try:
             config = json.loads(metadata["config"], object_pairs_hook=_no_repeats)
-        except ValueError:
+        except (ValueError, RecursionError):
             config = None
         if not isinstance(config, dict):
             raise LibraryError(f"{name} has a config that is not a JSON object; it is not loaded.")
@@ -159,5 +159,6 @@ def tensors(data, index):
         if end == start:
             out[key] = torch.empty(shape, dtype=kind)
         else:
-            out[key] = torch.frombuffer(bytearray(body[start:end]), dtype=kind).reshape(shape).clone()
+            # bytearray already copies the bytes, so the tensor owns its memory without a clone.
+            out[key] = torch.frombuffer(bytearray(body[start:end]), dtype=kind).reshape(shape)
     return out

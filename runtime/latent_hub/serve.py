@@ -52,7 +52,7 @@ def register_library(registry, library, folder, loaded, runner_factory=None):
     """Register every ordered pair of `loaded` ({model id: build key or None}) on `registry`,
     as a route or as a refusal. Returns the (sender, receiver) pairs registered as routes."""
     folder = check_folder(folder)
-    served = []
+    served, loaded_parts = [], {}   # each part is read and checked once, however many routes use it
     for sender in sorted(loaded):
         for receiver in sorted(loaded):
             if sender == receiver:
@@ -70,7 +70,10 @@ def register_library(registry, library, folder, loaded, runner_factory=None):
             try:
                 for role in ("encoder", "decoder"):
                     if route[role] is not None:
-                        parts[role] = load_part(folder, route[role], route["hub"])
+                        digest = route[role]["sha256"]
+                        if digest not in loaded_parts:
+                            loaded_parts[digest] = load_part(folder, route[role], route["hub"])
+                        parts[role] = loaded_parts[digest]
             except LibraryError as error:
                 registry.refuse(sender, receiver, f"{library.label} cannot use its {role} for this hand-off: {error}")
                 continue

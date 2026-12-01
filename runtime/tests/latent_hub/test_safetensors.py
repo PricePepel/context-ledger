@@ -75,6 +75,10 @@ class Layout(unittest.TestCase):
                 self.refused(data)
         parse(raw(good, b"\0" * 8))   # the control passes
 
+    def test_deeply_nested_json_is_a_refusal_not_a_crash(self):
+        deep = b'{"w": ' + b"[" * 200000 + b"]" * 200000 + b"}"
+        self.refused(raw(deep))
+
 
 class Header(unittest.TestCase):
     part = {"role": "encoder", "build": BUILD}
@@ -147,7 +151,8 @@ class LoadPart(unittest.TestCase):
 class NoUnsafeLoaders(unittest.TestCase):
     def test_latent_hub_never_calls_an_unpickling_loader(self):
         package = os.path.join(os.path.dirname(__file__), "..", "..", "latent_hub")
-        pattern = re.compile(r"\btorch\.load\b|\bimport pickle\b|\bpickle\.|\bnumpy\.load\b|\bnp\.load\b")
+        pattern = re.compile(r"\btorch\.(jit\.)?load\b|\b(numpy|np)\.load\b|\bpickle\.|"
+                             r"\b(import|from)\s+(pickle|cPickle|_pickle|dill|marshal|shelve|joblib|cloudpickle)\b")
         for name in sorted(os.listdir(package)):
             if name.endswith(".py"):
                 with open(os.path.join(package, name), encoding="utf-8") as handle:

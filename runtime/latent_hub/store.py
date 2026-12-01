@@ -42,7 +42,7 @@ def check_folder(folder, create=False):
     (private to the user on POSIX) when it is missing. Returns the absolute path."""
     if not isinstance(folder, str) or not folder:
         raise LibraryError("The library folder must be a path.")
-    folder = os.path.abspath(folder)
+    folder = os.path.abspath(os.path.expanduser(folder))
     try:
         info = os.lstat(folder)
     except FileNotFoundError:
@@ -51,7 +51,8 @@ def check_folder(folder, create=False):
         os.makedirs(folder, mode=0o700, exist_ok=True)
         info = os.lstat(folder)
     if _linked(info) or os.path.islink(folder) or os.path.isjunction(folder):
-        raise LibraryError("The library folder is a symbolic link or a junction; it is not used.")
+        raise LibraryError("The library folder is a symbolic link or a junction (or another reparse point, such as a "
+                           "cloud-sync placeholder); it is not used.")
     if not stat.S_ISDIR(info.st_mode):
         raise LibraryError("The library folder is not a folder.")
     return folder

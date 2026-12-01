@@ -10093,3 +10093,25 @@ Clarifications (Ruslan was not asked; the recommended answer was taken for each)
 - Q: Does this card run a hub route on the models? → A: No. Running the parts on loaded models is T1b's runner (GPU). Here a verified route is registered with a runner factory. Without one, the route answers 501, saying its parts are verified and the runner is not built yet. The receipt tests use a fake runner.
 - Q: Where do the files come from? → A: The user gives the https base address with `--from`. No host is built in, because none has been decided. The host is untrusted either way.
 - Q: Check every folder above the library folder for links too? → A: No. Some links on those paths were not made by the user, such as `/var` on macOS or Windows short names in CI. Only the library folder and its files are checked.
+
+### T1d review, round 1 (2026-11-30, a fresh Claude security-reviewer subagent, read-only, of aa27ea9)
+
+The brief asked for Codex, but Codex had hit its usage limit (it resets 2026-12-01 00:21), so an independent Claude subagent did this round from the same brief: the eval, the diff and the walkthrough, with no chat history. A Codex round on the final diff follows (round 2).
+
+Verdict: no high or medium finding. Both of Ruslan's rules hold in the code. None of the findings repeats one from an earlier review in this file.
+
+Fixed, each with a regression test in `runtime/tests/latent_hub/`:
+
+1. *(low)* The test that ignores a hostile `manifest.json` in the folder passed a library argument, so it never reached `registry.shipped()`. It now runs the production path, with `shipped_path` pointed at a package manifest, and keeps the control that shows the hostile manifest would have served the route.
+2. *(low)* `GET /latent/mappers` listing refusals, and the call from `server.main`, were not tested through the server. A test now drives `LatentServer` (routes, refusals and a transfer receipt), and another checks that `main` calls the registration.
+3. *(low)* The source scan missed `from pickle import`, `torch.jit.load`, `marshal`, `dill`, `shelve`, `joblib` and `cloudpickle`. It now bans all of them.
+4. *(low)* A header nested about 100k deep raised `RecursionError`, not a refusal. It is now a refusal; the test nests 200k deep.
+5. *(low)* Each ordered pair re-read and re-hashed its parts, so a part was held once per route, and `tensors` copied each tensor twice. Parts are now read once per startup and shared, and the extra copy is gone. The test has three models: two parts that serve two routes each are read once.
+6. *(low)* A library folder under OneDrive or Dropbox (any reparse point) was refused with a message about links only. It is still refused, which is the safe choice, and the message now names cloud-sync placeholders.
+7. *(low)* `pull` expanded `~` in the folder and the runtime did not. `check_folder` now expands it for both; there is a test.
+
+Not fixed here, and why:
+
+8. *(low)* `buildkey` takes `bf16` for the weights and the cache. That is what the transformers path the runtime runs today uses. T1b's runner must give the real dtypes, for example an FP8 cache, before a route is served. This is added to the T1b card.
+
+FYI, logged: the key comes from the snapshot `refs/main` names, which is the snapshot `from_pretrained` loads by default (T1b should bind it to the loaded revision); a folder swapped between the folder check and the open cannot pass rule 2, because the bytes are checked against the manifest; the download has a per-read timeout and no overall deadline, and it does not block redirects to private addresses, which is acceptable for a command the user runs; zero-size tensors with large shapes are accepted and harmless. Nit: the ledger's hub-name pattern allows `_`, which is looser than Python's and never drops a valid value.

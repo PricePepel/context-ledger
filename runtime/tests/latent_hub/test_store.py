@@ -75,6 +75,10 @@ class Folder(Base):
         with self.assertRaises(LibraryError):
             check_folder(path)
 
+    def test_a_folder_under_home_is_expanded(self):
+        with mock.patch.dict(os.environ, {"HOME": self.root, "USERPROFILE": self.root}):
+            self.assertEqual(check_folder(os.path.join("~", "real")), os.path.abspath(self.real))
+
     def test_a_missing_folder_is_made_only_on_create(self):
         path = os.path.join(self.root, "new", "lib")
         with self.assertRaises(LibraryError):

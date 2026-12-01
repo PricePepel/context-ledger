@@ -11,7 +11,8 @@ from latent_hub import registry, serve
 from latent_hub.library import LibraryError
 from latent_pool import ApiError
 from latent_pool.mappers import MapperRegistry
-from tests.latent_hub.fixtures import HUB, MODEL_A, MODEL_B, cache_env, library, manifest, part_bytes, sha
+from tests.latent_hub.fixtures import (HUB, MODEL_A, MODEL_B, MODEL_C, cache_env, library, make_model, manifest,
+                                       part_bytes, sha)
 
 
 def fake_runner(route, parts):
@@ -54,6 +55,23 @@ class Registration(Setup):
         self.assertEqual(receipt["encoderSha256"], route["encoder"]["sha256"])
         self.assertEqual(receipt["decoderSha256"], route["decoder"]["sha256"])
         self.assertEqual((receipt["sender"], receipt["receiver"], receipt["senderTokens"]), (MODEL_A, MODEL_B, 5))
+
+    def test_each_part_is_read_once_however_many_routes_use_it(self):
+        make_model(self.env["HF_HUB_CACHE"], MODEL_C, revision="c" * 40, weights=b"weights of C")
+        lib, files, keys = library(self.env, models=(MODEL_A, MODEL_B, MODEL_C),
+                                   routes=((MODEL_A, MODEL_B), (MODEL_A, MODEL_C), (MODEL_C, MODEL_B)))
+        self.stock(files)
+        calls, real = [], serve.load_part
+
+        def counting(folder, part, hub):
+            calls.append(part["sha256"])
+            return real(folder, part, hub)
+
+        with mock.patch.object(serve, "load_part", counting):
+            served = serve.register_library(MapperRegistry(), lib, self.folder, keys, fake_runner)
+        self.assertEqual(len(served), 3)   # A's encoder and B's decoder each serve two routes
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(set(calls)), 4)
 
     def test_the_unmeasured_direction_answers_501_with_the_librarys_sentence(self):
         lib, files, _ = library(self.env)
@@ -119,6 +137,30 @@ class Registration(Setup):
         self.assertIsNone(serve.register_hub_from_env(MapperRegistry(), {}))
 
 
+class ThroughTheServer(Setup):
+    def test_get_latent_mappers_lists_routes_and_refusals(self):
+        from tests.helpers import FakeVllm, Service
+        lib, files, _ = library(self.env)
+        self.stock(files)
+        mappers = MapperRegistry()
+        serve.register_hub_from_env(mappers, self.env, library=lib, runner_factory=fake_runner)
+        fake = FakeVllm()
+        self.addCleanup(fake.close)
+        service = Service(fake.url, registry=mappers)
+        self.addCleanup(service.close)
+        status, payload = service.request("GET", "/latent/mappers")
+        self.assertEqual(status, 200)
+        self.assertEqual([p["name"].split(" (")[0] for p in payload["pairs"]], [f"{MODEL_A} -> {MODEL_B}"])
+        self.assertEqual([(p["sender"], p["receiver"]) for p in payload["refused"]], [(MODEL_B, MODEL_A)])
+        status, payload = service.request("POST", "/latent/transfer", self.body())
+        self.assertEqual((status, payload["receipt"]["hub"]), (200, HUB))
+
+    def test_the_server_calls_the_hub_registration(self):
+        import inspect
+        from latent_pool import server
+        self.assertIn("register_hub_from_env(server.registry, os.environ)", inspect.getsource(server.main))
+
+
 class ShippedOnly(Setup):
     """Ruslan's rule 2: the runtime's checksums come from the manifest in the package."""
 
@@ -132,8 +174,15 @@ class ShippedOnly(Setup):
             json.dump(hostile, handle)
         self.stock({d: b for d, b in files.items() if d != lib._parts[("encoder", keys[MODEL_A])]["sha256"]})
         self.stock({sha(evil): evil})
+        # The production path: no library argument, so the runtime reads registry.shipped(),
+        # pointed here at a package manifest that lists the good parts.
+        body, _, _ = manifest(self.env)
+        package_file = os.path.join(self.root, "package-manifest.json")
+        with open(package_file, "w", encoding="utf-8") as handle:
+            json.dump(body, handle)
         mappers = MapperRegistry()
-        self.assertEqual(serve.register_hub_from_env(mappers, self.env, library=lib, runner_factory=fake_runner), [])
+        with mock.patch.object(registry, "shipped_path", return_value=package_file):
+            self.assertEqual(serve.register_hub_from_env(mappers, self.env, runner_factory=fake_runner), [])
         with self.assertRaises(ApiError) as caught:
             mappers.transfer(self.body())
         self.assertIn("not in the library folder", caught.exception.message)

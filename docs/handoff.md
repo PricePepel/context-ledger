@@ -8,6 +8,21 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — mapper library in the runtime (T1d, 2026-11-30)
+
+T1d connects T1a's library to the runtime. Eval: `docs/evals.md`, section "T1d — Mapper library in the runtime". Nothing was downloaded and no GPU was used.
+
+- **Ruslan's rules, met first.** The runtime turns a library file into tensors only through `latent_hub/safetensors_file.py`, a safetensors parser in the standard library; a pickle or `torch.save` file is refused even when its checksum matches. Sizes and SHA-256s come only from `runtime/latent_hub/manifest.json` in the package (`registry.shipped`, no path or option anywhere). Each file's header must name the manifest's hub, role and build.
+- **Folder.** `store.py` (the file functions, moved from `library.py`) refuses a library folder that is a symbolic link or junction, and a part that is a link, has a second hard link, or changes between `lstat` and open. A junction test runs on Windows.
+- **Runtime.** `LATENT_HUB=<folder>` with `LATENT_HUB_MODELS=<ids>` computes build keys from the models' cached files (`buildkey.py`) and registers each offered route, or the library's refusal sentence, on the `MapperRegistry`. The receipt gains `hub`, `hubLibrary`, `routeKind`, `encoderSha256` and `decoderSha256`, and `src/latent.mjs` keeps them.
+- **Pull.** `python -m latent_hub pull --model … --from https://… [--folder …] --yes`, run from `runtime/`.
+
+What the next owner should know:
+
+- The package ships **no manifest yet**, so `LATENT_HUB` stops the runtime with a sentence saying so, and the pull command does the same. Shipping one needs parts converted to safetensors with the header above, a host for the files, and Ruslan's licence decision on Qwen2.5-3B (mapper-hub.md section 6).
+- A verified hub route answers 501 until T1b's runner exists; it plugs in as `serve.register_library(..., runner_factory=...)`.
+- Hashing the weights at startup reads every weights file once. If that is slow for large models, cache the digests by size and modification time in a later card.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
