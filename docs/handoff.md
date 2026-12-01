@@ -8,6 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H22 runtime tests by package (2026-11-30)
+
+Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchanged, from the flat `runtime/tests/` into `runtime/tests/<package>/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. The shared fakes (`helpers.py`, `grade.py`, `chat_template_fixtures.py`) stay in `runtime/tests/`. The command is unchanged: `python -m unittest discover -s tests -t .` from `runtime/`; `-s tests/<package>` runs one package. `runtime/tests/test_layout.py` fails on a flat test file, a folder without `__init__.py` (discovery would skip it silently) or a folder with no matching package. `runtime/AGENTS.md` holds the runtime-only rules. Against main with C17 merged, the same 740 tests with the same outcome each before and after, plus 7 layout tests (eval H22 in [the eval log](evals.md)).
+
+Next owner: branches that edit a runtime test (T1b) merge main as usual; git follows the renames. A new test goes in the folder of the package it tests; a test that needs CUDA goes in `runtime/tests/gpu/` and skips without it. Two comments outside `runtime/` still name the old path `runtime/tests/test_rule_conformance.py`: the `about` string in `rules/latent-conformance.json` and a comment in `tests/latent-rules.test.mjs`; H22 left them because its brief limits it to `runtime/`, its board row and the two docs logs; Backlog card H22b fixes them, with the two layout-test lows from review round 2.
+
 ## Current checkpoint — H18 structure guards (2026-11-30)
 
 Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`). (The `src/lib/` import rule moved to Backlog card H18b, to be built with H20 on Node's resolve hooks.) The 70 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.
@@ -47,13 +53,20 @@ Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review recor
 
 - **Result:** the one finished run failed the gate. Qwen2.5-3B was trained with a thought adapter and a reader LoRA (on only while the Solver reads) on synthetic three-fact questions, the team sealed so the facts could reach the Solver only through each thinking agent's latent steps and turn-closing tokens. On 300 held-out questions the trained thoughts and random thoughts read by the same reader each scored 2 of 300 (p = 1). The Solver learned the answer's form. Its numbers matched the facts no more often with trained thoughts than with random ones (65 of 900 operands against 75 of 831). The run detected no advantage for trained thoughts; whether any fact got through in part is not measured.
 - **Run 2** (the LoRA in the thinking agents too, lr 5e-4, test seed 1) was stopped by Ruslan mid-training. It has no result. Restart only on his word; the commands are in the eval log.
-- **Code:** `runtime/latent_team/split_facts.py` (generator with disjoint train and test vocabularies, the text-notes hand-off, `train`, `eval` and `combine` with the gate); `lora.py` gains `lora_switched`; `team.py` gains `reader_lora`, `_writing()` and split arguments on `latent_loss`, all additive (W1's hooks are untouched). Tests in `runtime/tests/test_split_facts.py`.
+- **Code:** `runtime/latent_team/split_facts.py` (generator with disjoint train and test vocabularies, the text-notes hand-off, `train`, `eval` and `combine` with the gate); `lora.py` gains `lora_switched`; `team.py` gains `reader_lora`, `_writing()` and split arguments on `latent_loss`, all additive (W1's hooks are untouched). Tests in `runtime/tests/latent_team/test_split_facts.py` (moved there by H22).
 - **Not for shipping:** W1 flags a loaded thought adapter as a configuration fault, so a trained team would need a design decision from Ruslan.
 - **Next owner:**
   - C16 stays blocked on a hand-off that carries facts. Until one does, its choice is between one agent and a vote.
   - Before any rerun, consider hiding the turn-closing tokens (Codex round 1, high: a channel open to every arm) and a fixed-norm random control.
   - The text-notes baseline at 8 tokens was weak (8 of 300). It needs a longer budget or a stricter note prompt before it can serve as a ceiling.
 - Machine note: a GPU run started from a session dies with that session. Start long runs inside WSL with `setsid nohup` so they survive, and have the script release the lock on exit.
+
+## Current checkpoint — H23 user docs apart from contributor docs, first half (2026-11-30)
+
+- `README.md` is a short user-first page (Install, guides, MCP setup, Negotiation room, privacy, contributing). Its other sections moved whole into `docs/user/{tutorials,how-to,reference,explanation}/`; `docs/README.md` maps every doc in a user half and a contributor half.
+- `docs/demo.md`, `docs/swarm-demo.md`, `docs/parcels.md` and `docs/feature-map.md` moved with `git mv`; each old path keeps a stub, so old links in the eval log and the handoff still resolve.
+- `node scripts/doc-links.mjs` checks every relative link and fragment, stub links from user pages, and the map; `--readme-from REF` checks that nothing taken out of the README was lost; `--self-test` runs its unit cases. It is not in CI yet.
+- Next: the three follow-ups in the H23 board row (contributing folder after H17, signed hand-off and integration guides after H19, CI after H18). When you add a doc, link it from `docs/README.md` or the check fails.
 
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 

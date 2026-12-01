@@ -11,7 +11,7 @@ import sys
 import unittest
 from unittest import mock
 
-from tests.test_latent_team import HAVE_TORCH, CharTokenizer
+from tests.latent_team.test_latent_team import HAVE_TORCH, CharTokenizer
 
 if HAVE_TORCH:
     import torch
@@ -606,10 +606,10 @@ class NothingOnDiskTest(unittest.TestCase):
         # request makes is seen; the folders are listed before and after the requests.
         import subprocess
         import tempfile
-        runtime = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        runtime = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         script = (
             "import json, os, sys\n"
-            "from tests.test_gateway_squad import text_team\n"
+            "from tests.latent_team.test_gateway_squad import text_team\n"
             "from latent_pool.team_service import MODEL_ID, TeamService\n"
             "service = TeamService(text_team(), steps=3)\n"
             "outside = open(os.path.join(os.environ['OUTSIDE_DIR'], 'init-handle.txt'), 'a')\n"

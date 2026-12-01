@@ -11,7 +11,7 @@ from pathlib import Path
 
 from latent_team import secret_scan
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 
 
 def expand(parts):

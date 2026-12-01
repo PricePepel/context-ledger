@@ -10258,6 +10258,55 @@ It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and 
 
 It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
 
+## H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
+
+What changes: the 27 `test_*.py` files in the flat `runtime/tests/` (28 after C17 merged `test_split_facts.py` on 2026-11-30, which joins `latent_team`) move with `git mv`, names unchanged, into `runtime/tests/<package>/`, one folder per package under `runtime/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. A file goes to the package it mostly imports; the pool's HTTP service tests (`test_team_service.py`, `test_transfer_service.py`, `test_fixture_e2e.py`) go to `latent_pool`, where that service lives. The shared helpers (`helpers.py`, `grade.py`, and `chat_template_fixtures.py`, which both `latent_team` and `latent_compare` tests import) stay in `runtime/tests/`. Imports between test files and paths built from `__file__` gain the extra level. The command stays `python -m unittest discover -s tests -t .` from `runtime/`, so AGENTS.md, `runtime/README.md`, the PR template and `.github/workflows/runtime.yml` keep their wording. A short `runtime/AGENTS.md` lists the runtime-only rules and points to the root AGENTS.md for the rest.
+
+Clarifications:
+- Q: The card says "one package per PR". Seven PRs, or one? → A: One (recommended answer, taken while the owner is away; the coordinating session's brief asks for one PR). The count check is about the whole suite, and every extra PR reopens a rename conflict for the open branches that edit runtime tests (T1b; C17 #127 when this was written, merged since).
+- Q: The card says to keep GPU tests in `runtime/tests/gpu/`. Which tests move there? → A: None. No test needs CUDA today: the torch tests skip without torch, and the CUDA strings in tests are fake error messages. No empty folder is added; `runtime/AGENTS.md` says a test that needs CUDA goes to `tests/gpu/` and skips without it.
+- Q: Add a CI job filtered to `runtime/**`? → A: No. `runtime.yml` already runs the runtime tests on every push and pull request, so runtime changes are always checked; a path filter would leave that check pending on pull requests outside `runtime/` and add nothing. The workflow is unchanged.
+- Q: Rename the test files to drop the repeated package name (`latent_hub/test_latent_hub.py`)? → A: No. Unchanged names keep git's rename detection exact, so branches such as T1b merge main without hand edits.
+
+Acceptance (synthetic data only; no GPU):
+
+- E1. Same tests before and after. Before, on `origin/main` dfd20e4 (Windows, Python 3.13, no torch): `Ran 703 tests`, `OK (skipped=162)`, no failures. After the move, the same 703 tests, identified by module, class and method name, run with the same outcome each (pass or skip, and the same skip reason); the new layout tests in E2 are counted separately.
+- E2. `runtime/tests/test_layout.py` fails if a `test*.py` other than itself sits in `runtime/tests/`, if a folder under `runtime/tests/` holding Python files, at any depth, lacks `__init__.py` (discovery would skip it without a word), or if a top-level folder's name is not a package under `runtime/` (`gpu`, from the second clarification, is the one exception). Folders holding no `.py` file, such as a `__pycache__` left by a branch switch, are ignored.
+- E3. `runtime/AGENTS.md` exists, has at most 40 lines, points to the root AGENTS.md, and states: tests use the standard library only, torch is optional and its tests skip without it, the GPU lock procedure before any GPU run, synthetic data only, and only aggregate numbers in commits. A test in `test_layout.py` checks each of these.
+- E4. `node scripts/check.mjs` and `npm run -s test:graph` pass; the command in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml` still runs the whole suite.
+
+### H22 results (2026-11-30, Windows, Python 3.13, no torch)
+
+Measured from `runtime/` with `python -m unittest discover -s tests -t .`, and with a recorder that runs the same discovery and keeps every test's id (module, class, method) with its outcome and skip reason, so the two runs can be compared test by test.
+
+- E1, first baseline: `origin/main` dfd20e4 gave `Ran 703 tests`, `OK (skipped=162)`. After the move: the same 703 ids, each with the same outcome and skip reason, plus the layout tests.
+- E1, final baseline: C17 (#127, 0c1950b) merged into main during the card and added `test_split_facts.py`, which H22 moved to `tests/latent_team/`. On 0c1950b: `Ran 740 tests`, `OK (skipped=188)`. On the branch after the review fixes (merge of main fb9781a): `Ran 747 tests`, `OK (skipped=188)`. None of the 740 ids is missing, none changed its outcome or skip reason, and the 7 new ids are all in `tests.test_layout`.
+- E2: `tests.test_layout` passes on the branch (7 tests). Its temporary-tree tests break each rule in turn: a flat test file, a top-level folder and a nested folder without `__init__.py`, a folder with no runtime package, a `tests/tests` folder, and leftovers holding no `.py` file. The first version did not report the nested folder and flagged the leftovers; review round 1 caught both.
+- E3: `runtime/AGENTS.md` is 24 lines; `RuntimeAgentsTest` checks the link and each rule's phrase.
+- E4: `node scripts/check.mjs` and `npm run -s test:graph` pass (summary lines in the PR). The documented command is unchanged in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml`; one package runs with `-s tests/<package>`.
+
+### H22 review, round 1 (2026-11-30, commit 5feaa08)
+
+Codex had hit its usage limit (until 2026-12-01 00:21), so the independent review came from Claude Fable 5.2, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Two parts. It reproduced `Ran 745 tests`, `OK (skipped=188)` and the same 740 test ids. No high, one medium, five low.
+
+- *(medium)* No results were recorded under the eval, and E1 still named the pre-C17 baseline. Fixed: the results above.
+- *(low)* The handoff still gave 703 tests. Fixed: it now gives 740 plus 7 layout tests.
+- *(low)* The handoff's reason for leaving the old path in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` did not hold: no In-progress card owns either file. Fixed: the handoff now gives the real reason (the brief keeps H22 inside `runtime/`, and `tests/` belongs to H19) and asks the next owner of that test file to fix both strings.
+- *(low)* The eval and the handoff still called C17 #127 an open branch. Fixed.
+- *(low)* The layout check looked only one level down, so a nested folder without `__init__.py` was skipped silently. Fixed, with `test_nested_folders_and_lone_rules_are_reported`.
+- *(low)* Leftover folders with no Python file (a `__pycache__` after a branch switch, `.pytest_cache`) failed the suite locally. Fixed, with `test_leftovers_without_python_are_ignored`.
+- Nits, all fixed: the flat-file rule now matches discovery's `test*.py`; `tests/tests` is reported; the package rule is tested on its own; E2 states the `gpu` exception.
+- Optional, fixed: the board row listed the CI job and `tests/gpu/`, which the clarifications drop; the row now says so. FYI, not changed: the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
+
+### H22 review, round 2 (2026-12-01, commit f4fa042)
+
+The same reviewer (Claude Fable 5.2), on the final diff, two parts. It reproduced `Ran 747 tests`, `OK (skipped=188)`, 740 ids unchanged and 7 new `tests.test_layout` ids, and `check: 402 files, no findings`. It confirmed that every round 1 finding is fixed. No high, no medium, three low, so review stops here; the lows go to Backlog card H22b:
+
+- *(low)* `test_every_package_folder_holds_tests` wants a `test_*.py` directly in each top-level folder, so a package split into subfolders fails it although discovery runs those tests.
+- *(low)* A top-level dot-folder holding a `.py` file (`.ipynb_checkpoints`) is still flagged, against the docstring; discovery never imports it.
+- *(low)* The old path `runtime/tests/test_rule_conformance.py` in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` is tracked only by a handoff sentence, and H19 does not name it.
+- Nit (also in H22b): the folder check matches `test_` while the flat-file rule matches `test`.
+
 ## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
 
 `docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
@@ -10336,11 +10385,25 @@ The test now reads `src/cli.mjs` together with every module under `src/cli/`. Wh
 
 ## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
 
-Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand`, `relayServeCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the four commands and calls them as before.
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the three commands and calls them as before.
 
-What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `relay.mjs` and `store.mjs` stay lazy.
+Corrected after the move (2026-11-30): `relayServeCommand` was planned to move too, but stays in `cli.mjs`. `scripts/check.mjs` allows its one `listen(port, host, resolve)` beyond loopback only in `src/cli.mjs`, and changing that security rule (owned by H18, needing Ruslan's review) is not a pure move. A new test fails if the listener leaves `cli.mjs`.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `errors.mjs`, `graph.mjs` and `store.mjs` stay lazy.
 
 Clarifications: none.
+
+### Review of H20c (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on dafd7cb: 1 low.**
+  - Low: this eval and the board row still said `relay serve` moves. In the commit it stays in `cli.mjs`, because `scripts/check.mjs` allows that one listener beyond loopback only in `src/cli.mjs`, and changing that security rule is not a pure move. Fixed: the eval and the board row now give the real scope and the reason. `tests/cli-share-split.test.mjs` already fails if the listener leaves `cli.mjs`.
+  - The reviewer compared the moved hunks line by line and found only the relative import paths and the `export` keyword changed. The lazy imports stay lazy, and `cli.mjs` keeps no stale imports.
+  - Optional: the static-import check reads single-line imports only. Kept: the list is compared exactly, so a new single-line import fails it.
+  - Optional: the listener test matches the literal call. Kept, since it fails safe.
+  - Nit: the sqlite test spawns a child process (about 7 s).
+- Repeated findings: none.
 
 ## H18 — Structure guards before any move (defined 2026-11-30)
 
@@ -10441,6 +10504,58 @@ No high or medium finding. It confirmed the 70 entries in the baseline and the p
 - *(low, to Backlog card H18b)* On Linux and macOS, `run-tests.mjs` turns a literal backslash in a test file name into `/`; it should split on `path.sep`. No test file name holds a backslash.
 
 Rounds: 7 (rounds 1 and 2 on Fable while Codex was rate-limited, 3 to 7 on Codex). After this round only this entry and the board changed.
+
+## H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
+
+What is tested: a person who wants to use Context Ledger finds install, first run, the CLI, MCP, the console and privacy without reading process or research files, and every link in the repository still resolves after the move. Synthetic data: none (docs only); the suites run on their usual synthetic fixtures.
+
+Expected results:
+
+1. `docs/README.md` is a map of every Markdown file under `docs/` and of `README.md`, `BENCHMARKS.md`, `AGENTS.md` and `runtime/README.md`: a "For users" half grouped as tutorials, how-to guides, reference and explanation (Diátaxis), and a "For contributors and agents" half. `node scripts/doc-links.mjs` fails when a tracked `docs/**/*.md` that is not a stub is missing from the map.
+2. The user pages live in `docs/user/{tutorials,how-to,reference,explanation}/`. Files are moved with `git mv` in a commit that only renames, so `git log --follow` on each new path reaches its first commit; the stub at each old path is added in a later commit and links to the new path.
+3. `README.md` is user-first and short (at most 150 lines, against 257 before): what the ledger is, Install, a first run, Connect an agent over MCP, Negotiation room, privacy, and links to the map and to `AGENTS.md`. The sections it no longer holds keep every sentence, in a user page. `node scripts/doc-links.mjs --readme-from origin/main` fails when a non-blank line taken out of `README.md` is not a whole line of a page under `docs/user/` or of `docs/README.md` (link targets ignored, since they change with the folder). Headings are left out, because a moved section gets a page title, and the script lists the four lines reworded on purpose by a fingerprint of the whole line, each with its reason. The README keeps an anchor for each section that moved, and each stub an anchor for each section of its page, so old bookmarks still land.
+4. `node scripts/doc-links.mjs` (new, standard library only) reports 0 broken links over all tracked Markdown files: each relative link names a file that exists, and each `#fragment` into a Markdown file names one of its headings. Existence is checked against `git ls-files`, so the case of a name and untracked files count as they do on GitHub. Fragments must match an anchor exactly (headings as GitHub numbers repeats, and explicit `<a id>` or `name` anchors), and the map check counts only inline links. `README.md`, `docs/README.md` and `docs/user/` must not link a stub. Findings are printed through `terminalLine` (AGENTS.md section 6). Its one allowed exception is the `docs/strategy/` link in AGENTS.md, which says "when they exist". `node scripts/doc-links.mjs --self-test` runs its unit cases (in the script, because `tests/` belongs to H19 now).
+5. Nothing that code or tests read moves: `docs/signed-handoff.md` (read by `tests/sign.test.mjs`, named by `src/sign.mjs`), `docs/integrations/*.md` (read by `tests/integrations*.test.mjs`), `docs/brand/` (served by `src/static-files.mjs`, packed by `package.json`), `docs/features.json`, the board, evals, handoff and `docs/architecture.md`. The README keeps the sections tests read: `## Install`, `## Connect an agent over MCP` with its TOML block, and `## Negotiation room`. `node scripts/check.mjs`, `npm run -s test:graph` and `node --test tests/*.test.mjs` pass as on `main`.
+
+Clarifications:
+- Q: The card says "after H17"; H17 has not started. Wait? → A: (recommended, owner away) do the user half now, since it touches none of the files H17 restructures, and leave the `docs/contributing/` move of the board, evals and handoff for after H17, as the card's "not in the same PR as H17" asks. The map lists those files where they are today.
+- Q: Move `docs/signed-handoff.md` and `docs/integrations/` too, with stubs? → A: (recommended) no. Tests read their full text at those paths, and `tests/` belongs to H19 now. They are listed in the map under how-to; the H23 board row lists moving them once H19 has landed as work left on this card.
+- Q: Where do research, competitive and design notes go (`latent-read.md`, `m2b-transfer.md`, `watchdog-*.md`, `competitive-*.md`, `mapper-hub.md`)? → A: (recommended) they stay in `docs/` and are listed in the contributor half; `src/` and `runtime/` cite several of them by path.
+- Q: Wire `scripts/doc-links.mjs` into CI now? → A: (recommended) no: `package.json` and `scripts/check.mjs` belong to H18. The H23 board row lists adding it to CI after H18 lands as work left on this card.
+
+### Results for H23 (2026-11-30)
+
+- Check 1 and 4: `node scripts/doc-links.mjs` → `49 Markdown files, 0 findings`.
+- Check 3: `node scripts/doc-links.mjs --readme-from origin/main` → `49 Markdown files, 0 findings`. README.md is 85 lines (257 before).
+- Check 2: the commit "move user pages into docs/user" changes four files, all renames at 100%; `git log --follow docs/user/how-to/share-a-graph.md` reaches the R1 commits that wrote `docs/parcels.md`.
+- `node scripts/doc-links.mjs --self-test` → `12 cases pass`.
+- Check 5, on the branch after merging `main` at fb9781a (Windows, with the CPU at 100% from about 130 node processes of other sessions): `node scripts/check.mjs` → `check: 408 files, no findings`; `npm run -s test:graph` → 9 of 9. `node --test tests/*.test.mjs` (run before that merge, on the same docs) → 959 tests, 939 pass, 14 skipped, 6 fail. The 6 are time-bounded tests in `handoff-bench`, `secrets`, `token` and `paging`, none of which reads a doc. Run alone, `secrets` and `token` pass and `handoff-bench` still times out under that load. The tests that read the README and docs (`launch-docs`, `integrations`, `integrations-t3`, `brand`, `check`, `console`) pass; `sign` timed out under the same load. The clean run is CI on PR #141. Playwright and the Python runtime suite were not run locally (docs and one standalone script only).
+
+### Review of H23
+
+Codex was at its usage limit (until 2026-12-01 00:21), so round 1 was an independent Claude Sonnet 5.5 subagent, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Round 2 was Codex, once the limit had reset.
+
+Round 1 (commit 28c60fc), no high findings:
+- Medium: checks 1 and 3 of the eval were promised as script checks, but no script or test in the diff ran them. Fixed: `scripts/doc-links.mjs` now runs both (the map check always, the README check with `--readme-from`), and its unit cases run with `--self-test`.
+- Low: `docs/user/explanation/for-judges.md` linked the stub `docs/demo.md`. Fixed, and the link check now fails when the README, the map or a user page links a stub (self-test case "check").
+- Low: the board row did not say that only half of H23 is delivered, and the clarifications named Backlog cards that were not added. Fixed in the H23 row, which lists what is left. This PR may not add other board cards (H17 restructures the board), so the follow-ups are in the row and in `docs/handoff.md`.
+- Low, `scripts/doc-links.mjs`: reference-style links and `<targets with spaces>` were not checked; case and untracked files passed on Windows; parentheses in a target, setext headings, emphasis and HTML in headings, percent-encoded fragments, `//host` and `/root` links, HTML comments and indented code were read wrongly. All fixed, with a self-test case each except multi-line inline code spans, which still go unblanked (no doc in the repository has one).
+- Nit and FYI, no change: the README's Privacy and MCP summaries were checked accurate; the "Moved from the README" line on each new page will read oddly over time; the renames-only commit alone leaves old links broken until the stub commit, which is fine because the PR merges whole.
+
+Repeat check: no earlier review in this file reports a broken link or a missing doc check, so none of these is a repeat.
+
+Round 2, Codex (`codex exec --sandbox read-only`, on 28c60fc plus the uncommitted round 1 fixes), no high findings:
+- Medium: check 5 had no recorded suite results. Fixed in "Results for H23", after merging the newer `main`.
+- Medium: the README's privacy summary dropped a condition: the token keeps other users out only while the database's folder is private. Fixed in the README.
+- Medium, `scripts/doc-links.mjs`: anchors were built with inline code removed (`# Run \`npm ci\`` gave `#run`), and repeats were numbered by base slug, so headings `A`, `A-1`, `A` lost `#a-2`. Fixed: inline code text is kept and repeats take the next free number, as GitHub does (self-test case "repeats, setext, inline code, ids").
+- Medium: the README check matched substrings, so `Keep this.` passed when the page said `Do not Keep this.`, and its prefix exceptions could hide more text on the same line. Fixed: whole lines only, and the exceptions are fingerprints of whole lines (case "lost lines"). The stricter check then found the README's `Evaluate` code block missing from every page; it is now in the map's contributor half.
+- Medium: the map check counted an unused reference definition as a link and missed a root-absolute `/docs/a.md`. Fixed: inline links only, resolved like every other link (case "unmapped").
+- Medium (AGENTS.md section 6): findings printed paths and text through `JSON.stringify`, which leaves bidi and format characters raw. Fixed: every finding line goes through `terminalLine` from `src/text.mjs`.
+- Low: old bookmarks such as `docs/parcels.md#send-through-a-relay` or `README.md#approving-nodes` landed on a page without that anchor. Fixed: the README lists each moved section under its old anchor, and each stub lists the sections of its page under their old anchors.
+- Low: the eval named Backlog cards for the follow-ups, while the board row keeps them on H23. Fixed: the eval now points at the H23 row.
+- Low: `[x](a(b(c)).md)` was skipped, `[id]: <a b.md>` read as `a`, a footnote `[^1]:` read as a link, `doc.md?raw=1` read as the file name, a fence inside a block quote was not blanked, a same-line triple-backtick span opened a fence, and fragments were lowercased before matching explicit anchors. All fixed, each with a self-test case ("link forms", "check"). Multi-line inline code spans are still not blanked; no doc here has one.
+
+Repeat check: the escaping finding is a **repeat**. The review of cycle 1 ("Graph and search JSON passed DEL, C1 controls, bidi/format characters and U+2028/9 to the terminal raw, because `JSON.stringify` only escapes below U+0020") found the same misuse of the same API. AGENTS.md section 4 step 5 asks for a `scripts/check.mjs` rule. That file belongs to card H18, which is open, so this PR does not add the rule. The rule that fits: in `scripts/` and `src/`, a `process.stdout.write` or `console.log` whose argument contains `JSON.stringify(` and no `terminalJson`, `terminalLine` or `terminalLabel` is a finding. It is handed to H18 through the coordinating session and listed as work left in the H23 board row. The other round 2 findings are not repeats.
 
 ## W2 — Data gateway for latent teams (defined 2026-11-22, before the code)
 
