@@ -10305,6 +10305,19 @@ Clarifications:
 - Q: H20 depends on H18, which has not merged. Wait? → A: No (recommended): the new files stay under 400 lines and nothing goes in `src/lib/`, so H18's guards pass whichever merges first. The coordinator assigned this work in parallel.
 - Q: Keep the name `isProvider` and `isProjectSlug` in the store? → A: Yes. They check request input for the server and the MCP tools, not transcript lines, so they stay where their callers import them.
 
+
+### Review of H20a (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on e354747: no defects.**
+  - The reviewer cut the four ranges from `store.mjs` at dfd20e4 and diffed them against the new file. The only differences were the new import lines, the `export` keyword on three functions, and blank lines at the seams.
+  - It found the export list of `store.mjs` unchanged against dfd20e4, no moved name still referenced in `store.mjs`, no import cycle, and 293 lines, under the budget.
+  - Nit: the cut leaves runs of two blank lines in `store.mjs` where blocks left. Kept, so the PR stays a pure move; a later refactor can tidy them.
+  - Nit: the header says "without changes" although imports and `export` keywords were added. Kept: the eval says what was added.
+  - FYI: the Windows worktree copy has mixed line endings. The index and commit are LF, so CI sees LF.
+- Repeated findings: none.
+
 ## H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
 
 Moves `readSmallFile` (with its 8 MiB limit), `openCurrentStore` and `plural` from `src/cli.mjs` into `src/cli/common.mjs`, without edits apart from the relative paths of the lazy imports (`./store.mjs` becomes `../store.mjs`). `cli.mjs` imports them. They are internal to the CLI, so no re-export is needed. This lets later command modules import the helpers without importing `cli.mjs`, which runs the CLI when loaded.
