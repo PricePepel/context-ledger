@@ -197,6 +197,32 @@ test('K2: arguments are checked before anything is sent', () => {
   assert.equal(parseArguments(['--repo', repo, '--project', 'orbit']).project, 'orbit');
 });
 
+test('K2 review round 2: bad arguments and a bad PORT exit 2 with a fixed sentence', async () => {
+  const badRepo = await run(['--repo', '../x'], { PORT: '1' });
+  assert.equal(badRepo.code, 2);
+  assert.equal(badRepo.stderr.trim(), '--repo must be a repository path such as owner/name.');
+  assert.equal(badRepo.stdout, '');
+  const badPort = await run(['--repo', repo], { PORT: 'abc' });
+  assert.equal(badPort.code, 2);
+  assert.equal(badPort.stderr.trim(), 'PORT must be a port number.');
+});
+
+test('K2 review round 2: a node cites its row, then sections about it newest first, then mentions; no edges', async t => {
+  const directory = writeDocs(t, {
+    'handoff.md': ['# Handoff', '', '## A2 first notes (2026-01-03)', '', 'Old.', '',
+      '## Checkpoint (2026-01-09)', '', 'A2 is mentioned here.', '', '## A2 second notes (2026-01-07)', '', 'Newer.'].join('\n'),
+  });
+  const graph = graphOf(directory);
+  const { lineOf } = digestTranscript(graph, repo);
+  const titleAt = new Map(graph.nodes.map(node => [lineOf.get(node.id), node.title]));
+  const packets = cardPackets(graph, { sessionId: 'f'.repeat(64), lineOf, keyAt: line => `l:${line}`, artifactOf: path => `artifact:${path}` });
+  assert.ok(packets.every(packet => packet.edges.length === 0));
+  const a2 = packets[0].nodes.find(node => node.id === 'a2');
+  assert.deepEqual(a2.evidence.map(item => (item.message ? titleAt.get(Number(item.message.slice(2))) : item.artifact)),
+    ['Outline review', 'A2 second notes (2026-01-07)', 'A2 first notes (2026-01-03)', 'Checkpoint (2026-01-09)',
+      'artifact:docs/delivery-board.md', 'artifact:docs/handoff.md']);
+});
+
 function run(args, env) {
   const child = spawn(process.execPath, [script, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
