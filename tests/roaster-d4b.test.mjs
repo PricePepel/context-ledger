@@ -62,3 +62,22 @@ test('D4b: "Tuesday, closed." is a closure; a comma after Tuesday\'s hours is no
   }
   assert.equal(meets(tuesday, '<h2>Hours</h2><p>Tuesday, closed</p>'), true);
 });
+
+test('D4b review round 2: a range survives odd separators; a note after a dash is any other words', () => {
+  const closes = 'Closes at 15:00';
+  for (const range of ['Hours: Mon-Fri 3pm -- 6pm', 'Hours: Mon-Fri 3pm - ~6pm', 'Hours: Mon-Fri 3pm - (6pm)', 'Hours: Mon-Fri 3pm - six',
+    'Hours 3pm - nine', 'Hours: 3pm – half past nine', 'Hours: 3pm – dusk']) assert.equal(meets(closes, `<p>${range}</p>`), false, range);
+  for (const note of ['We close at 3pm — closed Tuesdays.', 'Hours: Mon–Fri 7am–3pm — closed Tuesday', 'Hours: Wed-Sun 7am-3pm — closing early on holidays',
+    'Hours: Wed-Sun 7am-3pm — Saturdays until 4', 'Open 7am-3pm — Sat 8am-2pm', 'We close at 3pm — 15 minutes earlier on Fridays.',
+    'Closes at 3pm - 2 for 1 pastries', 'Closes at 3pm - 10% off']) assert.equal(meets(closes, `<p>${note}</p>`), true, note);
+});
+
+test('D4b review round 2: more ways to give Tuesday its own hours, and day lists before "closed"', () => {
+  const tuesday = 'Closed on Tuesdays';
+  for (const open of ['Closed Monday, Tuesday 8-4', 'Closed Monday, Tuesday 9 to 5', 'Closed Monday, Tuesday 8.30am-3pm',
+    'Closed Monday, Tuesday opens 8am', 'Closed Monday, Tuesday–Friday 7am–3pm', 'Closed Monday, Tuesday through Friday 7am-3pm',
+    'Open Wednesday and Tuesday, closed']) assert.equal(meets(tuesday, `<p>${open}.</p>`), false, open);
+  for (const closed of ['Monday and Tuesday, closed.', 'Monday, Tuesday, closed.', 'Mon, Tue, closed', 'Hours: Tuesday, closed',
+    'Hours: Wednesday–Sunday 7am–3pm, Tuesday, closed', 'Monday 7am–3pm; Tuesday, closed.', 'Tuesday, closed (private event)',
+    'Tuesday, closed - reopen Wednesday']) assert.equal(meets(tuesday, `<p>${closed}</p>`), true, closed);
+});

@@ -221,41 +221,48 @@ function monthlyClub(text) {
 // ("7:00–15:00", "closes at 3pm"), or in a block about hours or days ("Mon 7am 3pm"). "Pick up
 // orders at 3pm" is not when the café closes.
 const hoursWords = /\b(open|opens|opening|hours|close|closes|closing|daily|weekdays?|weekends?|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)s?\b/u;
-// Words that end a range after a dash, as a time would ("3pm – midnight", "Fri 3pm – Sat 2am").
-const rangeEnd = String.raw`(noon|midnight|late|close|closing|sunrise|sunset|until|till|mon|tue|wed|thu|fri|sat|sun)`;
+const dayName = String.raw`(mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(day)?s?\b`;
+// A time of day ("3pm", "8.30am", "15:00", "noon"), not a date or a count.
+const clock = String.raw`(\d{1,2}([:.]\d{2})?\s?(am|pm|a\.m\.|p\.m\.)(?!\p{L})|\d{1,2}[:.]\d{2}(?!\d)|noon\b|midnight\b)`;
+// D4b: after a dash (extra dashes, "~" or a bracket allowed), a range goes on to a time, a bare
+// hour ("- 9", not "- 15 minutes" or "- 10% off"), a spelled hour or end ("– six", "– late",
+// "– midnight") or a day with a time ("Fri 3pm – Sat 2am"). Other words start a note: "close at
+// 3pm — last orders at 2:45", "7am–3pm — closed Tuesdays", "— Saturdays until 4".
+const spelled = String.raw`(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half past|late|close|dusk|dawn|sunrise|sunset|last call|until|till)\b`;
+const rangeOn = new RegExp(String.raw`^\s*(\p{Pd}[\s\p{Pd}~(]*(${clock}|\d{1,2}\b(?!\s*(%|percent|min|minutes?|hours?|hrs?|for\b|off\b))|${spelled}|${dayName}\s*${clock})|(to|until|till|through)\b)`, 'u');
+// A time that itself ends a range ("7am–3pm — Sat 8am-2pm") is a closing time whatever follows.
+const endsRange = new RegExp(String.raw`(${clock}|\d)\s*(\p{Pd}|to\b|until\b|till\b)\s*$`, 'u');
 const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(match => {
   const lead = p.text.slice(Math.max(0, match.index - 25), match.index);
   const blockStart = p.text.lastIndexOf('|', match.index) + 1;
   const blockEnd = p.text.indexOf('|', match.index);
   const block = p.text.slice(blockStart, blockEnd < 0 ? undefined : blockEnd);
-  const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 12);
-  // The start of a range ("3pm to 9pm", "3pm–9pm", "3pm – late", "open 3pm") is an opening time,
-  // not a closing one. A dash followed by other words starts a note ("close at 3pm — last orders").
-  if (new RegExp(String.raw`^\s*(\p{Pd}\s*(\d|${rangeEnd})|to\b|until\b|till\b|through\b)`, 'u').test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
+  const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 24);
+  // The start of a range ("3pm to 9pm", "3pm–9pm", "open 3pm") is an opening time, not a closing one.
+  if (!endsRange.test(lead) && (rangeOn.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead))) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
 });
 // Closed on Tuesdays, but not "Tuesday we are never closed", "not closed on Tuesdays", or a
 // closure on another day next to "open Tuesday" ("Closed Monday, open Tuesday", "Open Tuesday,
-// closed Monday"). D4b, in a list after another day's closure, a Tuesday followed by its own
-// times is open ("Closed Monday, Tuesday 7am–3pm"; not a date, "Tuesday 15 March"). A comma
-// between Tuesday and "closed" counts only in a clause that Tuesday opens, with day names alone
-// before the comma and nothing after "closed" ("Tuesday, closed.", "Tuesday and Wednesday,
-// closed"); not "Tuesday 7am–3pm, closed Monday", "Open Wednesday and Tuesday, Monday closed"
+// closed Monday"). D4b: in a list after another day's closure, a Tuesday followed by its own
+// times is open ("Closed Monday, Tuesday 7am–3pm", "…, Tuesday 9 to 5", "…, Tuesday–Friday",
+// "…, Tuesday opens 8am"; not a date, "Tuesday 15 March"). A comma between Tuesday and "closed"
+// counts only with day names alone before the comma, no "open" earlier in the clause, and no
+// words after "closed" ("Tuesday, closed.", "Monday and Tuesday, closed", "Tuesday, closed
+// (private event)"); not "Tuesday 7am–3pm, closed Monday", "Open Wednesday and Tuesday, closed"
 // or "Tuesday, closed on holidays".
-const dayName = String.raw`(mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(day)?s?\b`;
 const dayList = new RegExp(String.raw`^(\s|[&\p{Pd}]|and\b|${dayName})*[,;:]\s*$`, 'u');
-const timeOfDay = String.raw`(\d{1,2}(:\d{2})?\s?(am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight)`;
-const ownTimes = new RegExp(String.raw`^\s*[:\p{Pd}]?\s*(open\b|from\b|${timeOfDay})`, 'u');
+const ownTimes = new RegExp(String.raw`^\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}|[:\p{Pd}]?\s*(opens?\b|from\b|${clock}|\d{1,2}\s*(\p{Pd}|to\b)\s*\d))`, 'u');
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
   .some(({ 0: found, index }) => {
     if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;
     if (/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))) return false;
     const end = index + found.length;
-    if (found.startsWith('closed')) return !(/[,;]/u.test(found) && ownTimes.test(p.text.slice(end, end + 16)));
+    if (found.startsWith('closed')) return !(/[,;]/u.test(found) && ownTimes.test(p.text.slice(end, end + 20)));
     const between = found.replace(new RegExp(`^${day}`, 'u'), '').replace(/closed$/u, '');
     if (!/[,;]/u.test(between)) return true;
-    const clause = p.text.slice(0, index).split(/[.|!?]/u).pop();
-    return dayList.test(between) && /^\s*(§\s*)?$/u.test(clause) && /^\s*([.|!?;,]|$)/u.test(p.text.slice(end, end + 4));
+    const clause = p.text.slice(0, index).split(/[.|!?;]/u).pop();
+    return dayList.test(between) && !/\bopen/u.test(clause) && /^\s*([.|!?;,:(\p{Pd}]|$)/u.test(p.text.slice(end, end + 4));
   });
 
 /** The client's final word: 15 requirements, each a test on the page. */
