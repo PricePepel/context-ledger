@@ -10002,3 +10002,41 @@ This card does not touch security, export or signing, so no human review is requ
 - `npx playwright test`: 74 passed, 1 skipped.
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+## K2 — Project graph in the ledger (defined 2026-11-30, before the code)
+
+K1 prints a map of this repository's board, handoff notes, eval log and architecture notes in a terminal. K2 stores that map in a running ledger as ordinary version 3 graphs, so any agent with the ledger's MCP server (Codex included) can read it with `graph_list`, `context_for` and `graph_read`. The design is ADR-23 in [the architecture](architecture.md) §19.
+
+### What is tested and the expected result
+
+Synthetic board, handoff, eval and architecture texts and a made-up repository (`orbit-labs/adapter`), written inside `tests/project-ledger.test.mjs`. One test also builds the packets from this repository's own docs, without a ledger.
+
+- **One explicit command.** `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>] [--root <folder>] [--dry-run]` is the only way in. Nothing runs it on a timer or at start-up. Like the CLI, it reaches the running ledger on `PORT` with the token file of `CONTEXT_LEDGER_DB`. `--repo` is required and must be a repository path that ADR-7b accepts. `--project` defaults to the last part of the repository, made into a slug. Bad arguments exit with status 2, print a fixed sentence and send nothing.
+- **Docs as artifacts.** Every file the map read (`docs/delivery-board.md`, the three notes files, and any per-card file such as `docs/evals/p4d.md`) is registered as a `file` artifact of the project, with the repository and its path.
+- **A digest session.** The command imports one Claude-format transcript into the project. Its first message names the repository and says what the session is. Each later message is one map entry. A card entry is its board line and cells. A section entry is its file and lines, date, heading and first words. The transcript depends only on the docs, so unchanged docs import to the same session ID.
+- **Card graphs of at most 100 nodes.** Each card becomes a node:
+  - In progress and In review cards: an `action` node, `pending`.
+  - Done cards: an `action` node, `completed`.
+  - Backlog, Ready and any other state: a `goal` node.
+  - The label is the card ID, title, state text, owner and board line, cut to 500 code points.
+  - Each node cites its own digest message, then the sections about the card and the sections that mention it (newest first), then the artifacts of the files it cites. At most 100 citations in all.
+  - Cards that are not Done go in party `docs-open`; Done cards go in `docs-done`. A group of more than 100 cards is split into `docs-open-2`, `docs-done-2` and so on, in board order.
+  - Node IDs are the lowercased card ID; a missing or repeated ID becomes `card-<line>`.
+  - Edges are empty: "named together" is not one of the graph's edge types.
+- **Same docs, same IDs.** Running the command twice on the same docs returns the same session ID, graph IDs and artifact IDs, and stores nothing new.
+- **Over MCP.** After a run, through the real stdio adapter:
+  - `graph_list` with the project finds the graphs.
+  - `context_for` on `docs-open` lists each open card's label, citing digest lines and `file <repo>@<path>`.
+  - `context_for` with words from a card's title gives that card (G9 drops question words under three letters, so a two-character ID such as `K2` alone matches nothing; `P2b` does).
+  - `graph_read` returns the packet.
+  - `session_read` of a cited line shows the section entry with its doc file and lines.
+- **Labels are data.** A card title holding a bidi override, a control character and an instruction-like sentence is still published. The packet and the digest have the control and format characters replaced by spaces, and the label survives otherwise unchanged as quoted data. `context_for` output has no raw control, format or bidi character.
+- **Output.** The command prints one JSON summary: project, session ID, graphs with party, ID and node count, and the number of artifacts, through `terminalJson`. `--dry-run` prints the same plan and sends nothing.
+- **Nothing changes in `src/`.** The ledger, its HTTP routes and its MCP tools stay as they are. The script uses only the existing routes `POST /api/artifacts`, `POST /api/import`, `GET /api/sessions/<id>` and `POST /api/graphs`, and is not in the published package.
+
+Clarifications (owner away; the recommended answer taken under the standing instruction, see ADR-23):
+
+- Q: Should the docs graph cite the docs directly, with a new graph shape that has a project and no session? → A: No. The ledger would need a new packet version, store paths and schema for one demo. A digest session keeps every graph rule (ADR-7a, 7b, 7c) as it is.
+- Q: One graph per card, or graphs of up to 100 cards? → A: Up to 100 cards per graph, open and done apart. `context_for` with a question already narrows to one card.
+- Q: Run automatically when the ledger starts, or when the docs change? → A: No. Imports stay explicit (AGENTS.md section 6): a person runs the command.
+- Q: Section nodes too? → A: No. Sections are cited as digest messages, so a card's briefing points at them, and the 100-node bound stays for cards.
