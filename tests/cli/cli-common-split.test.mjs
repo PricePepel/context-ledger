@@ -7,9 +7,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import * as common from '../src/cli/common.mjs';
+import * as common from '../../src/cli/common.mjs';
 
-const commonUrl = new URL('../src/cli/common.mjs', import.meta.url);
+const commonUrl = new URL('../../src/cli/common.mjs', import.meta.url);
 
 test('H20b: common.mjs exports the three shared helpers', () => {
   assert.deepEqual(Object.keys(common).sort(), ['openCurrentStore', 'plural', 'readSmallFile']);

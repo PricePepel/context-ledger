@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildProjectGraph, readDocs } from '../scripts/project-context.mjs';
-import { cardGroups, cardPackets, digestTranscript, maxCitations, parseArguments, publishProject, visibleLine } from '../scripts/project-ledger.mjs';
-import { openStore } from '../src/store.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { buildProjectGraph, readDocs } from '../../scripts/project-context.mjs';
+import { cardGroups, cardPackets, digestTranscript, maxCitations, parseArguments, publishProject, visibleLine } from '../../scripts/project-ledger.mjs';
+import { openStore } from '../../src/store.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(root, 'scripts', 'project-ledger.mjs');
 const repo = 'orbit-labs/adapter';
 const rlo = String.fromCodePoint(0x202e);

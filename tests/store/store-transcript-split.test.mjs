@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import * as store from '../src/store.mjs';
-import * as transcript from '../src/store/transcript.mjs';
+import * as store from '../../src/store.mjs';
+import * as transcript from '../../src/store/transcript.mjs';
 
 // The export names of src/store.mjs on main at dfd20e4, before the move.
 const storeExportsBefore = [
@@ -25,7 +25,7 @@ test('H20a: the transcript module exports the parser and its limits only', () =>
 });
 
 test('H20a: the transcript module does not import store.mjs and stays under the 400-line budget', () => {
-  const text = readFileSync(new URL('../src/store/transcript.mjs', import.meta.url), 'utf8');
+  const text = readFileSync(new URL('../../src/store/transcript.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /from\s+['"]\.\.\/store\.mjs['"]/u);
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
