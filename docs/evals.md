@@ -10002,3 +10002,31 @@ This card does not touch security, export or signing, so no human review is requ
 - `npx playwright test`: 74 passed, 1 skipped.
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+## R3 — Sync room choices and review events (defined 2026-11-30, before the code)
+
+After R1 and R2 two people each hold both graphs of a room, but each machine shows only the choices and review decisions made on it. R3 moves them: `ledger room push <room-id> --out <new-file> | --relay <url>` writes a room update, and `ledger room pull <file> | --from <code>` stores it on the other machine. Then a room agreed on two machines shows both parties' choices on both (ADR 12: replicate events, do not merge state). Decisions are ADR-21 in `docs/architecture.md` §17. Synthetic transcripts, parties and reviewer names only.
+
+### What is tested and the expected result
+
+- **End to end, both ways.** Ledgers A and B each hold the same two graphs. On A, party `ana` made graph GA and received graph GB (party `ben`) in a parcel; on B it is the other way round. Both open the room, so it has the same ID on both. Ana confirms a proposal in A's browser route and Ben confirms it in B's. Before sync, each machine shows the proposal `proposed`. After A pushes and B pulls, and B pushes and A pulls, the proposal is `agreed` on both, and each choice from the other machine is marked as synced.
+- **Since a cursor.** Every local choice goes into an append-only log with a sequence number, and review events already have one. An update carries what the receiver has stored from the sender (its acknowledgement); the next push from the sender starts after what the peer last acknowledged. A push with nothing acknowledged starts from the beginning, and `--full` always does. Pulling the same update twice, or two updates out of order, leaves the same state: a choice from one origin keeps its highest sequence number and an event is kept once by hash.
+- **No agent path confirms a proposal.** A pulled choice counts only for the party whose graph this ledger received in a parcel (its session holds received excerpts), never for the party whose graph was made here. So a crafted update cannot make a proposal agreed: the local party's confirm still comes only from the browser route. A room where both graphs, or neither, were received is refused by push and pull. A choice for the local party in an update is left out and counted.
+- **Synced data stays apart.** Pulled review events go into their own table, keyed by origin, and never into the local hash chain: `ledger reviews verify` gives the same head before and after a pull, and the graph's own reviews are unchanged. A room's view shows them per party as reviews from another machine.
+- **Disagreement is shown, not merged.** When a local choice and a synced one differ for the same party, the proposal's state is `disputed`, not agreed.
+- **What an update must be.** The format and version are fixed; the origin is a 32-character ledger ID other than this ledger's own; the room exists here and its graphs are the update's; every choice names a proposal of the room, its sender's party and `confirm` or `reject`; every review event has its own correct hash, a known decision, a reviewer and label that follow the review rules, and a session and party of one of the room's two graphs. A sequence number from one origin that comes back with a different event means that ledger's history changed, and the update is refused. Anything wrong refuses the whole update in fixed words, and nothing is stored.
+- **Secrets stay home.** A review event whose label or reviewer the secret scanner flags is left out of the push and counted. Its hash covers those fields, so it cannot be redacted.
+- **Transport.** `--out` writes a new file for its owner only (as `share` does). `--relay` seals the update with R2's code, unchanged; `pull --from` opens it and deletes the relay's copy only once it is stored. A parcel never stores as an update, and an update never stores as a parcel.
+- **Unchanged.** The ledger server still binds to loopback with the Host and Origin checks, and gains no route that writes synced data. R1 parcels and R2's relay are unchanged. Terminal output escapes control, format and bidi characters.
+
+### Acceptance for the code
+
+- `node scripts/check.mjs`, `npm run -s test:graph`, `node --test tests/*.test.mjs` pass, with the cases above in `tests/room-sync.test.mjs`.
+- Schema version 9; no new dependency.
+- A security-focused Codex review, and Ruslan's human review before merge (sharing between machines).
+
+Clarifications:
+- Q: Does a pulled choice count for the receiver's own party? → A: No (recommended, taken while the owner is away): only for the party whose graph was received, so agreement here always needs a person's confirm in this machine's browser.
+- Q: How does the sender know what the peer has? → A: Recommended: acknowledgements travel inside the peer's own updates; no back channel and no state that a lost push corrupts.
+- Q: Do synced review events change a graph's reviews or the local chain? → A: No (recommended): they are shown beside them, marked as from another machine.
+- Q: Sign the update with the P4a key? → A: Not in R3 (recommended): R1 parcels are not signed either, and R2's code authenticates whoever holds it. A signed parcel is a later card.
