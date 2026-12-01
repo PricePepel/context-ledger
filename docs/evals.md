@@ -8628,6 +8628,13 @@ Verdict: request changes, for 1 medium; 4 low findings; no high one. Codex check
 4. *(low)* A second pull prints the same line for a part already present as for a new download. To T1f.
 5. *(low)* On POSIX, `abspath` folds `..` in the library setting before a link is followed, so pull can use another folder than the path traverses to. To T1f.
 
+### T1d outcome (2026-12-01)
+
+Ruslan reviewed PR #140 and approved it ("Approve and merge"). It merged as 79b3736, with all 16 checks green on 6af79b6. He approved the three decisions the review left to him:
+1. **Missing weights move to T1e.** The build key is computed from file bytes, so it cannot see a checkpoint that omits a learned weight (round 15). The runner (T1e) refuses a model with missing or unexpected parameters before it serves a route.
+2. **The narrowed threat model.** From round 12, a race that needs another process running as the same user to change files while the load runs does not block; static layouts and malicious downloads stay in scope. The defences from rounds 4 to 11 stay.
+3. **The two settings are exclusive.** `LATENT_MAPPER` and `LATENT_HUB` set together are refused on every system before the checkpoint is opened (round 14).
+
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 
 Card D4b. The D4 scorer (`demo/roaster.mjs`) reads a generated page as text. D4's Codex review round 12 left three findings open under the stop rule (see "Stop rule" in the D4 section): four synthetic pages the scorer misreads. None occurs in the 25 saved sites. Rounds 3 to 11 found more of the same kind and fixed them all in D4.
