@@ -14,6 +14,12 @@ Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchang
 
 Next owner: branches that edit a runtime test (T1b) merge main as usual; git follows the renames. A new test goes in the folder of the package it tests; a test that needs CUDA goes in `runtime/tests/gpu/` and skips without it. Two comments outside `runtime/` still name the old path `runtime/tests/test_rule_conformance.py`: the `about` string in `rules/latent-conformance.json` and a comment in `tests/latent-rules.test.mjs`; H22 left them because its brief limits it to `runtime/`, its board row and the two docs logs; Backlog card H22b fixes them, with the two layout-test lows from review round 2.
 
+## Current checkpoint — H18 structure guards (2026-11-30)
+
+Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`). (The `src/lib/` import rule moved to Backlog card H18b, to be built with H20 on Node's resolve hooks.) The 70 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.
+
+Next owner (H19, H20): when you move a listed file, rename its key in `scripts/file-size-baseline.json` in the same commit (for `run.py` or `report.py`, whose names two listed files share, also rename it in `tests/fixtures/file-size-pinned.json`); new files from a split must be 400 lines or fewer. When a listed file drops to 400 or fewer, remove its entry. H19 marks the slow test files.
+
 ## Current checkpoint — H20 first wave and H24 (2026-11-30)
 
 Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
@@ -26,6 +32,8 @@ Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed
 Each move is pure: no logic changes, the old file imports the moved code and re-exports any public name by name, and the test counts match before and after. Card H21 (SpaceX session) removes the re-exports later.
 
 Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
+
+
 
 ## Current checkpoint: K2 project graph in the ledger (2026-11-30)
 
