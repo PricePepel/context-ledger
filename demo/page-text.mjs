@@ -1,6 +1,7 @@
 // Card D4 (split out by D4b): how the D4 scorer reads a generated page. It takes out hidden
 // elements and comments and folds the visible text, CSS and colour attributes to lower case,
 // with block breaks marked "|" and heading starts "§". demo/roaster.mjs scores what it returns.
+// Moved unchanged from roaster.mjs; fold, anyTag and attributesOf are now exported for it.
 
 export const fold = text => text.toLowerCase().replace(/\s+/gu, ' ');
 

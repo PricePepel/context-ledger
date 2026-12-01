@@ -221,36 +221,41 @@ function monthlyClub(text) {
 // ("7:00–15:00", "closes at 3pm"), or in a block about hours or days ("Mon 7am 3pm"). "Pick up
 // orders at 3pm" is not when the café closes.
 const hoursWords = /\b(open|opens|opening|hours|close|closes|closing|daily|weekdays?|weekends?|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)s?\b/u;
+// Words that end a range after a dash, as a time would ("3pm – midnight", "Fri 3pm – Sat 2am").
+const rangeEnd = String.raw`(noon|midnight|late|close|closing|sunrise|sunset|until|till|mon|tue|wed|thu|fri|sat|sun)`;
 const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(match => {
   const lead = p.text.slice(Math.max(0, match.index - 25), match.index);
   const blockStart = p.text.lastIndexOf('|', match.index) + 1;
   const blockEnd = p.text.indexOf('|', match.index);
   const block = p.text.slice(blockStart, blockEnd < 0 ? undefined : blockEnd);
   const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 12);
-  // The start of a range ("3pm to 9pm", "3pm–9pm", "open 3pm") is an opening time, not a closing
-  // one. A dash followed by words starts a note ("close at 3pm — last orders at 2:45").
-  if (/^\s*(\p{Pd}\s*\d|to\b|until\b|till\b|through\b)/u.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
+  // The start of a range ("3pm to 9pm", "3pm–9pm", "3pm – late", "open 3pm") is an opening time,
+  // not a closing one. A dash followed by other words starts a note ("close at 3pm — last orders").
+  if (new RegExp(String.raw`^\s*(\p{Pd}\s*(\d|${rangeEnd})|to\b|until\b|till\b|through\b)`, 'u').test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
 });
 // Closed on Tuesdays, but not "Tuesday we are never closed", "not closed on Tuesdays", or a
 // closure on another day next to "open Tuesday" ("Closed Monday, open Tuesday", "Open Tuesday,
-// closed Monday"). D4b: a Tuesday followed by its own times is open ("Closed Monday, Tuesday
-// 7am–3pm"); a comma between Tuesday and "closed" ends the closure only when other words or
-// times stand between them ("Tuesday 7am–3pm, closed Monday"), not day names ("Tuesday, closed",
-// "Tuesday and Wednesday, closed"), and only when Tuesday is not "open Tuesday" and "closed" is
-// not another day's ("Tuesday, closed Monday").
+// closed Monday"). D4b, in a list after another day's closure, a Tuesday followed by its own
+// times is open ("Closed Monday, Tuesday 7am–3pm"; not a date, "Tuesday 15 March"). A comma
+// between Tuesday and "closed" counts only in a clause that Tuesday opens, with day names alone
+// before the comma and nothing after "closed" ("Tuesday, closed.", "Tuesday and Wednesday,
+// closed"); not "Tuesday 7am–3pm, closed Monday", "Open Wednesday and Tuesday, Monday closed"
+// or "Tuesday, closed on holidays".
 const dayName = String.raw`(mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(day)?s?\b`;
-const dayList = new RegExp(String.raw`^(\s|[,;:&\p{Pd}]|and\b|${dayName})*$`, 'u');
+const dayList = new RegExp(String.raw`^(\s|[&\p{Pd}]|and\b|${dayName})*[,;:]\s*$`, 'u');
+const timeOfDay = String.raw`(\d{1,2}(:\d{2})?\s?(am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight)`;
+const ownTimes = new RegExp(String.raw`^\s*[:\p{Pd}]?\s*(open\b|from\b|${timeOfDay})`, 'u');
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
   .some(({ 0: found, index }) => {
     if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;
     if (/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))) return false;
     const end = index + found.length;
-    if (found.startsWith('closed')) return !/^\s*:?\s*(\d|from\b)/u.test(p.text.slice(end, end + 12));
+    if (found.startsWith('closed')) return !(/[,;]/u.test(found) && ownTimes.test(p.text.slice(end, end + 16)));
     const between = found.replace(new RegExp(`^${day}`, 'u'), '').replace(/closed$/u, '');
     if (!/[,;]/u.test(between)) return true;
-    return dayList.test(between) && !/\bopens?(\s+on)?\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))
-      && !new RegExp(String.raw`^\s*(on\s+)?${dayName}`, 'u').test(p.text.slice(end, end + 16));
+    const clause = p.text.slice(0, index).split(/[.|!?]/u).pop();
+    return dayList.test(between) && /^\s*(§\s*)?$/u.test(clause) && /^\s*([.|!?;,]|$)/u.test(p.text.slice(end, end + 4));
   });
 
 /** The client's final word: 15 requirements, each a test on the page. */

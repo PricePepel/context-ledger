@@ -23,6 +23,9 @@ test('D4b: a dash after a closing time starts a note unless a time follows it', 
   // Still the start of a range: 3pm opens it.
   assert.equal(meets(closes, '<p>Live music 3pm – 9pm.</p>'), false);
   assert.equal(meets(closes, '<p>Open 3pm-9pm daily.</p>'), false);
+  // Review round 1: words that end a range keep 3pm an opening time.
+  for (const hours of ['Hours: 3pm – midnight', 'Hours: 3pm – late', 'Happy hour 3pm — close', 'Hours: Fri 3pm – Sat 2am',
+    'Hours: 3pm — until late', 'Bar hours: 3pm – sunrise']) assert.equal(meets(closes, `<p>${hours}</p>`), false, hours);
 });
 
 test('D4b: Tuesday followed by its own hours is open, even after another day\'s closure', () => {
@@ -32,6 +35,13 @@ test('D4b: Tuesday followed by its own hours is open, even after another day\'s 
   // A list of closed days still closes Tuesday.
   assert.equal(meets(tuesday, '<p>Closed Monday, Tuesday.</p>'), true);
   assert.equal(meets(tuesday, '<p>Closed on Tuesdays.</p>'), true);
+  // Review round 1: times of day, not any digit; and only after another day's closure.
+  for (const open of ['Closed Monday, Tuesday noon–3', 'Closed Monday, Tuesday – 7am-3pm', 'Closed Monday, Tuesday open 7-3']) {
+    assert.equal(meets(tuesday, `<p>${open}.</p>`), false, open);
+  }
+  for (const closed of ['Closed Monday, Tuesday 15 March', 'Closed Tuesday 24 December', 'Closed Tuesday 7am–3pm for a private event']) {
+    assert.equal(meets(tuesday, `<p>${closed}.</p>`), true, closed);
+  }
 });
 
 test('D4b: "Tuesday, closed." is a closure; a comma after Tuesday\'s hours is not', () => {
@@ -44,4 +54,11 @@ test('D4b: "Tuesday, closed." is a closure; a comma after Tuesday\'s hours is no
   // "Closed" names another day, or Tuesday is the open one.
   assert.equal(meets(tuesday, '<p>Tuesday, closed Monday.</p>'), false);
   assert.equal(meets(tuesday, '<p>Open Tuesday, closed Monday.</p>'), false);
+  // Review round 1: Tuesday must open the clause, and "closed" must end it.
+  for (const notClosed of ['Open Wednesday and Tuesday, Monday closed', 'Open Thursday, Tuesday, Monday closed',
+    'We are open Wednesday to Saturday and Tuesday, Sunday closed', 'Wednesday, Tuesday, Monday closed',
+    'Tuesday, Monday closed', 'Tuesday, closed on holidays only', 'Tuesday, closed for holidays']) {
+    assert.equal(meets(tuesday, `<p>${notClosed}.</p>`), false, notClosed);
+  }
+  assert.equal(meets(tuesday, '<h2>Hours</h2><p>Tuesday, closed</p>'), true);
 });

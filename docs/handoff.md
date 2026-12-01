@@ -8,6 +8,10 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — D4b scorer edge cases (2026-11-30)
+
+D4b fixes the four synthetic pages that D4 review round 12 left open in the website-demo scorer: a bracketed one-time fee before the monthly $18, a dash that starts a note after a closing time, Tuesday's own hours after another day's closure, and "Tuesday, closed.". The page-reading half of `demo/roaster.mjs` moved unchanged to `demo/page-text.mjs`, so `roaster.mjs` is back under H18's 400-line budget. Tests: `tests/roaster-d4b.test.mjs`. The 25 saved sites (outside Git, in the `context-ledger-web` checkout's `demo/out/website`) rescore identically. Next owner: a lasting fix would score the rendered page in a headless browser, which needs an ADR for a runtime dependency; it is not on the board yet.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
