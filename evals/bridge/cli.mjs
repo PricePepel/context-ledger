@@ -110,9 +110,14 @@ export function failure(parsed, res) {
   let infra = null;
   if (res.timedOut) infra = 'timeout';
   else if (limit) infra = `infra: ${limit.trim().slice(0, 200)}`;
-  else if (!parsed.ok) {
-    const why = `${parsed.error ?? 'failed'} ${res.stderr ?? ''}`;
+  else if (!parsed.ok || res.code !== 0 || !String(parsed.reply ?? '').trim()) {
+    // A completed envelope is not enough: the process must exit 0 and leave a reply.
+    const why = `${parsed.error ?? (String(parsed.reply ?? '').trim() ? 'failed' : 'empty reply')} ${res.stderr ?? ''}`;
     infra = /limit|rate|quota|network|connect/i.test(why) ? `infra: ${why.slice(0, 200)}` : `failed: exit ${res.code}: ${why.slice(-200)}`;
   }
   return { ok: parsed.ok && !infra, ms: res.ms, infra: infra && terminalLine(infra) };
 }
+
+/** Whether an infrastructure failure is a subscription or quota limit: every later call would fail too. */
+export const isLimit = infra => Boolean(infra) && (LIMIT_REPLY.test(String(infra).replace(/^infra: /u, '')) ||
+  /usage limit|rate limit|quota|credits|you[’']ve hit your/iu.test(String(infra)));

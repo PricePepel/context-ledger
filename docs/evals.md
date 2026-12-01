@@ -10001,6 +10001,20 @@ Fable wrote each memory from the whole log, and Astra answered the checklist. Te
 
 **Regrading.** Every saved v2 row (148) was regraded with the fixed grader, and no score changed, so the reported numbers stand.
 
+**Codex round 2, over the round-1 fixes.**
+
+| Severity | Finding | Fix |
+| --- | --- | --- |
+| High | A Claude `{}`, a Codex completed turn with no message, and a non-zero exit with parseable output still passed. | `failure()` also requires exit code 0 and a non-blank reply. |
+| Medium | A failed call that was billed counted nothing. A memory saved before its row was written was never charged after an interruption. | A failed call that reports usage is charged. The building row carries `builtMemory`, and on resume `pilot2` charges every saved memory no row carries. |
+| Medium | A junction or link under the benchmark folder could still redirect writes. Raw `--receivers` and `--arms` values were printed, and `regrade2` errors were not escaped. | The path checks follow real paths (`insideBench`), including the default files. `--receivers` and `--arms` must be known names. `regrade2` catches and escapes its errors. |
+| Medium | "You've hit your 5-hour limit" missed v1's stop rule and was retried. | One `isLimit()` in `cli.mjs` decides limits for both runners, and v1 no longer retries a limit. |
+| Medium | The round-1 reason grader failed correct explanations ("Riobrior compliance rules prevented the move"). | A reason answer is right when it names exactly one candidate, names no other, and has no negation. |
+| Low | 19 valid records failed while 20 duplicates passed. | The check counts distinct records with an entity, an attribute and a value. |
+| Low | Several round-1 tests went around the entry points. | The tests now go through `call()` with fake failing CLIs, `pilot2` and `pilot` with resumes and caps, real context IDs for futility, and a real junction for the path checks. |
+
+**Regrading again.** The 148 saved v2 rows still give the same scores.
+
 ### X1 exploratory: an open model keeping the memory (2026-11-30, not under the pass rule)
 
 **Question:** can a small open model hold the shared memory, in its KV cache or behind an L5 mapper, and answer for a closed model?

@@ -26,13 +26,18 @@ function asInteger(value) {
   return /^\d+$/u.test(text) ? Number(text) : undefined;
 }
 
-// Words a reason answer may add around the candidate's name ("the Riobrior compliance rules").
-const REASON_FILLER = new Set(['the', 'a', 'an', 'compliance', 'rule', 'rules', 'because', 'of', 'due', 'to', 'reason', 'is', 'are']);
+// A reason answer that negates is not an answer: "not Riobrior", "Riobrior did not apply".
+const NEGATION = new Set(['not', 'no', 'never', 'nor', 'neither', 'without', 'isn', 'wasn', 'aren', 'weren', 'didn', 'doesn', 'don', 't']);
 
-/** The candidate a reason answer names, or null: its words without filler must be exactly one candidate's. */
+/**
+ * The candidate a reason answer names, or null: exactly one candidate's words appear, no other
+ * candidate's do, and nothing negates it. "Riobrior compliance rules prevented the move" names Riobrior.
+ */
 function namedReason(value, candidates) {
-  const words = tokens(value).filter(t => !REASON_FILLER.has(t)).join(' ');
-  const named = candidates.filter(c => tokens(c).filter(t => !REASON_FILLER.has(t)).join(' ') === words);
+  const words = tokens(value);
+  if (words.some(t => NEGATION.has(t))) return null;
+  const present = new Set(words);
+  const named = candidates.filter(c => tokens(c).every(t => present.has(t)));
   return named.length === 1 ? named[0] : null;
 }
 

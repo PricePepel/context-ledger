@@ -3,7 +3,7 @@
 // memory is stored per context and reused by every receiver arm. A receiver sees the
 // index (entities and their attributes, no values), asks queries, and gets the best
 // matching records. Every access is text: this is a shared notebook, not a latent link.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { jsonLine } from './safe.mjs';
 import { bm25 } from './select.mjs';
@@ -66,20 +66,40 @@ export function searchMemory(records, queries, limit = 40) {
   return [...keep].sort((a, b) => a - b).map(i => texts[i]);
 }
 
-/** Fewer records than this is a failed build (an error, a refusal, a cut-off reply), not a memory. */
+/** Fewer distinct usable records than this is a failed build (an error, a refusal, a cut-off reply). */
 export const MIN_RECORDS = 20;
+
+/** Distinct records with an entity, an attribute and a value. */
+export function usableRecords(records) {
+  if (!Array.isArray(records)) return 0;
+  const keys = records.filter(r => r && r.entity && r.attribute && r.value !== undefined && r.value !== null && r.value !== '')
+    .map(r => JSON.stringify([r.entity, r.attribute, r.value, r.scope ?? null, r.status ?? null]));
+  return new Set(keys).size;
+}
+
+export const memoryKey = (writer, contextId) => `${writer}-${contextId}`;
 
 /** The stored memory of one context by one writer, or null; a stored memory too small to be one is ignored. */
 export function loadMemory(dir, writer, contextId) {
-  const path = join(dir, 'memory', `${writer}-${contextId}.json`);
+  const path = join(dir, 'memory', `${memoryKey(writer, contextId)}.json`);
   if (!existsSync(path)) return null;
   const memory = JSON.parse(readFileSync(path, 'utf8'));
-  return Array.isArray(memory?.records) && memory.records.length >= MIN_RECORDS ? memory : null;
+  return usableRecords(memory?.records) >= MIN_RECORDS ? memory : null;
+}
+
+/** Every stored memory in a folder, with its key and build cost (for the spend cap on resume). */
+export function savedMemories(dir) {
+  const folder = join(dir, 'memory');
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).filter(f => f.endsWith('.json')).map(f => {
+    const memory = JSON.parse(readFileSync(join(folder, f), 'utf8'));
+    return { key: f.slice(0, -'.json'.length), buildCost: memory.buildCost ?? 0 };
+  });
 }
 
 export function saveMemory(dir, writer, contextId, memory) {
-  if (!Array.isArray(memory?.records) || memory.records.length < MIN_RECORDS) {
-    throw new Error(`refusing to save a memory of ${memory?.records?.length ?? 0} records`);
+  if (usableRecords(memory?.records) < MIN_RECORDS) {
+    throw new Error(`refusing to save a memory of ${usableRecords(memory?.records)} usable records`);
   }
   mkdirSync(join(dir, 'memory'), { recursive: true });
   writeFileSync(join(dir, 'memory', `${writer}-${contextId}.json`), jsonLine(memory));

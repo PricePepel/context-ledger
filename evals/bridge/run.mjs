@@ -11,10 +11,10 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { call } from './cli.mjs';
+import { call, isLimit } from './cli.mjs';
 import { ESCALATE, gradeReply } from './grade.mjs';
 import { makeContext, plan, renderAs, renderLog, rng } from './items.mjs';
-import { benchDir, jsonLine, terminalJson, terminalLine } from './safe.mjs';
+import { benchDir, insideBench, jsonLine, terminalJson, terminalLine } from './safe.mjs';
 import { select } from './select.mjs';
 import { gates, modelledCost, pairedInterval, verdict } from './stats.mjs';
 
@@ -24,7 +24,7 @@ const BUDGET = 0.10;
 const ARMS = ['full', 'goal', 'oracle', 'cascade'];
 const NONE_CONTEXTS = 6;            // per receiver: the no-context floor
 const FUTILITY_AFTER = 10;          // contexts per receiver before the futility look
-export const USAGE_LIMIT = /usage limit|rate limit|quota|credits/i;
+export const USAGE_LIMIT = /usage limit|rate limit|quota|credits|you[’']ve hit your/iu;  // see isLimit in cli.mjs
 
 export const SYSTEM = 'You are the receiving agent in a hand-off between two AI agents. Answer only from the shared ' +
   'context in the message. Do not use outside knowledge and do not run any command or tool. Reply with exactly one ' +
@@ -135,7 +135,7 @@ export async function pilot(options) {
       row.chargedUsd = state.spent - before;
       appendFileSync(path, jsonLine(row) + '\n');
       // A usage limit fails every later call too: stop instead of recording them all.
-      if (row.infra && USAGE_LIMIT.test(row.infra)) {
+      if (isLimit(row.infra)) {
         throw new Error(`${item.receiver} hit its usage limit; resume later with the same command. ${row.infra}`);
       }
       console.log(terminalLine(`${item.receiver} ${context.id} ${arm} acc=${row.accuracy?.toFixed(2) ?? '-'} $${row.cost?.toFixed(4) ?? '-'} ${row.ms}ms${row.infra ? ' INFRA ' + row.infra : ''} total≈$${state.spent.toFixed(2)}`));
@@ -169,7 +169,7 @@ async function runArm(receiver, context, arm, base, options, state) {
   const text = message(context, arm === 'cascade' ? 'oracle' : arm);
   let attempt = 0;
   let first;
-  do { first = await callCounted(receiver, system, text, options, state); attempt += 1; } while (first.infra && attempt < 3);
+  do { first = await callCounted(receiver, system, text, options, state); attempt += 1; } while (first.infra && !isLimit(first.infra) && attempt < 3);
   const row = { receiver, context: context.id, seed: context.seed, tokens: context.tokens, arm, payloadChars: text.length };
   if (first.infra) return { ...row, infra: first.infra, ms: first.ms, grossUsd: first.cliCostUsd ?? 0 };
   let graded = gradeReply(context, first.reply);
@@ -178,7 +178,7 @@ async function runArm(receiver, context, arm, base, options, state) {
   if (arm === 'cascade' && escalated.length) {
     let second;
     attempt = 0;
-    do { second = await callCounted(receiver, SYSTEM, message(context, 'full'), options, state); attempt += 1; } while (second.infra && attempt < 3);
+    do { second = await callCounted(receiver, SYSTEM, message(context, 'full'), options, state); attempt += 1; } while (second.infra && !isLimit(second.infra) && attempt < 3);
     if (second.infra) return { ...row, infra: second.infra, ms: first.ms + second.ms };
     calls = [first, second];
     graded = gradeReply(context, second.reply);
@@ -204,7 +204,7 @@ export function report(dir) {
   const rows = all.filter(r => !r.infra || !succeeded.has(`${r.context}|${r.arm}`));
   const counted = rows.filter(r => !r.infra);
   // Usage-limit stops are the provider's quota, not a fault of the arm: reported, not gated.
-  const failures = rows.filter(r => r.infra && !USAGE_LIMIT.test(r.infra)).map(r => ({ arm: r.arm, receiver: r.receiver }));
+  const failures = rows.filter(r => r.infra && !isLimit(r.infra)).map(r => ({ arm: r.arm, receiver: r.receiver }));
   const out = { rows: rows.length, gates: gates(counted, failures), pooled: {}, byReceiver: {} };
   for (const arm of ['goal', 'oracle', 'cascade']) {
     out.pooled[arm] = verdict(counted, arm);
@@ -233,6 +233,7 @@ async function main() {
   const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   // Real model replies stay in the Git-ignored benchmark folder; only a fake-CLI run may write elsewhere.
   const dir = flag('--fake-cli') ? (value('--dir') ?? DIR) : benchDir(value('--dir'), DIR);
+  if (!flag('--fake-cli')) for (const name of ['bridge-rows.jsonl', 'bridge-baseline.json']) insideBench(join(dir, name), DIR);
   const options = { dir, dryRun: flag('--dry-run'), limit: value('--limit') ? Number(value('--limit')) : undefined,
     maxUsd: Number(value('--max-usd') ?? 75), receivers: value('--receivers')?.split(','), cli: undefined };
   if (flag('--fake-cli')) {

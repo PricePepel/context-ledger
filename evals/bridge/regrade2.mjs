@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gradeReply2 } from './grade2.mjs';
 import { makeContext2 } from './items2.mjs';
 import { DIR } from './run.mjs';
-import { benchFile, jsonLine } from './safe.mjs';
+import { benchFile, insideBench, jsonLine, terminalJson, terminalLine } from './safe.mjs';
 
 export function regrade(path) {
   const rows = readFileSync(path, 'utf8').trim().split('\n').map(l => JSON.parse(l));
@@ -23,6 +23,11 @@ export function regrade(path) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  // The CLI rewrites only a rows file inside the benchmark folder.
-  console.log(regrade(join(DIR, benchFile(process.argv[2] ?? 'bridge2-rows.jsonl'))));
+  // The CLI rewrites only a rows file inside the benchmark folder, links and junctions followed.
+  try {
+    console.log(terminalJson(regrade(insideBench(join(DIR, benchFile(process.argv[2] ?? 'bridge2-rows.jsonl')), DIR))));
+  } catch (error) {
+    console.error(terminalLine(String(error.message)));
+    process.exitCode = 1;
+  }
 }

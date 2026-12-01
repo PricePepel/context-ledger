@@ -10,13 +10,13 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LIMIT_REPLY, call } from './cli.mjs';
+import { LIMIT_REPLY, call, isLimit } from './cli.mjs';
 import { parseReply } from './grade.mjs';
 import { FORMAT_HELP, gradeReply2 } from './grade2.mjs';
 import { DEV_SEEDS, TEST_SEED_BASE, makeContext2, renderLog2 } from './items2.mjs';
-import { MIN_RECORDS, WRITER_SYSTEM, loadMemory, memoryIndex, parseMemory, renderRecord, saveMemory, searchMemory } from './memory.mjs';
-import { benchDir, benchFile, jsonLine, terminalJson, terminalLine } from './safe.mjs';
-import { DIR, USAGE_LIMIT } from './run.mjs';
+import { MIN_RECORDS, WRITER_SYSTEM, loadMemory, memoryIndex, memoryKey, parseMemory, renderRecord, saveMemory, savedMemories, searchMemory, usableRecords } from './memory.mjs';
+import { benchDir, benchFile, insideBench, jsonLine, terminalJson, terminalLine } from './safe.mjs';
+import { DIR } from './run.mjs';
 import { select } from './select.mjs';
 import { modelledCost, pairedInterval } from './stats.mjs';
 
@@ -55,7 +55,7 @@ export async function smoke(options) {
         const row = { receiver, context: context.id, seed, tokens, arm, payloadChars: text.length, ms: result.ms };
         if (result.infra) {
           appendFileSync(path, jsonLine({ ...row, infra: result.infra }) + '\n');
-          if (USAGE_LIMIT.test(result.infra)) throw new Error(`${receiver} hit its usage limit: ${result.infra}`);
+          if (isLimit(result.infra)) throw new Error(`${receiver} hit its usage limit: ${result.infra}`);
           continue;
         }
         const g = gradeReply2(context, result.reply);
@@ -114,10 +114,10 @@ export function queriesOf(reply) {
 async function buildMemory(sender, context, base, options) {
   const result = await call(sender, { system: WRITER_SYSTEM, message: `Work log:\n${renderLog2(context)}\n`,
     maxUsd: cap(renderLog2(context)) + 1, cli: options.cli });
-  if (result.infra) return { infra: result.infra };
+  if (result.infra) return { infra: result.infra, charged: result.input > 0 ? costOf(sender, result, base).cost : 0 };
   const built = costOf(sender, result, base);
   const records = parseMemory(result.reply);
-  if (records.length < MIN_RECORDS) return { infra: `failed: memory build gave ${records.length} records`, charged: built.cost };
+  if (usableRecords(records) < MIN_RECORDS) return { infra: `failed: memory build gave ${usableRecords(records)} usable records`, charged: built.cost };
   const memory = { records, rawLines: result.reply.split('\n').length, buildCost: built.cost, buildMs: result.ms,
     buildOutput: built.output };
   saveMemory(options.dir, sender, context.id, memory);
@@ -132,7 +132,8 @@ export async function runArm2(receiver, context, arm, base, options, sender) {
   const calls = [];
   const once = async (who, system, text) => {
     const result = await call(who, { system, message: text, maxUsd: cap(text), cli: options.cli });
-    calls.push({ who, ...result, ...(result.infra ? {} : costOf(who, result, base)) });
+    // A failed call that reports usage was billed: it counts toward charged.
+    calls.push({ who, ...result, ...(result.infra && !(result.input > 0) ? {} : costOf(who, result, base)) });
     return result;
   };
   // Everything this arm was billed, failed calls and a memory build included: the spend cap counts it.
@@ -163,9 +164,10 @@ export async function runArm2(receiver, context, arm, base, options, sender) {
     }
     const pending = options.building.has(key) ? await options.building.get(key) : null;
     if (mine) buildCharge = pending?.buildCost ?? pending?.charged ?? 0;
+    if (mine && !pending?.infra) extra.builtMemory = memoryKey(sender, context.id);
     if (pending?.infra) { options.building.delete(key); return stop(pending.infra); }
     const memory = loadMemory(options.dir, sender, context.id);
-    extra = { sender, records: memory.records.length, buildCost: memory.buildCost, buildMs: memory.buildMs };
+    Object.assign(extra, { sender, records: memory.records.length, buildCost: memory.buildCost, buildMs: memory.buildMs });
     if (arm === 'memory-all') {
       shared = memory.records.map((r, i) => renderRecord(r, i)).join('\n');
       label = 'shared project memory, every record';
@@ -213,8 +215,12 @@ export async function pilot2(options) {
   const path = join(options.dir, 'bridge2-test-rows.jsonl');
   // A limit notice that was once graded as an answer is not done either: it runs again.
   const done = new Set(countedRows(load(path)).map(r => `${r.receiver}|${r.context}|${r.arm}`));
-  // Rows written before `charged` existed count their per-hand-off cost.
-  let spent = load(path).reduce((s, r) => s + (r.charged ?? r.cost ?? 0), 0);
+  // Rows written before `charged` existed count their per-hand-off cost. A memory whose build no row
+  // carries (an interrupted run, or rows from before `builtMemory`) is charged here, once.
+  const prior = load(path);
+  const carried = new Set(prior.map(r => r.builtMemory).filter(Boolean));
+  let spent = prior.reduce((s, r) => s + (r.charged ?? r.cost ?? 0), 0) +
+    savedMemories(options.dir).filter(m => !carried.has(m.key)).reduce((s, m) => s + (m.buildCost ?? 0), 0);
   let stopped = null;
   const tasks = [];
   for (const receiver of options.receivers) {
@@ -233,7 +239,7 @@ export async function pilot2(options) {
           spent += row.charged ?? row.cost ?? 0;
           appendFileSync(path, jsonLine(row) + '\n');
           console.log(terminalLine(`${receiver} ${context.id} ${arm} ${row.infra ? 'INFRA ' + row.infra.slice(0, 80) : `acc=${row.accuracy.toFixed(2)} $${row.cost.toFixed(3)} ${row.ms}ms`} total=$${spent.toFixed(2)}`));
-          if (row.infra && (LIMIT_REPLY.test(row.infra.replace(/^infra: /, '')) || /usage limit/i.test(row.infra))) stopped = row.infra;
+          if (isLimit(row.infra)) stopped = row.infra;
         });
       }
     }
@@ -282,23 +288,38 @@ export function report2(dir, file = 'bridge2-rows.jsonl') {
   return out;
 }
 
+const RECEIVERS = ['fable', 'astra'];
+const ARMS2 = ['full', 'pull', 'packet', 'memory', 'memory-all', 'oracle', 'lexical', 'none'];
+
+/** A comma list from the command line, every item one of `allowed`; undefined when absent. */
+export function listArg(text, allowed, flag) {
+  if (text === undefined) return undefined;
+  const items = String(text).split(',');
+  const bad = items.find(item => !allowed.includes(item));
+  if (bad !== undefined) throw new Error(`${flag}: unknown value ${terminalLine(bad)} (allowed: ${allowed.join(', ')})`);
+  return items;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const dir = benchDir(value('--dir'), DIR);
   mkdirSync(dir, { recursive: true });
+  // Every file the run writes must stay inside the benchmark folder, links and junctions followed.
+  for (const name of ['bridge2-rows.jsonl', 'bridge2-test-rows.jsonl', 'memory']) insideBench(join(dir, name), DIR);
+  const receivers = listArg(value('--receivers'), RECEIVERS, '--receivers');
+  const arms = listArg(value('--arms'), ARMS2, '--arms');
   if (args.includes('--report')) { console.log(terminalJson(report2(dir, benchFile(value('--file') ?? 'bridge2-rows.jsonl')))); return; }
   if (args.includes('--pilot')) {
-    const r = await pilot2({ dir, dryRun: args.includes('--dry-run'), receivers: (value('--receivers') ?? 'fable,astra').split(','),
-      arms: (value('--arms') ?? 'full,pull,packet,oracle,none').split(','), contexts: Number(value('--contexts') ?? 30),
+    const r = await pilot2({ dir, dryRun: args.includes('--dry-run'), receivers: receivers ?? RECEIVERS,
+      arms: arms ?? ['full', 'pull', 'packet', 'oracle', 'none'], contexts: Number(value('--contexts') ?? 30),
       tokens: Number(value('--tokens') ?? 48000), parallel: Number(value('--parallel') ?? 8), maxUsd: Number(value('--max-usd') ?? 130) });
     console.log(terminalJson(r));
     return;
   }
   if (args.includes('--smoke')) {
     const plan = value('--plan')?.split(',').map(p => p.split(':').map(Number));
-    await smoke({ dir, dryRun: args.includes('--dry-run'), receivers: value('--receivers')?.split(','),
-      arms: value('--arms')?.split(','), plan });
+    await smoke({ dir, dryRun: args.includes('--dry-run'), receivers, arms, plan });
     return;
   }
   throw new Error('Use --smoke or --report.');
