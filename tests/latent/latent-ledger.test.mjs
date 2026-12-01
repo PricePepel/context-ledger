@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
-const root = fileURLToPath(new URL('../evals/latent/fixture', import.meta.url));
+const root = fileURLToPath(new URL('../../evals/latent/fixture', import.meta.url));
 
 async function startLedger(env) {
   const child = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: '0', ...env }, stdio: ['ignore', 'pipe', 'inherit'] });

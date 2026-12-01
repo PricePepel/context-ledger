@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // H5: a probe set that pins what src/server.mjs answers for every route, wrong
 // methods, unknown paths, static files, foreign Host and Origin, the decisions
@@ -16,7 +16,7 @@ import { bearer, ledgerToken } from './ledger-auth.mjs';
 // Set ROUTES_PROBE_OUT to a file path to also write every probe's full response.
 // P1e: the probes send the server's access token (read from the file next to its
 // database); a block at the end pins the 401 that every guarded probe gets without it.
-const fixtureRoot = fileURLToPath(new URL('../evals/latent/fixture', import.meta.url));
+const fixtureRoot = fileURLToPath(new URL('../../evals/latent/fixture', import.meta.url));
 const securityHeaders = {
   'cache-control': 'no-store',
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -364,7 +364,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
   process.stdout.write('ok\\n');
 });
-await import(${JSON.stringify(new URL('../src/server.mjs', import.meta.url).href)});
+await import(${JSON.stringify(new URL('../../src/server.mjs', import.meta.url).href)});
 `;
 
 test('LATENT_URL and LATENT_ROOT are read on each request, and unexpected errors are a plain 500', async t => {

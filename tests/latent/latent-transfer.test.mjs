@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-const { latentTransfer } = await import('../src/latent.mjs');
-const { InputError } = await import('../src/errors.mjs');
+const { latentTransfer } = await import('../../src/latent.mjs');
+const { InputError } = await import('../../src/errors.mjs');
 
 const sender = 'Qwen/Qwen2.5-0.5B-Instruct';
 const receiver = 'HuggingFaceTB/SmolLM2-360M-Instruct';

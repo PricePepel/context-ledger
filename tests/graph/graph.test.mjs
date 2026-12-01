@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GraphInputError, validateGraph } from '../src/graph.mjs';
+import { GraphInputError, validateGraph } from '../../src/graph.mjs';
 
 function packet() {
   return {

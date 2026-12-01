@@ -1,8 +1,8 @@
 // Card D4: the website demo's client chat and scorer.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openStore } from '../src/store.mjs';
-import { forbidden, htmlOf, requirements, roasterTranscript, scoreSite, stale } from '../demo/roaster.mjs';
+import { openStore } from '../../src/store.mjs';
+import { forbidden, htmlOf, requirements, roasterTranscript, scoreSite, stale } from '../../demo/roaster.mjs';
 
 const good = `<!doctype html><html><head><style>
   :root { --brand: #C65D3B; } h1, h2 { font-family: 'Fraunces', serif; }

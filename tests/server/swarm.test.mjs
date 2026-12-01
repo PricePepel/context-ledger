@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { baselineSeed, createSwarm, defaultSwarmUrl, median, metricsView, parseMetrics, swarmSeed, swarmSetting, swarmUrls } from '../src/swarm.mjs';
-import { causes, combine, incidents, isCorrect, isVerified, parseAnswer, systemPrompt } from '../src/swarm-task.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { baselineSeed, createSwarm, defaultSwarmUrl, median, metricsView, parseMetrics, swarmSeed, swarmSetting, swarmUrls } from '../../src/swarm.mjs';
+import { causes, combine, incidents, isCorrect, isVerified, parseAnswer, systemPrompt } from '../../src/swarm-task.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card S1: the swarm demo. Synthetic incident reports only.
 

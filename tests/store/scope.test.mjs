@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { graphWith, questionTerms, rankNodes } from '../src/scope.mjs';
-import { InputError, openStore } from '../src/store.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { graphWith, questionTerms, rankNodes } from '../../src/scope.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // Card G9: a briefing scoped to a question, cut to a token budget. Synthetic data only.
 const say = text => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });

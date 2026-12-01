@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { handoffMarkdown, turnHeading } from '../src/handoff.mjs';
-import { redactSession } from '../src/secrets.mjs';
-import { openStore } from '../src/store.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { handoffMarkdown, turnHeading } from '../../src/handoff.mjs';
+import { redactSession } from '../../src/secrets.mjs';
+import { openStore } from '../../src/store.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // Card I3: Codex agent_message records between agents are imported as agent turns.
 // The record shape follows the public Codex issues (openai/codex#26210, #27830, #28368);

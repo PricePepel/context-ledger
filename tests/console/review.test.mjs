@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanLabel, createReviews, maxLabel, storageKey, withReviews } from '../public/console/review.mjs';
+import { cleanLabel, createReviews, maxLabel, storageKey, withReviews } from '../../public/console/review.mjs';
 
 // Card P3: the reviewer prototype's store. Reviews live in the browser only.
 const memory = (initial = null) => {

@@ -9,10 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { InputError, openStore } from '../src/store.mjs';
-import { GraphInputError } from '../src/graph.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { GraphInputError } from '../../src/graph.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 const say = text => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
 

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { startMcp } from './mcp-client.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // The MCP adapter: the entry point clients start, and the modules in src/mcp/ (card H3).
 async function adapterFiles() {
-  const folder = new URL('../src/mcp/', import.meta.url);
+  const folder = new URL('../../src/mcp/', import.meta.url);
   const names = (await readdir(folder)).filter(name => name.endsWith('.mjs')).sort();
-  const files = [{ name: 'src/mcp.mjs', source: await readFile(new URL('../src/mcp.mjs', import.meta.url), 'utf8') }];
+  const files = [{ name: 'src/mcp.mjs', source: await readFile(new URL('../../src/mcp.mjs', import.meta.url), 'utf8') }];
   for (const name of names) files.push({ name: `src/mcp/${name}`, source: await readFile(new URL(name, folder), 'utf8') });
   return files;
 }
@@ -32,7 +32,7 @@ test('no adapter file names the decisions route, and only the ledger client make
   }
 });
 
-// tests/mcp.test.mjs pins the tool names and order; this checks the entry point itself.
+// tests/mcp/mcp.test.mjs pins the tool names and order; this checks the entry point itself.
 test('node src/mcp.mjs still starts the adapter, answers on stdout only and exits when stdin ends', async () => {
   const client = startMcp(1);
   const { result } = await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });

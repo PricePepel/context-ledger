@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 // Cards D1 and D2: the integration guides name real files, sections and settings.
-const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/gu, '\n');
+const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replace(/\r\n/gu, '\n');
 
 test('D2: the Capy guide matches the code and the README', () => {
   const guide = read('docs/integrations/capy.md');
@@ -12,7 +12,7 @@ test('D2: the Capy guide matches the code and the README', () => {
   const key = guide.match(/\*\*Key\*\* `([^`]+)`/u)?.[1];
   assert.equal(key, 'context-ledger');
   assert.match(key, /^[a-z][a-z0-9-]*$/u);
-  assert.ok(existsSync(new URL('../src/mcp.mjs', import.meta.url)), 'the guide points at src/mcp.mjs');
+  assert.ok(existsSync(new URL('../../src/mcp.mjs', import.meta.url)), 'the guide points at src/mcp.mjs');
   assert.match(guide, /`src\/mcp\.mjs`/u);
   assert.match(readme, /^## Connect an agent over MCP$/mu, 'the README section the guide links to');
   assert.ok(guide.includes('../../README.md#connect-an-agent-over-mcp'));

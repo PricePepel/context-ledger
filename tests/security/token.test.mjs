@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { codeLifetimeMs, createAuth, emptyIfOwnRecord, newToken, privateToOwner, readTokenFile, runWithInput, sessionLifetimeMs, tokenFileFor, tokenForUrl, writeAttemptMs, writeAttempts, writeTokenFile } from '../src/token.mjs';
-import { restrictToOwner } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { codeLifetimeMs, createAuth, emptyIfOwnRecord, newToken, privateToOwner, readTokenFile, runWithInput, sessionLifetimeMs, tokenFileFor, tokenForUrl, writeAttemptMs, writeAttempts, writeTokenFile } from '../../src/token.mjs';
+import { restrictToOwner } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // P1e: the loopback API token (ADR-10). Synthetic data and temporary databases only.
 const execute = promisify(execFile);

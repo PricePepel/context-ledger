@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { gradeSlice } from '../evals/latent/grade.mjs';
+import { gradeSlice } from '../../evals/latent/grade.mjs';
 
 const question = { id: 'q', required: [['3', 'three'], ['250'], ['doubl', '2 **']], evidence: [{ path: 'a.js', lines: [1, 2] }] };
 const slice = (answer, findings = []) => ({ answer, findings });
@@ -25,7 +25,7 @@ test('citation overlap is unchanged', () => {
 // Cycle 9 follow-up F1: the fresh set refuses the wrong answers its first grader let through.
 import { readFileSync } from 'node:fs';
 
-const fresh = JSON.parse(readFileSync(new URL('../evals/latent/fresh.json', import.meta.url), 'utf8'));
+const fresh = JSON.parse(readFileSync(new URL('../../evals/latent/fresh.json', import.meta.url), 'utf8'));
 const freshQuestion = id => fresh.questions.find(entry => entry.id === id);
 const grades = (id, answers) => answers.map(answer => gradeSlice(freshQuestion(id), slice(answer)).correct);
 
@@ -218,7 +218,7 @@ test('second confirming review: raises an error, two successive renewals, offere
 // core facts and add a wrong detail (a fee, a reminder, the wrong error); a keyword grader cannot
 // see an extra false claim. This test keeps both numbers from getting worse.
 test('labelled paraphrases: no right answer refused, at most nine wrong ones accepted', () => {
-  const set = JSON.parse(readFileSync(new URL('../evals/latent/fresh-paraphrases.json', import.meta.url), 'utf8'));
+  const set = JSON.parse(readFileSync(new URL('../../evals/latent/fresh-paraphrases.json', import.meta.url), 'utf8'));
   assert.equal(set.answers.length, 90);
   const refused = [];
   const accepted = [];

@@ -5,10 +5,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { visibleText } from '../src/text.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
-import { mergePages, resultSize, walkJson } from './merge-pages.mjs';
+import { visibleText } from '../../src/text.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
+import { mergePages, resultSize, walkJson } from '../helpers/merge-pages.mjs';
 
 async function startServer(database) {
   const child = spawn(process.execPath, ['src/server.mjs'], {

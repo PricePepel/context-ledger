@@ -6,16 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { parseClaudeStream, parseCodexEvents } from '../evals/handoff/agents.mjs';
-import { agreement, labelled } from '../evals/handoff/agreement.mjs';
-import { beatLines, facts, handoffQuestion, lateOnlyMarkers, party, referenceGraph, transcript } from '../evals/handoff/fixtures.mjs';
-import { keywordGrader } from '../evals/handoff/grade-keyword.mjs';
-import { valueGrader } from '../evals/handoff/grade-values.mjs';
-import { gradeReply } from '../evals/handoff/reply.mjs';
-import { armOrder } from '../evals/handoff/run.mjs';
-import { summarize } from '../evals/handoff/spend.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { parseClaudeStream, parseCodexEvents } from '../../evals/handoff/agents.mjs';
+import { agreement, labelled } from '../../evals/handoff/agreement.mjs';
+import { beatLines, facts, handoffQuestion, lateOnlyMarkers, party, referenceGraph, transcript } from '../../evals/handoff/fixtures.mjs';
+import { keywordGrader } from '../../evals/handoff/grade-keyword.mjs';
+import { valueGrader } from '../../evals/handoff/grade-values.mjs';
+import { gradeReply } from '../../evals/handoff/reply.mjs';
+import { armOrder } from '../../evals/handoff/run.mjs';
+import { summarize } from '../../evals/handoff/spend.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // Card G10: the handoff benchmark's offline parts. All data is synthetic.
 const run = promisify(execFile);
@@ -74,7 +74,7 @@ test('the fixture has 14 facts: 6 changed, 7 with a late current value, 4 not on
 });
 
 test('the benchmark uses its own fixtures and never imports demo/', async () => {
-  const directory = new URL('../evals/handoff/', import.meta.url);
+  const directory = new URL('../../evals/handoff/', import.meta.url);
   for (const name of await readdir(directory)) {
     const text = await readFile(new URL(name, directory), 'utf8');
     assert.doesNotMatch(text, /from ['"][./]*demo\//u, name);
@@ -188,7 +188,7 @@ test('review regressions: grader B refuses unknown names, other intervals, and a
 });
 
 test('a CLI that cannot start is a failed run, not a crash', async () => {
-  const { ask } = await import('../evals/handoff/agents.mjs');
+  const { ask } = await import('../../evals/handoff/agents.mjs');
   const result = await ask({
     agent: 'codex', cli: { command: 'no-such-handoff-cli-g10', prefix: [], shell: false }, model: 'm', prompt: 'x',
     tools: ['session_read'], work: tmpdir(), mcpPath: 'src/mcp.mjs', port: 1, timeoutMs: 5000,
@@ -315,7 +315,7 @@ test('failed, timed-out and cross-arm runs are logged, counted and scored 0', as
 });
 
 test('the default spend log is under a folder Git ignores', async () => {
-  const { defaultSpendLog } = await import('../evals/handoff/spend.mjs');
+  const { defaultSpendLog } = await import('../../evals/handoff/spend.mjs');
   const { stdout } = await run('git', ['check-ignore', defaultSpendLog]).catch(error => error);
   assert.ok(stdout.trim().length > 0, `${defaultSpendLog} must be ignored by Git`);
 });

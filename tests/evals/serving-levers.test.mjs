@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agentMessages, fillerText, kvGiB, metricsDelta, parseStartupLog, percentile, serveEnv, summarizeRun } from '../evals/latent/serving-lib.mjs';
+import { agentMessages, fillerText, kvGiB, metricsDelta, parseStartupLog, percentile, serveEnv, summarizeRun } from '../../evals/latent/serving-lib.mjs';
 
 const log = [
   '(EngineCore pid=1) INFO Model loading took 5.21 GiB memory and 6.4 seconds',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openStore } from '../src/store.mjs';
+import { openStore } from '../../src/store.mjs';
 
 // Card I2: unreadable JSONL lines are skipped and counted instead of rejecting the file.
 // Synthetic transcripts only.

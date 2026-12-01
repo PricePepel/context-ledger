@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { briefing, buildProjectGraph, parseBoard, parseSections, run } from '../scripts/project-context.mjs';
+import { briefing, buildProjectGraph, parseBoard, parseSections, run } from '../../scripts/project-context.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(root, 'scripts', 'project-context.mjs');
 const fence = '`'.repeat(3);
 const dash = String.fromCodePoint(0x2013);

@@ -5,9 +5,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { maxMessageBytes, openStore } from '../src/store.mjs';
-import { terminalLine } from '../src/text.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { maxMessageBytes, openStore } from '../../src/store.mjs';
+import { terminalLine } from '../../src/text.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card I1: import a transcript file by path, read as a stream. Synthetic transcripts only.
 const claudeLine = (role, text) => JSON.stringify({ type: role, message: { role, content: text } });

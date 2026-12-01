@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { groundNodes, nodeGrounding } from '../src/grounding.mjs';
-import { openStore } from '../src/store.mjs';
+import { groundNodes, nodeGrounding } from '../../src/grounding.mjs';
+import { openStore } from '../../src/store.mjs';
 
 // Card G7: quoted or inferred nodes. Synthetic transcripts only.
 const say = text => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });

@@ -8,12 +8,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { ConflictError } from '../src/errors.mjs';
-import { schemaVersion } from '../src/migrate.mjs';
-import { nodeSha256, reviewerRule } from '../src/reviews.mjs';
-import { InputError, openStore } from '../src/store.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { ConflictError } from '../../src/errors.mjs';
+import { schemaVersion } from '../../src/migrate.mjs';
+import { nodeSha256, reviewerRule } from '../../src/reviews.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 const uuid = n => `0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
 const claude = turns => turns.map(([role, text], index) => JSON.stringify({ type: role, uuid: uuid(index + 1), message: { role, content: text } })).join('\n');

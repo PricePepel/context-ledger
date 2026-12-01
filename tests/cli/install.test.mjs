@@ -6,12 +6,12 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startMcp } from './mcp-client.mjs';
-import { agentTargets, blockLines, endMarker, findCommand, homeOf, mcpPath, runAgent, setupAgents, startMarker, withBlock, withoutBlock } from '../src/install.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
+import { agentTargets, blockLines, endMarker, findCommand, homeOf, mcpPath, runAgent, setupAgents, startMarker, withBlock, withoutBlock } from '../../src/install.mjs';
 
 // Card G8. Every test uses a fake home folder and stub agent CLIs, so the real Claude
 // Code and Codex configuration is never read or changed.
-const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const cli = join(repo, 'src', 'cli.mjs');
 const windows = process.platform === 'win32';
 const nl = String.fromCodePoint(10);

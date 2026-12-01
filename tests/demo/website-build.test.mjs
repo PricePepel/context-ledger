@@ -1,7 +1,7 @@
 // Card D4: the website runner's read coverage, deviations and cost (Codex review of round 3).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { conditionCost, deviations, pageResult, readCoverage, reportJson } from '../demo/website-build.mjs';
+import { conditionCost, deviations, pageResult, readCoverage, reportJson } from '../../demo/website-build.mjs';
 
 const read = (fromLine, next) => ({ name: 'mcp__context-ledger__session_read', input: fromLine ? { sessionId: 'x', fromLine } : { sessionId: 'x' }, failed: false, next });
 const more = line => ({ type: 'tool_result', content: [{ type: 'text', text: `[Partial result: 9 more turns remain. Call session_read again with fromLine ${line}.]\nturns` }] });

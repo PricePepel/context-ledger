@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const bin = join(repo, 'bin', 'context-ledger.mjs');
 const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
 const readme = readFileSync(join(repo, 'README.md'), 'utf8').split('\r\n').join('\n');

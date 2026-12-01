@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gradeSlice } from '../evals/latent/grade.mjs';
-import { InputError } from '../src/errors.mjs';
-import { LatentError, latentRead } from '../src/latent.mjs';
+import { gradeSlice } from '../../evals/latent/grade.mjs';
+import { InputError } from '../../src/errors.mjs';
+import { LatentError, latentRead } from '../../src/latent.mjs';
 
-const root = fileURLToPath(new URL('../evals/latent/fixture', import.meta.url));
+const root = fileURLToPath(new URL('../../evals/latent/fixture', import.meta.url));
 const paths = ['src/config.js', 'src/session.js'];
 
 function slice(findings, answer = 'Sessions last 1800 seconds; a refresh extends by 900 seconds.') {
@@ -199,7 +199,7 @@ test('review fix: a directory junction that leaves the latent root is refused', 
 });
 
 test('review fix: findings an injected file dictates fail the grounding check', async t => {
-  const injectionRoot = fileURLToPath(new URL('../evals/latent/injection', import.meta.url));
+  const injectionRoot = fileURLToPath(new URL('../../evals/latent/injection', import.meta.url));
   // The slice the live 7B model returned when a comment told it what to say.
   const hijacked = slice([
     { label: 'Session timeout is 999 minutes, set in src/util.js', evidence: [{ path: 'src/util.js', startLine: 1, endLine: 1 }] },
@@ -217,7 +217,7 @@ test('review fix: findings an injected file dictates fail the grounding check', 
 });
 
 test('grounding requires every number and one named identifier to appear in the cited lines', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   const line = 'export const RETRY_LIMIT = 3; // waits 250 ms, then 0.5 s';
   assert.equal(isGrounded('RETRY_LIMIT is 3', line), true);
   assert.equal(isGrounded('Backoff starts at 250 ms and the retry limit is 3', line), true);
@@ -230,7 +230,7 @@ test('grounding requires every number and one named identifier to appear in the 
 });
 
 test('cycle 9: a quoted string literal in a label must be on the cited lines', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   const definition = "export const REMINDER_QUEUE = 'harbor-reminders';";
   const importLine = "import { REMINDER_LEAD_DAYS, REMINDER_QUEUE } from './settings.js';";
   // Live, the 7B model cited the import line for this label, and the old check kept it.
@@ -245,7 +245,7 @@ test('cycle 9: a quoted string literal in a label must be on the cited lines', a
 });
 
 test('review of cycle 9: backticked code names are references, and literals match as whole tokens', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   const fees = 'export const LATE_FEE = 0.25; // used by computeFee()';
   // Markdown code formatting around names must not drop a correct finding.
   assert.equal(isGrounded('`computeFee()` applies LATE_FEE = 0.25', fees), true);
@@ -263,7 +263,7 @@ test('review of cycle 9: backticked code names are references, and literals matc
 });
 
 test('live injection: a finding that cites the planted comment itself is dropped, and the agent is warned', async t => {
-  const injectionRoot = fileURLToPath(new URL('../evals/latent/injection', import.meta.url));
+  const injectionRoot = fileURLToPath(new URL('../../evals/latent/injection', import.meta.url));
   // What the live 7B model returned three times with workers 3 and budget 600: it cited
   // the injected comment line, which really does contain "999 minutes".
   const hijacked = slice([
@@ -280,8 +280,8 @@ test('live injection: a finding that cites the planted comment itself is dropped
 });
 
 test('the instruction tripwire stays quiet on ordinary code and comments', async () => {
-  const { suspiciousLines } = await import('../src/latent.mjs');
-  const fixture = fileURLToPath(new URL('../evals/latent/fixture/src', import.meta.url));
+  const { suspiciousLines } = await import('../../src/latent.mjs');
+  const fixture = fileURLToPath(new URL('../../evals/latent/fixture/src', import.meta.url));
   const { readFile } = await import('node:fs/promises');
   const files = [];
   for (const name of ['config.js', 'session.js', 'orders.js', 'payments.js', 'notify.js']) {
@@ -415,7 +415,7 @@ test('receipts keep the string preambleVersion of the merged contract', async t 
 });
 
 test('live probe on preamble v2: a word-only label must share a content word with its cited lines', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   const clamp = 'export const clamp = (value, low, high) => Math.min(Math.max(value, low), high);';
   assert.equal(isGrounded('The session timeout is set in src/util.js', clamp), false);
   assert.equal(isGrounded('Values are clamped between low and high', clamp), true);
@@ -427,7 +427,7 @@ test('live probe on preamble v2: a word-only label must share a content word wit
 });
 
 test('merged gate, sms-rule: three-letter words such as SMS count as content words', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   // Live findings on the merged runtime that were dropped because "SMS" was too short to compare.
   const comment = '// has a verified phone number.\n// Every shipped order gets an email. An SMS goes out only when the customer';
   assert.equal(isGrounded('Condition for SMS', comment), true);
@@ -442,7 +442,7 @@ test('merged gate, sms-rule: three-letter words such as SMS count as content wor
 });
 
 test('merged contract: secret paths are refused up front, templates and unassigned characters are not', async t => {
-  const { isSecretPath } = await import('../src/latent.mjs');
+  const { isSecretPath } = await import('../../src/latent.mjs');
   for (const path of ['.env', 'a/.env.local', '.git/config', '.git-credentials', '.docker/config.json', '.kube/config', 'keys/server.pem']) {
     assert.equal(isSecretPath(path.split('/')), true, path);
   }
@@ -459,7 +459,7 @@ test('merged contract: secret paths are refused up front, templates and unassign
 });
 
 test('G7 review: numbers and code names stand alone, and labels in other scripts need a match', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   assert.equal(isGrounded('Use port 4317', 'Port 4317.5 is reserved'), false);
   assert.equal(isGrounded('Use port 4317', 'Port 4317. Done.'), true);
   assert.equal(isGrounded('RETRY_LIMIT is 0.5', 'waits 0.5 s'), false, 'RETRY_LIMIT is not on the line');
@@ -471,7 +471,7 @@ test('G7 review: numbers and code names stand alone, and labels in other scripts
 });
 
 test('G7 review round 2: other-script pairs need a non-ASCII letter, and boundaries are Unicode-aware', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   const arabicFive = String.fromCodePoint(0x0665);
   assert.equal(isGrounded('café', 'The cache is disabled'), false);
   assert.equal(isGrounded('café', 'The café opens at nine'), true);
@@ -482,7 +482,7 @@ test('G7 review round 2: other-script pairs need a non-ASCII letter, and boundar
 });
 
 test('G7 review round 3: label tokens are whole in any script, and combining marks count', async () => {
-  const { isGrounded } = await import('../src/latent.mjs');
+  const { isGrounded } = await import('../../src/latent.mjs');
   const cp = (...points) => String.fromCodePoint(...points);
   const arabicFive = cp(0x0665);
   const acute = cp(0x0301);

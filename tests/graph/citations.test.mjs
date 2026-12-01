@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { artifactId } from '../src/artifacts.mjs';
-import { contextText } from '../src/context.mjs';
-import { GraphInputError, nodeLines } from '../src/graph.mjs';
-import { schemaVersion } from '../src/migrate.mjs';
-import { InputError, openStore } from '../src/store.mjs';
-import { citedLines } from '../public/console/model.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { artifactId } from '../../src/artifacts.mjs';
+import { contextText } from '../../src/context.mjs';
+import { GraphInputError, nodeLines } from '../../src/graph.mjs';
+import { schemaVersion } from '../../src/migrate.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { citedLines } from '../../public/console/model.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 const uuid = n => `0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
 const claude = turns => turns.map(([role, text], index) => JSON.stringify({ type: role, uuid: uuid(index + 1), message: { role, content: text } })).join('\n');
@@ -223,7 +223,7 @@ test('P2b: the artifact routes need the token and the local Origin; the CLI regi
 });
 
 // P2b review (Codex round 1).
-import { citedArtifacts, createModel } from '../public/console/model.mjs';
+import { citedArtifacts, createModel } from '../../public/console/model.mjs';
 
 test('P2b review: the same key or line in another session is a change, for the diff and the console', () => {
   const store = openStore(':memory:');

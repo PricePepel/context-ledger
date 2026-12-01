@@ -7,13 +7,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { defaultProject, schemaVersion } from '../src/migrate.mjs';
-import { InputError, openStore } from '../src/store.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { defaultProject, schemaVersion } from '../../src/migrate.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card P1b: projects as schema version 2 (docs/evals.md, "P1b — Projects"). Synthetic data.
 
-// The DDL of 19f6522, the last build without schema versions (as in tests/migrate.test.mjs).
+// The DDL of 19f6522, the last build without schema versions (as in tests/store/migrate.test.mjs).
 const versionZeroDdl = `
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS sessions (

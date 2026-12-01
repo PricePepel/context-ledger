@@ -2,8 +2,8 @@
 // initialize for each protocol version, tools/list, ping and fixed error replies.
 // Output is collected on close, after stdout has drained. Compare two checkouts byte for
 // byte, for example before and after moving code:
-//   node tests/mcp-snapshot.mjs <old checkout> > before.jsonl
-//   node tests/mcp-snapshot.mjs <new checkout> > after.jsonl
+//   node tests/helpers/mcp-snapshot.mjs <old checkout> > before.jsonl
+//   node tests/helpers/mcp-snapshot.mjs <new checkout> > after.jsonl
 //   cmp before.jsonl after.jsonl
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';

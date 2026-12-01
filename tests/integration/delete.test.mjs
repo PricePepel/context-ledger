@@ -9,15 +9,15 @@ import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { schemaVersion } from '../src/migrate.mjs';
-import { ConflictError, InputError, openStore } from '../src/store.mjs';
-import { tokenFileFor } from '../src/token.mjs';
-import { bearer, ledgerToken, restrictToOwner } from './ledger-auth.mjs';
+import { schemaVersion } from '../../src/migrate.mjs';
+import { ConflictError, InputError, openStore } from '../../src/store.mjs';
+import { tokenFileFor } from '../../src/token.mjs';
+import { bearer, ledgerToken, restrictToOwner } from '../helpers/ledger-auth.mjs';
 
 // P1d, first part: delete one imported session. Synthetic transcripts only, and only
 // temporary or :memory: databases: never .context-ledger/ledger.sqlite.
 const execute = promisify(execFile);
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 
 const transcript = (...texts) => texts.map((text, index) => JSON.stringify(index % 2
   ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }
@@ -426,7 +426,7 @@ test('ledger delete sends one DELETE with the local Origin, and prints only fixe
 });
 
 test('the MCP adapter has no way to delete', async () => {
-  const { toolList } = await import('../src/mcp/tools.mjs');
+  const { toolList } = await import('../../src/mcp/tools.mjs');
   // The thirteen tools from before P1d, and G11's read-only graph_diff.
   assert.deepEqual(toolList.map(tool => tool.name), ['session_search', 'session_read', 'graph_schema', 'graph_publish', 'graph_read',
     'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team', 'graph_list', 'room_list', 'graph_diff']);
@@ -435,17 +435,17 @@ test('the MCP adapter has no way to delete', async () => {
     const text = JSON.stringify(tool).replace('nodes added, removed and changed', 'nodes added, dropped and changed');
     assert.doesNotMatch(text, /delet|remov|purg|eras/iu, tool.name);
   }
-  const directory = new URL('../src/mcp/', import.meta.url);
+  const directory = new URL('../../src/mcp/', import.meta.url);
   for (const name of await readdir(directory)) {
     const source = await readFile(new URL(name, directory), 'utf8');
     assert.doesNotMatch(source, /DELETE|deleteSession/u, name);
   }
-  assert.doesNotMatch(await readFile(new URL('../src/mcp.mjs', import.meta.url), 'utf8'), /DELETE|deleteSession/u);
+  assert.doesNotMatch(await readFile(new URL('../../src/mcp.mjs', import.meta.url), 'utf8'), /DELETE|deleteSession/u);
 });
 
 // Card H12: Playwright runs the specs it finds, so a deleted browser journey would pass
 // silently. The removed character scan also asserted the spec exists; this keeps that.
 test('the delete browser journey is still in the Playwright suite', async () => {
-  const spec = await readFile(new URL('./e2e/delete.spec.mjs', import.meta.url), 'utf8');
+  const spec = await readFile(new URL('../e2e/delete.spec.mjs', import.meta.url), 'utf8');
   assert.match(spec, /\btest\(/u);
 });

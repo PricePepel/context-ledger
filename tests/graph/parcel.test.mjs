@@ -9,14 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { GraphInputError, packetId } from '../src/graph.mjs';
-import { handoffMarkdown } from '../src/handoff.mjs';
-import { schemaVersion } from '../src/migrate.mjs';
+import { GraphInputError, packetId } from '../../src/graph.mjs';
+import { handoffMarkdown } from '../../src/handoff.mjs';
+import { schemaVersion } from '../../src/migrate.mjs';
 import {
   buildParcel, checkParcel, compatibleTurns, matchesRedacted, maxParcelBytes, parseParcel, sameTurn, serializeParcel,
-} from '../src/parcel.mjs';
-import { ConflictError, InputError, openStore } from '../src/store.mjs';
-import { startMcp } from './mcp-client.mjs';
+} from '../../src/parcel.mjs';
+import { ConflictError, InputError, openStore } from '../../src/store.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 const uuid = n => `0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
 const key = n => `u:${uuid(n)}`;

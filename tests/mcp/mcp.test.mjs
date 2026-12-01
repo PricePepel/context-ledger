@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { graphSchemas } from '../src/graph.mjs';
-import { handoffMarkdown } from '../src/handoff.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { graphSchemas } from '../../src/graph.mjs';
+import { handoffMarkdown } from '../../src/handoff.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 const graphId = 'a'.repeat(64);
 const otherGraphId = 'b'.repeat(64);

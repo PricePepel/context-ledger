@@ -4,11 +4,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { allowedRequest, consoleFiles, ledgerEnv, publishTake, speed } from '../demo/record-console.mjs';
+import { allowedRequest, consoleFiles, ledgerEnv, publishTake, speed } from '../../demo/record-console.mjs';
 
 // Card U3: the shot list fits 60 seconds at an easy pace, what it shows is in the demo
 // data, and the recorder keeps to the console and to its own files.
-const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/gu, '\n');
+const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replace(/\r\n/gu, '\n');
 const seconds = time => { const [m, s] = time.split(':').map(Number); return m * 60 + s; };
 const shots = () => read('docs/video/u3-script.md').split('\n').filter(line => /^\| \d:\d\d–\d:\d\d \|/u.test(line))
   .map(line => line.split('|').map(cell => cell.trim()));
@@ -63,7 +63,7 @@ test('U3: the recorder allows only console files, starts the ledger with a small
   }
   assert.equal(allowedRequest(`${origin}/console/`, origin, 'POST'), false, 'only GET');
   // The list is exactly the console's files.
-  const files = readdirSync(new URL('../public/console/', import.meta.url)).map(name => `/console/${name}`).filter(path => !path.endsWith('index.html'));
+  const files = readdirSync(new URL('../../public/console/', import.meta.url)).map(name => `/console/${name}`).filter(path => !path.endsWith('index.html'));
   assert.deepEqual([...consoleFiles].sort(), ['/console/', ...files].sort());
   const env = ledgerEnv('/tmp/x.sqlite', { PATH: 'p', NODE_OPTIONS: '--require evil', LATENT_ROOT: '/home/me', CONTEXT_LEDGER_DB: '/real.sqlite' });
   assert.deepEqual(env, { PATH: 'p', PORT: '0', CONTEXT_LEDGER_DB: '/tmp/x.sqlite' });

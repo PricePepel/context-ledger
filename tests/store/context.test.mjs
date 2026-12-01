@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openStore } from '../src/store.mjs';
+import { openStore } from '../../src/store.mjs';
 
 function setup() {
   const store = openStore(':memory:');

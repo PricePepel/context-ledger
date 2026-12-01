@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import test from 'node:test';
 
 // Card U2: the brand tokens pass contrast, and Pip's SVGs are safe to inline as they are.
-const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
 function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -92,7 +92,7 @@ test('Pip\'s SVGs hold only allowed elements, attributes and colours, and name t
   for (const [file, pose] of Object.entries(poses)) {
     const path = `docs/brand/${file}`;
     const svg = read(path);
-    assert.ok(statSync(new URL(`../${path}`, import.meta.url)).size < 4096, file);
+    assert.ok(statSync(new URL(`../../${path}`, import.meta.url)).size < 4096, file);
     assert.match(svg, new RegExp(`^<svg [^>]*aria-label="Pip, the CTM mascot, ${pose}"`, 'u'), file);
     assert.doesNotMatch(svg, /\sid=/u, `${file}: no IDs, so inlined copies cannot clash`);
     const body = svg.replace(/<!--[\s\S]*?-->/gu, '');
@@ -117,6 +117,6 @@ test('the brand guide points at files that exist', () => {
   const guide = read('docs/brand/brand.md');
   for (const [, target] of guide.matchAll(/\]\(([^)#]+)\)/gu)) {
     if (target.startsWith('http')) continue;
-    assert.ok(statSync(new URL(`../docs/brand/${target}`, import.meta.url)), target);
+    assert.ok(statSync(new URL(`../../docs/brand/${target}`, import.meta.url)), target);
   }
 });

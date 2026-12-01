@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { setupAgents } from '../src/install.mjs';
-import { isSqliteNotice, sqliteNotice } from '../src/quiet.mjs';
-import { MARK, colourDepth, fancyTerminal, installedCommand, markLines, printWelcome, startLines, welcomeFrames } from '../src/welcome.mjs';
+import { setupAgents } from '../../src/install.mjs';
+import { isSqliteNotice, sqliteNotice } from '../../src/quiet.mjs';
+import { MARK, colourDepth, fancyTerminal, installedCommand, markLines, printWelcome, startLines, welcomeFrames } from '../../src/welcome.mjs';
 
 const ESC = String.fromCodePoint(27);
 // Colour codes (SGR) are the only escape sequences the welcome may write.
@@ -122,7 +122,7 @@ test('the installer reports each agent on its own, so the welcome can mark it', 
 
 test('start with piped output prints its two plain lines and no escape codes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ctm-u9-'));
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/server.mjs', import.meta.url))], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../src/server.mjs', import.meta.url))], {
     env: { ...process.env, PORT: '0', CONTEXT_LEDGER_DB: join(dir, 'ledger.sqlite'), FORCE_COLOR: '3' }, stdio: ['ignore', 'pipe', 'ignore'],
   });
   t.after(async () => {
@@ -148,7 +148,7 @@ test('review: only Node\'s own node:sqlite notice is hidden; other warnings stil
   assert.equal(isSqliteNotice('SQLite sessions are experimental', 'ExperimentalWarning'), false);
   assert.equal(isSqliteNotice(`${sqliteNotice}!`, 'ExperimentalWarning'), false);
   // In a real process: the notice is dropped, a different SQLite warning and another type are kept.
-  const quiet = pathToFileURL(fileURLToPath(new URL('../src/quiet.mjs', import.meta.url))).href;
+  const quiet = pathToFileURL(fileURLToPath(new URL('../../src/quiet.mjs', import.meta.url))).href;
   const script = [
     `import { hideSqliteNotice, sqliteNotice } from ${JSON.stringify(quiet)};`,
     'hideSqliteNotice();',
@@ -165,7 +165,7 @@ test('review: only Node\'s own node:sqlite notice is hidden; other warnings stil
 
 test('the installed command does not show the node:sqlite notice', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ctm-u9-bin-'));
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../bin/context-ledger.mjs', import.meta.url)), 'start'], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../bin/context-ledger.mjs', import.meta.url)), 'start'], {
     env: { ...process.env, PORT: '0', CONTEXT_LEDGER_DB: join(dir, 'ledger.sqlite') }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(async () => {
@@ -189,7 +189,7 @@ test('the installed command does not show the node:sqlite notice', async t => {
 test('review: a reader that stops after the first line does not stop the server', async t => {
   // On Linux and macOS a write to the closed pipe is EPIPE; the server must keep running.
   const dir = await mkdtemp(join(tmpdir(), 'ctm-u9-pipe-'));
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/server.mjs', import.meta.url))], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../src/server.mjs', import.meta.url))], {
     env: { ...process.env, PORT: '0', CONTEXT_LEDGER_DB: join(dir, 'ledger.sqlite') }, stdio: ['ignore', 'pipe', 'ignore'],
   });
   t.after(async () => {

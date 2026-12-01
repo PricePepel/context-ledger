@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
-import { loadFeatures, onOrigin, redact, repo, signInLink, startLedger, uploadPath } from '../scripts/drive.mjs';
+import { loadFeatures, onOrigin, redact, repo, signInLink, startLedger, uploadPath } from '../../scripts/drive.mjs';
 
 const run = promisify(execFile);
 const script = join(repo, 'scripts', 'drive.mjs');

@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { latentTeam } = await import('../src/latent.mjs');
-const { InputError } = await import('../src/errors.mjs');
+const { latentTeam } = await import('../../src/latent.mjs');
+const { InputError } = await import('../../src/errors.mjs');
 
 const ok = {
   mode: 'latent-team', answer: 'Step 1...\nThe answer is 18.', answerVerified: false,

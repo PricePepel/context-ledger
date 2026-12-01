@@ -7,13 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { openStore } from '../src/store.mjs';
-import { terminalJson } from '../src/text.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { openStore } from '../../src/store.mjs';
+import { terminalJson } from '../../src/text.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // Cycle 10 F2: graph_list, room_list and the list routes behind them. Synthetic data.
-const fixtureRoot = fileURLToPath(new URL('../evals/latent/fixture', import.meta.url));
+const fixtureRoot = fileURLToPath(new URL('../../evals/latent/fixture', import.meta.url));
 const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
 async function startServer(env) {

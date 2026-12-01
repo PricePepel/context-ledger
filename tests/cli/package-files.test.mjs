@@ -8,9 +8,9 @@ import { dirname, join, posix, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { staticFiles, staticFileUrl } from '../src/static-files.mjs';
+import { staticFiles, staticFileUrl } from '../../src/static-files.mjs';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const run = promisify(execFile);
 
 // npm's own script, run with this node and no shell (a .cmd shim needs cmd.exe): next to

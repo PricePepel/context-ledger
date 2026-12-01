@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { refuseNewerSchema, schemaVersion } from '../src/migrate.mjs';
-import { openStore } from '../src/store.mjs';
+import { refuseNewerSchema, schemaVersion } from '../../src/migrate.mjs';
+import { openStore } from '../../src/store.mjs';
 
 const uuid = n => `0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
 const transcript = [['user', 'Ines: the cache lives for ten minutes.'], ['assistant', 'Noted: ten minutes.']]
@@ -109,7 +109,7 @@ test('P3c: signing a current ledger still makes a bundle that verifies with its 
 });
 
 test('P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper', () => {
-  const source = readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/cli.mjs', import.meta.url), 'utf8');
   // The body of a top-level function: from its header to the next line that closes one,
   // in a checkout with either kind of line ending (card R1: receive opens the store to write).
   const body = name => {
@@ -143,7 +143,7 @@ test('P3c review: a current-schema file missing its tables is refused and the co
 });
 
 test('P3c review: storeOn leaves closing to openStore, so its errors are not masked', () => {
-  const source = readFileSync(new URL('../src/store.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/store.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('function storeOn(database) {');
   assert.ok(start >= 0);
   // Card R1: the methods are now `const store = {`, so one can call another.
@@ -170,7 +170,7 @@ test('P3c review: signing and reviews verify each open exactly one read-only con
   const keygen = await run(['keygen'], context.env);
   assert.equal(keygen.code, 0, keygen.stderr);
   const log = join(context.folder, 'opens.jsonl');
-  const preload = ['--require', fileURLToPath(new URL('./fixtures/count-opens.cjs', import.meta.url))];
+  const preload = ['--require', fileURLToPath(new URL('../fixtures/count-opens.cjs', import.meta.url))];
   const counted = async args => {
     rmSync(log, { force: true });
     const result = await run(args, { ...context.env, P3C_OPEN_LOG: log }, preload);

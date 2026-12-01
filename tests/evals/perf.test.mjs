@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 import {
   chooseModel, delta, histogramQuantile, kvBytesPerToken, kvDtypeMismatch, measureReads, nvidiaSmiArgs, parsePrometheus, parseRepeat,
   percentile, readStats, snapshot, startKvPoller, summarizeRun,
-} from '../evals/latent/perf-lib.mjs';
+} from '../../evals/latent/perf-lib.mjs';
 
 const execute = promisify(execFile);
 const close = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-9, `${message ?? ''} expected ${expected}, got ${actual}`);
@@ -515,7 +515,7 @@ test('kvDtypeMismatch compares bytes per value with the server cache dtype', () 
 });
 
 test('perf.mjs end to end against a fake ledger and fake vLLM', async () => {
-  const questions = JSON.parse(await readFile(new URL('../evals/latent/questions.json', import.meta.url), 'utf8'));
+  const questions = JSON.parse(await readFile(new URL('../../evals/latent/questions.json', import.meta.url), 'utf8'));
   const state = { reads: 0, calls: 0, requests: 0 };
   const seen = [];
   const vllm = createServer((request, response) => {
@@ -567,7 +567,7 @@ test('perf.mjs end to end against a fake ledger and fake vLLM', async () => {
     const out = join(dir, 'report.json');
     const hfConfig = join(dir, 'config.json');
     await writeFile(hfConfig, JSON.stringify(QWEN7B));
-    const script = fileURLToPath(new URL('../evals/latent/perf.mjs', import.meta.url));
+    const script = fileURLToPath(new URL('../../evals/latent/perf.mjs', import.meta.url));
     const { stdout } = await execute(process.execPath, [script, '--repeat', '1', '--label', 'fake', '--out', out,
       '--vllm', vllmUrl, '--hf-config', hfConfig, '--nvidia-smi', 'nvidia-smi-not-installed-c11'],
     { env: { ...process.env, LEDGER: ledgerUrl }, timeout: 60_000 });
@@ -642,7 +642,7 @@ async function perfRefuses(metricsText, args = []) {
   const vllmUrl = await listen(vllm);
   const ledgerUrl = await listen(ledger);
   try {
-    const script = fileURLToPath(new URL('../evals/latent/perf.mjs', import.meta.url));
+    const script = fileURLToPath(new URL('../../evals/latent/perf.mjs', import.meta.url));
     let failure = null;
     try {
       await execute(process.execPath, [script, '--repeat', '1', '--vllm', vllmUrl, '--nvidia-smi', 'nvidia-smi-not-installed-c11', ...args],

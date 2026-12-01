@@ -4,9 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { exportNodeId } from '../src/export.mjs';
-import { InputError, openStore } from '../src/store.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { exportNodeId } from '../../src/export.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card G12: graphs as one node-link file for code-graph tools. Synthetic data only.
 const say = text => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });

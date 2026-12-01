@@ -9,10 +9,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { openStore } from '../src/store.mjs';
-import { openT3Copy, T3ImportError } from '../src/t3code.mjs';
-import { tokenFileFor } from '../src/token.mjs';
-import { bearer, ledgerToken, restrictToOwner } from './ledger-auth.mjs';
+import { openStore } from '../../src/store.mjs';
+import { openT3Copy, T3ImportError } from '../../src/t3code.mjs';
+import { tokenFileFor } from '../../src/token.mjs';
+import { bearer, ledgerToken, restrictToOwner } from '../helpers/ledger-auth.mjs';
 
 // D3: a T3 Code v0.1.10 database (schema head 96) built at test time from the table
 // definitions in the pinned source (pingdotgg/t3code 7d32075, migrations 055,

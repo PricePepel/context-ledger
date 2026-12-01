@@ -12,13 +12,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { handoffMarkdown } from '../src/handoff.mjs';
-import { redactSession, scannerName } from '../src/secrets.mjs';
+import { handoffMarkdown } from '../../src/handoff.mjs';
+import { redactSession, scannerName } from '../../src/secrets.mjs';
 import {
   canonicalJson, daclAllowsOnly, generateSigningKey, keyFingerprint, loadSigningKey, normalizeFingerprint, parseSavedAcl, verifyBundle,
   writeBundle,
-} from '../src/sign.mjs';
-import { openStore } from '../src/store.mjs';
+} from '../../src/sign.mjs';
+import { openStore } from '../../src/store.mjs';
 
 const cp = (...points) => String.fromCodePoint(...points);
 const BS = cp(92);
@@ -1043,7 +1043,7 @@ test('P5a review: an icacls /save record is read only when it is one record for 
 
 // --- P4d: the signed hand-off is the redacted one ------------------------------------
 
-// Fake credentials put together from fragments, as in tests/secrets.test.mjs, so no
+// Fake credentials put together from fragments, as in tests/security/secrets.test.mjs, so no
 // committed file holds a whole string in a real credential format. None is real.
 const fakeSecret = {
   aws: ['AK', 'IA', 'Q3XZ7W2M9KD4PL6N'].join(''),

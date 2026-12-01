@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InputError, openStore } from '../src/store.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
 
 const say = text => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
 

@@ -7,17 +7,17 @@ import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildRecording, recordingText } from '../demo/console-recording.mjs';
-import { createModel, evidenceTurns, nodeMark, partyKey, turnSpeaker, visibleText } from '../public/console/model.mjs';
-import { ROLES, accessoryPixels, roleOf, spriteKey, spritePixels } from '../public/console/sprites.mjs';
-import { DESKS, LOUNGE, WORK_AREA, besideDesk, loungeSpot, seatAt } from '../public/console/office-furniture.mjs';
-import { spotFor } from '../public/console/office.mjs';
-import { visibleText as serverVisibleText } from '../src/text.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { buildRecording, recordingText } from '../../demo/console-recording.mjs';
+import { createModel, evidenceTurns, nodeMark, partyKey, turnSpeaker, visibleText } from '../../public/console/model.mjs';
+import { ROLES, accessoryPixels, roleOf, spriteKey, spritePixels } from '../../public/console/sprites.mjs';
+import { DESKS, LOUNGE, WORK_AREA, besideDesk, loungeSpot, seatAt } from '../../public/console/office-furniture.mjs';
+import { spotFor } from '../../public/console/office.mjs';
+import { visibleText as serverVisibleText } from '../../src/text.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card U1: the console's demo recording, its state model and how the server serves it.
 // Synthetic data only: the recording is built from the committed Orbit demo transcripts.
-const consoleDir = new URL('../public/console/', import.meta.url);
+const consoleDir = new URL('../../public/console/', import.meta.url);
 const recording = JSON.parse(await readFile(new URL('demo-recording.json', consoleDir), 'utf8'));
 
 function play(events, { workingMs = 8000 } = {}) {
@@ -204,7 +204,7 @@ test('card U4b: role words pick an accessory, and an unknown label gets none', (
 });
 
 test('card U4: every brand variable the console uses is defined in docs/brand/tokens.css', async () => {
-  const tokens = await readFile(new URL('../docs/brand/tokens.css', import.meta.url), 'utf8');
+  const tokens = await readFile(new URL('../../docs/brand/tokens.css', import.meta.url), 'utf8');
   const defined = new Set([...tokens.matchAll(/(--ctm-[\w-]+)\s*:/gu)].map(match => match[1]));
   for (const name of ['console.css', 'office.css']) {
     const css = await readFile(new URL(name, consoleDir), 'utf8');
@@ -307,7 +307,7 @@ test('the server serves exactly the console files, read-only, with the usual hea
   const logo = await raw(port, { path: '/console/logo.svg' });
   assert.equal(logo.status, 200);
   assert.equal(logo.headers['content-type'], 'image/svg+xml; charset=utf-8');
-  assert.equal(logo.body, await readFile(new URL('../docs/brand/ctm-logo.svg', import.meta.url), 'utf8'));
+  assert.equal(logo.body, await readFile(new URL('../../docs/brand/ctm-logo.svg', import.meta.url), 'utf8'));
   assert.match(logo.headers['content-security-policy'], /img-src 'self'/u);
   // Card U6: the three fonts come from docs/brand/fonts, and the CSP lets the page use them.
   for (const name of ['jersey-15', 'inter-tight', 'silkscreen']) {
@@ -321,7 +321,7 @@ test('the server serves exactly the console files, read-only, with the usual hea
   const tokens = await raw(port, { path: '/console/tokens.css' });
   assert.equal(tokens.status, 200);
   assert.equal(tokens.headers['content-type'], 'text/css; charset=utf-8');
-  assert.equal(tokens.body, await readFile(new URL('../docs/brand/tokens.css', import.meta.url), 'utf8'));
+  assert.equal(tokens.body, await readFile(new URL('../../docs/brand/tokens.css', import.meta.url), 'utf8'));
 
   const files = await readdir(consoleDir);
   const types = { '.html': 'text/html', '.css': 'text/css', '.mjs': 'text/javascript', '.json': 'application/json' };
@@ -346,9 +346,9 @@ test('the server serves exactly the console files, read-only, with the usual hea
 });
 
 test('card U6: every Mark bot has its official mark and brand colour, on the grid and with room for role props', async () => {
-  const { MARKS } = await import('../public/console/agent-marks.mjs');
-  const { spriteMark } = await import('../public/console/sprites.mjs');
-  const { bandCrew, BAND_W } = await import('../public/console/ctm-band.mjs');
+  const { MARKS } = await import('../../public/console/agent-marks.mjs');
+  const { spriteMark } = await import('../../public/console/sprites.mjs');
+  const { bandCrew, BAND_W } = await import('../../public/console/ctm-band.mjs');
   assert.deepEqual(Object.keys(MARKS), ['cursor', 'opencode', 'gemini', 'copilot', 'windsurf', 'kimi', 'deepseek', 'qwen', 'mistral', 'cline', 'warp', 'zed', 'minimax', 'ollama']);
   for (const [key, mark] of Object.entries(MARKS)) {
     assert.equal(spriteKey(key), key);
@@ -376,11 +376,11 @@ test('card U6: every Mark bot has its official mark and brand colour, on the gri
 
 test('card U6: the console fonts are local OFL files, and the CSS asks for no other host', async () => {
   for (const name of ['jersey-15', 'inter-tight', 'silkscreen']) {
-    const bytes = await readFile(new URL(`../docs/brand/fonts/${name}.woff2`, import.meta.url));
+    const bytes = await readFile(new URL(`../../docs/brand/fonts/${name}.woff2`, import.meta.url));
     assert.equal(bytes.subarray(0, 4).toString('latin1'), 'wOF2', name);
   }
   for (const name of ['OFL-jersey15.txt', 'OFL-intertight.txt', 'OFL-silkscreen.txt']) {
-    assert.match(await readFile(new URL(`../docs/brand/fonts/${name}`, import.meta.url), 'utf8'), /SIL Open Font License/u, name);
+    assert.match(await readFile(new URL(`../../docs/brand/fonts/${name}`, import.meta.url), 'utf8'), /SIL Open Font License/u, name);
   }
   const css = await readFile(new URL('console.css', consoleDir), 'utf8');
   for (const url of css.matchAll(/url\("([^"]+)"\)/gu)) assert.match(url[1], /^\/console\/fonts\/[a-z0-9-]+\.woff2$/u);

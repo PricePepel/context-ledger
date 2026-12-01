@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { gradeSlice } from '../evals/latent/grade.mjs';
-import { isSecretPath, normalizeSpace } from '../src/latent.mjs';
-import rules from '../rules/latent-rules.json' with { type: 'json' };
-import cases from '../rules/latent-conformance.json' with { type: 'json' };
+import { gradeSlice } from '../../evals/latent/grade.mjs';
+import { isSecretPath, normalizeSpace } from '../../src/latent.mjs';
+import rules from '../../rules/latent-rules.json' with { type: 'json' };
+import cases from '../../rules/latent-conformance.json' with { type: 'json' };
 
 // H4: rules shared with the Python runtime. rules/latent-rules.json holds the data both
 // languages read; rules/latent-conformance.json holds cases that this file and
 // runtime/tests/test_rule_conformance.py both run, so a rule changed in one language
 // only fails one of the two suites.
 
-const repoFile = path => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
+const repoFile = path => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8'));
 const files = new Map();
 function questionOf(entry) {
   if (entry.question) return entry.question;

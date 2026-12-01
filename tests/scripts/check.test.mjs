@@ -7,10 +7,10 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkFile, formatFinding } from '../scripts/check.mjs';
+import { checkFile, formatFinding } from '../../scripts/check.mjs';
 
 const run = promisify(execFile);
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const script = join(repo, 'scripts', 'check.mjs');
 const utf8 = text => Buffer.from(text, 'utf8');
 const rules = findings => findings.map(finding => finding.rule);
@@ -567,7 +567,7 @@ test('card H10 review 8: a shifted limit is not a lone 1', () => {
 // Card H16: a repeated level-2 heading in docs/evals.md is a finding, except the repeats
 // that were already there, which are listed with their count in the baseline file.
 test('card H16: a new repeated section heading in docs/evals.md is a finding', async () => {
-  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings } = await import('../../scripts/check.mjs');
   const none = new Map();
   const text = '# Evals\n## A card\ntext\n## B card\n## A card\n';
   const repeats = repeatedHeadings(text, none);
@@ -580,7 +580,7 @@ test('card H16: a new repeated section heading in docs/evals.md is a finding', a
 });
 
 test('card H16: baseline repeats pass, one more copy fails, and fenced or deeper headings are ignored', async () => {
-  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings } = await import('../../scripts/check.mjs');
   const allowed = new Map([['## Old card', 2]]);
   assert.deepEqual(repeatedHeadings('## Old card\n## Old card\n', allowed), []);
   assert.deepEqual(repeatedHeadings('## Old card\n## Old card\n## Old card\n', allowed).length, 1);
@@ -589,7 +589,7 @@ test('card H16: baseline repeats pass, one more copy fails, and fenced or deeper
 });
 
 test('card H16 round 1: a fence closes only on a matching run, and a byte order mark hides nothing', async () => {
-  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings } = await import('../../scripts/check.mjs');
   const none = new Map();
   // Inside a four-backtick block, three backticks are text: the example heading stays
   // hidden, and the real repeat after the closing run is found.
@@ -604,7 +604,7 @@ test('card H16 round 1: a fence closes only on a matching run, and a byte order 
 });
 
 test('card H16 round 3: heading spacing and closing hashes cannot hide a repeat, and only spaces close a fence', async () => {
-  const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings, sectionHeadings } = await import('../../scripts/check.mjs');
   const none = new Map();
   for (const copy of [' ## A', '##\tA', '## A ##', '##  A', '   ## A #']) {
     assert.equal(repeatedHeadings(`## A\n${copy}\n`, none).length, 1, JSON.stringify(copy));
@@ -616,7 +616,7 @@ test('card H16 round 3: heading spacing and closing hashes cannot hide a repeat,
 });
 
 test('card H16 round 4: backticks in an HTML comment open no fence, and a hash-only heading is empty', async () => {
-  const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings, sectionHeadings } = await import('../../scripts/check.mjs');
   const none = new Map();
   assert.equal(repeatedHeadings('## A\n<!--\n```\n-->\n## A\n', none).length, 1, 'the repeat after the comment is found');
   assert.equal(repeatedHeadings('## A\n<!-- note -->\n## A\n', none).length, 1, 'a one-line comment ends at once');
@@ -625,7 +625,7 @@ test('card H16 round 4: backticks in an HTML comment open no fence, and a hash-o
 });
 
 test('card H16 round 5: a fence opened on a list item hides its example, and the real repeat after it is found', async () => {
-  const { repeatedHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings } = await import('../../scripts/check.mjs');
   const text = '## A\n- ```md\n  ## A\n  ```\n## A\n';
   assert.deepEqual(repeatedHeadings(text, new Map()).map(repeat => repeat.index), [text.lastIndexOf('## A')]);
   assert.deepEqual(repeatedHeadings('## A\n1. ~~~\n   ## A\n   ~~~\n', new Map()), [], 'a numbered item too');
@@ -637,7 +637,7 @@ test('card H16 round 5: a fence opened on a list item hides its example, and the
 
 test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
   const { readFileSync } = await import('node:fs');
-  const { repeatedHeadings, sectionHeadings } = await import('../scripts/check.mjs');
+  const { repeatedHeadings, sectionHeadings } = await import('../../scripts/check.mjs');
   assert.deepEqual(repeatedHeadings(readFileSync(join(repo, 'docs', 'evals.md'), 'utf8')), []);
   const baseline = JSON.parse(readFileSync(join(repo, 'scripts', 'evals-duplicate-headings.json'), 'utf8'));
   // The baseline may only shrink: every entry is one of the 26 repeats on main when H16

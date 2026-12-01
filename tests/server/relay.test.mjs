@@ -8,15 +8,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { InputError } from '../src/errors.mjs';
-import { packetId } from '../src/graph.mjs';
-import { buildParcel, serializeParcel } from '../src/parcel.mjs';
-import { createRelay, defaultLimits, listeningNotice, maxSealedBytes, relayName } from '../src/relay.mjs';
+import { InputError } from '../../src/errors.mjs';
+import { packetId } from '../../src/graph.mjs';
+import { buildParcel, serializeParcel } from '../../src/parcel.mjs';
+import { createRelay, defaultLimits, listeningNotice, maxSealedBytes, relayName } from '../../src/relay.mjs';
 import {
   accessToken, checkRelay, deleteSealed, fetchSealed, formatCode, isLoopback, newSecret, openParcel, parseCode,
   relayOrigin, sealParcel, sendSealed,
-} from '../src/relay-client.mjs';
-import { openStore } from '../src/store.mjs';
+} from '../../src/relay-client.mjs';
+import { openStore } from '../../src/store.mjs';
 
 const uuid = n => `0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
 const transcript = [
@@ -306,7 +306,7 @@ test('R2: a parcel expires on an idle relay, with no request to prompt it', asyn
 });
 
 test('R2: the relay imports only Node built-ins, so it cannot open a ledger', async () => {
-  const source = readFileSync(new URL('../src/relay.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/relay.mjs', import.meta.url), 'utf8');
   // Every module specifier, in either kind of quotes: import and export from, a bare
   // import, a dynamic import and require.
   const specifiers = [...source.matchAll(/\b(?:from|import|require)\s*\(?\s*(['"`])([^'"`]+)\1/gu)].map(match => match[2]);

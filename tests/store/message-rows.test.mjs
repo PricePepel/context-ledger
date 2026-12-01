@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { schemaVersion } from '../src/migrate.mjs';
-import { openStore } from '../src/store.mjs';
-import { startMcp } from './mcp-client.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { schemaVersion } from '../../src/migrate.mjs';
+import { openStore } from '../../src/store.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card P1c: one messages row per turn with stable keys, schema version 3
 // (docs/evals.md, "P1c — One row per message, stable keys"). Synthetic data only.
@@ -18,7 +18,7 @@ import { bearer, ledgerToken } from './ledger-auth.mjs';
 const nul = String.fromCodePoint(0);
 const bell = String.fromCodePoint(7);
 
-// The DDL of 19f6522, the last build without schema versions (as in tests/projects.test.mjs).
+// The DDL of 19f6522, the last build without schema versions (as in tests/store/projects.test.mjs).
 const versionZeroDdl = `
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS sessions (

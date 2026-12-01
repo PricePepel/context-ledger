@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { schemaVersion } from '../src/migrate.mjs';
-import { openStore } from '../src/store.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { schemaVersion } from '../../src/migrate.mjs';
+import { openStore } from '../../src/store.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // Cycle 10 F3. A version 0 file is built here with the DDL of 19f6522, the last build
 // without schema versions, and filled with rows a real store produced. Synthetic data.

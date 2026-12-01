@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { gradeHandoff, makeParties, parties } from '../demo/fixtures.mjs';
-import { leoReference } from '../demo/reference-graphs.mjs';
+import { gradeHandoff, makeParties, parties } from '../../demo/fixtures.mjs';
+import { leoReference } from '../../demo/reference-graphs.mjs';
 
 const right = {
   port: 4317, deadline: 'Saturday at 19:00', recordingSlot: 'Saturday 17:00', leoPairsOn: 'the MCP adapter',
@@ -28,7 +28,7 @@ test('the grader rejects the superseded answers and missing or negated ones', ()
 
 test('the committed demo files match the fixtures, and chatter only appends', async () => {
   for (const { source, transcript } of Object.values(parties)) {
-    assert.equal(await readFile(new URL(`../demo/${source}`, import.meta.url), 'utf8'), transcript + '\n');
+    assert.equal(await readFile(new URL(`../../demo/${source}`, import.meta.url), 'utf8'), transcript + '\n');
   }
   const long = makeParties(50).leo.transcript.split('\n');
   const short = parties.leo.transcript.split('\n');

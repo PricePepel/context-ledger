@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { diffCounts, diffGraphs, diffSections } from '../src/diff.mjs';
-import { toolList } from '../src/mcp/tools.mjs';
-import { InputError, openStore } from '../src/store.mjs';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
-import { startMcp } from './mcp-client.mjs';
+import { diffCounts, diffGraphs, diffSections } from '../../src/diff.mjs';
+import { toolList } from '../../src/mcp/tools.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
 
 // Card G11: what changed between two snapshots of one party's graph. Synthetic data only.
 const say = text => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });

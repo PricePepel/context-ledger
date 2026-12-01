@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { resultSize as measure } from '../src/paging.mjs';
+import { resultSize as measure } from '../../src/paging.mjs';
 
 // Put paged JSON results back together, as a client following more would.
 export function mergePages(rootKey, pages) {

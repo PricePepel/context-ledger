@@ -3,12 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 // Card D1: the T3 Code guide gives commands that match the README and the code.
-const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/gu, '\n');
+const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replace(/\r\n/gu, '\n');
 
 test('D1: the T3 Code guide matches the code and the README', () => {
   const guide = read('docs/integrations/t3code.md');
   const readme = read('README.md');
-  assert.ok(existsSync(new URL('../src/mcp.mjs', import.meta.url)));
+  assert.ok(existsSync(new URL('../../src/mcp.mjs', import.meta.url)));
   // Every registration command names the server context-ledger and runs node with src/mcp.mjs.
   // Full commands only: lines that register a server and run node.
   const commands = guide.split('\n').filter(line => /mcp add/u.test(line) && /-- node /u.test(line));

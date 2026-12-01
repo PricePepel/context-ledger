@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bearer, ledgerToken } from './ledger-auth.mjs';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // G2 acceptance: a published graph is retrievable after the server restarts on the same database.
 async function startServer(database) {

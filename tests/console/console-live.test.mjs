@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createModel } from '../public/console/model.mjs';
-import { liveSource } from '../public/console/source.mjs';
+import { createModel } from '../../public/console/model.mjs';
+import { liveSource } from '../../public/console/source.mjs';
 
 // Card U1 review fixes (Codex, 2026-11-17): the console's model rules and its live
 // polling against a fake ledger. Synthetic graphs only.

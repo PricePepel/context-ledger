@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { GraphInputError, validateGraph } from '../src/graph.mjs';
-import { InputError, openStore } from '../src/store.mjs';
+import { GraphInputError, validateGraph } from '../../src/graph.mjs';
+import { InputError, openStore } from '../../src/store.mjs';
 
 const remoteId = 'c'.repeat(64);
 const remote = {

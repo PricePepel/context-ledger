@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { handoffMarkdown } from '../src/handoff.mjs';
-import { buildBundle, verifyBundle, writeBundle } from '../src/sign.mjs';
-import { openStore } from '../src/store.mjs';
+import { handoffMarkdown } from '../../src/handoff.mjs';
+import { buildBundle, verifyBundle, writeBundle } from '../../src/sign.mjs';
+import { openStore } from '../../src/store.mjs';
 
 const uuid = n => `0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
 const transcript = [['user', 'Vera: the relay ships on port 6100.'], ['assistant', 'Noted: port 6100.']]

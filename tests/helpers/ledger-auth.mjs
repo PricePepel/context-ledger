@@ -2,7 +2,7 @@
 // its temporary database, the way the CLI and the MCP adapter do. The file is per port.
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { readTokenFile, tokenFileFor } from '../src/token.mjs';
+import { readTokenFile, tokenFileFor } from '../../src/token.mjs';
 
 const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 

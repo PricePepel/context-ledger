@@ -1,7 +1,7 @@
 // Card U7: the console's swarm room, its pure summary of a run snapshot.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agentBucket, isRunSnapshot, swarmSummary } from '../public/console/swarm-room.mjs';
+import { agentBucket, isRunSnapshot, swarmSummary } from '../../public/console/swarm-room.mjs';
 
 const agent = (state, verified = false) => ({ id: 1, state, verified });
 
@@ -66,7 +66,7 @@ test('U7 review: only an object with agents and a known state is a run the room 
 
 // Card U8: the pixel robot the console's swarm room and the swarm page both draw.
 test('U8: the robot is a fixed grid of whole pixels with three kinds of part', async () => {
-  const { AGENT_GRID, swarmAgentPixels } = await import('../public/console/swarm-agent.mjs');
+  const { AGENT_GRID, swarmAgentPixels } = await import('../../public/console/swarm-agent.mjs');
   const pixels = swarmAgentPixels();
   assert.deepEqual(pixels, swarmAgentPixels(), 'the same every time');
   for (const [x, y, width, height, part] of pixels) {
@@ -80,7 +80,7 @@ test('U8: the robot is a fixed grid of whole pixels with three kinds of part', a
 });
 
 test('U8: the robot is drawn with class names only, no fill, style or text from outside', async () => {
-  const { swarmAgentSvg } = await import('../public/console/swarm-agent.mjs');
+  const { swarmAgentSvg } = await import('../../public/console/swarm-agent.mjs');
   const made = [];
   const doc = { createElementNS: (ns, name) => { const node = { ns, name, attrs: {}, children: [], setAttribute(key, value) { this.attrs[key] = value; }, append(child) { this.children.push(child); } }; made.push(node); return node; } };
   const svg = swarmAgentSvg(doc);

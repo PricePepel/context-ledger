@@ -11,10 +11,10 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { InstallError, mcpPath, mcpServerCommand, unsafeSpecLine } from '../src/install.mjs';
-import { staticFiles } from '../src/static-files.mjs';
+import { InstallError, mcpPath, mcpServerCommand, unsafeSpecLine } from '../../src/install.mjs';
+import { staticFiles } from '../../src/static-files.mjs';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const bin = join(repo, 'bin', 'context-ledger.mjs');
 const cli = join(repo, 'src', 'cli.mjs');
 const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
@@ -136,7 +136,7 @@ test('P5c: the package is publishable, and the tarball holds only the allowlist'
   const { stdout } = await run(process.execPath, [npmScript('npm-cli.js'), 'pack', '--dry-run', '--json'], { cwd: repo, encoding: 'utf8', timeout: 120_000 });
   const files = JSON.parse(stdout)[0].files.map(file => file.path.replaceAll('\\', '/')).sort();
   // Card U10: the brand files the server serves, and the licences that travel with the
-  // fonts, are the only files from docs/ (tests/package-files.test.mjs names each one).
+  // fonts, are the only files from docs/ (tests/cli/package-files.test.mjs names each one).
   const brandFiles = ['docs/brand/tokens.css', 'docs/brand/ctm-logo.svg',
     ...['inter-tight.woff2', 'jersey-15.woff2', 'silkscreen.woff2', 'OFL-intertight.txt', 'OFL-jersey15.txt', 'OFL-silkscreen.txt'].map(name => `docs/brand/fonts/${name}`)];
   const brand = path => brandFiles.includes(path);
