@@ -51,6 +51,10 @@ def _refuse(name, data, why):
     raise LibraryError(f"{name} is not a safetensors file: {why}. The runtime loads only safetensors files.")
 
 
+def _no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
 def _no_repeats(pairs):
     seen = {}
     for key, value in pairs:
@@ -155,7 +159,7 @@ def check_header(metadata, part, hub_id, name="The file"):
                            "it is not loaded.")
     if "config" in metadata:
         try:
-            config = json.loads(metadata["config"], object_pairs_hook=_no_repeats)
+            config = json.loads(metadata["config"], object_pairs_hook=_no_repeats, parse_constant=_no_constant)
         except (ValueError, RecursionError):
             config = None
         if not isinstance(config, dict):

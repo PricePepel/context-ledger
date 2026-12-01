@@ -10234,7 +10234,21 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the https base address the files are served from, with `--from`;
   - the folder, with `--folder` (default `LATENT_HUB`).
 
-  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header. A file that fails is deleted.
+  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails leaves nothing behind; a part already in the folder is reported and left alone.
+
+### Threat model (added after review round 4)
+
+These rules guard against three things:
+- a server, or a person in the middle, that serves other bytes (rule 2, and https);
+- a file that runs code when it is loaded (rule 1);
+- a library folder that was redirected beforehand by a link or junction, or changed by accident or by a sync tool.
+
+A program that runs as the same user and races the runtime or the pull command is outside what this card can stop. Such a program can already rewrite `runtime/latent_hub/manifest.json` and the runtime's own code. The guarantee against it is narrower, and it holds:
+- Every load reads a part once and checks it against the shipped manifest and the format, then uses only those bytes.
+- A change in the folder makes a load fail. It never makes other bytes load.
+- The pull command removes only its own staging file. A part already in the folder, valid or not, and a file changed by someone else are reported and left alone.
+- Where the OS offers directory handles (POSIX), staging, publication, cleanup and reads go through the checked folder's handle.
+- On Windows, the folder's identity is checked again around every step.
 
 ### What is tested and the expected result
 
@@ -10368,3 +10382,21 @@ Verdict: request changes, with 5 medium and 6 low findings and no high one. Code
 11. *(low)* The precedence test searched the source text. It now runs `transfer.register_from_env` with a fake torch and a fake pair, after a hub route and after a hub refusal. Startup stops both times, and the hub's decision stays.
 
 FYI, logged: a FIFO swapped in at the very moment of the open is not tested. The `O_NONBLOCK` flag, and the refusal of a FIFO that is already there, are tested.
+
+### T1d review, round 4 (2026-12-01, Codex, read-only, of 9a73429)
+
+Verdict: request changes, with 4 medium and 7 low findings and no high one. Codex again checked that both of Ruslan's rules hold on the production path, and that each round-3 test tells the fixed behaviour from the old one. It also ran the shape test against the parent commit. Regression tests are in `runtime/tests/latent_hub/test_review4.py`. Every runtime test passes on Windows and on Linux (WSL).
+
+1. *(medium, repeat of round 2 item 2 and round 3 item 2)* Publication and cleanup could act on a replacement entry. On POSIX, staging is now created relative to the folder's handle (`O_CREAT|O_EXCL|O_NOFOLLOW`, private), and publication, the read-back and cleanup go through the same handle. On Windows they go by path, with the folder's identity checked around each step. Cleanup removes only the staging file this download created, after checking its identity. The tests from rounds 2 and 3 cover a replaced staging file and changes after publication.
+
+   This is a repeat. AGENTS.md section 4 asks for a `scripts/check.mjs` rule or an API change, or a reason why neither is practical. No text pattern can detect a race between two programs. The API change made here is the narrowest available: one staging, publish and cleanup path, all bound to the folder handle where the OS has one. The remaining window needs another program running as the same user. Such a program can already rewrite the shipped manifest and the code, so the eval now states this threat model, and the load-time guarantee against it holds. Windows has no handle-relative rename in the standard library. A `ctypes` route through `SetFileInformationByHandle` would add native code for a case the threat model leaves out.
+2. *(medium)* A link or a hard link that appeared while a part was read went unseen. After the read, the opened file's link count, and what now stands under the name, are checked again. A change there refuses the bytes. Tests: a hard link made during the read (all systems), and the name replaced by a symbolic link during the read (POSIX; on Windows an open file cannot be renamed).
+3. *(medium)* A shard index that was not an object crashed startup, and one without `weight_map` passed as empty. An index must now be an object with a non-empty `weight_map`. Otherwise the model has no key and is refused by name. There are tests through `pin_of` and through startup registration.
+4. *(medium)* A FIFO at `refs/main` or `config.json` could block startup on POSIX. Every cache file is now read through one function, which opens without blocking and reads only a regular file. Hugging Face's links to its blob files are still followed. There is a POSIX test for each file.
+5. *(low)* A ref with surrounding spaces passed, because of `strip()`. A ref must now be exactly 40 hex digits plus at most one line ending. The tests are split, and include cases the parent commit accepted.
+6. *(low)* Memory peaked with two full copies of a part. The pull drops its staged bytes before the read-back, and registration without a runner drops each part's bytes as soon as the part is checked. No test was added: a check needs either a part near the 1 GiB limit, or a memory probe that differs between systems. The test that no bytes are kept without a runner (round 2) still holds.
+7. *(low)* Ordinary filesystem errors escaped as tracebacks. A folder beneath a file, a folder that cannot be made, and a read error after the open are now refusals. Tests: pull preflight, and a refused route at startup.
+8. *(low)* A conflicting `LATENT_MAPPER` loaded its models before the conflict check. The check now runs right after the checkpoint's metadata is read. The test fails if the pair constructor is called at all.
+9. *(low)* `NaN` and `Infinity` passed in a part's config. They are now refused. There is a test.
+10. *(low)* The receipt test never kept a non-null decoder digest. It now covers a split route with two different digests and a pivot route with a null one.
+11. *(low)* The eval and the design said a file that fails is deleted. Both now say exactly what happens: a failed download leaves nothing behind, and a part already in the folder is reported and left alone. A test covers a part already in the folder that matches its checksum but fails the header check.

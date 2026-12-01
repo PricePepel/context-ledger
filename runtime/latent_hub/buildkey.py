@@ -15,12 +15,14 @@ import hashlib
 import json
 import os
 import re
+import stat
 
 from .library import FILE, LibraryError, NAME, build_key
 
 TOKENIZER_FILES = ("tokenizer.json", "tokenizer_config.json", "tokenizer.model", "vocab.json", "vocab.txt",
                    "merges.txt", "special_tokens_map.json", "added_tokens.json", "spiece.model")
 REVISION = re.compile(r"[0-9a-f]{40}")
+REF = re.compile(r"([0-9a-f]{40})(?:\r?\n)?")
 LOAD_DTYPE = "bf16"    # latent_transfer.pair.load_model loads in bfloat16
 KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
@@ -44,33 +46,46 @@ def snapshot(model, env):
         return None
     folder = os.path.join(cache_root(env), "models--" + model.replace("/", "--"))
     try:
-        with open(os.path.join(folder, "refs", "main"), encoding="ascii") as handle:
-            text = handle.read(64)
-    except (OSError, UnicodeDecodeError):
+        text = read_regular(os.path.join(folder, "refs", "main"), 64).decode("ascii")
+    except (OSError, ValueError, UnicodeDecodeError):
         return None
-    if len(text) > 42:   # 40 hex digits and a line ending; anything longer is not a ref
+    match = REF.fullmatch(text)   # exactly 40 hex digits and at most one line ending
+    if not match:
         return None
-    revision = text.strip()
+    revision = match.group(1)
     if not REVISION.fullmatch(revision):
         return None
     files = os.path.join(folder, "snapshots", revision)
     return (revision, files) if os.path.isdir(files) else None
 
 
+def read_regular(path, limit):
+    """At most `limit` bytes of a regular file, or ValueError. Hugging Face's links to its blob
+    files are followed; a FIFO, device or folder is refused without blocking (O_NONBLOCK)."""
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    handle = os.open(path, flags)
+    with os.fdopen(handle, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("not a regular file")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("larger than this runtime reads")
+    return data
+
+
 def file_sha256(path):
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("not a regular file")
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
 
 def _config(files):
-    with open(os.path.join(files, "config.json"), "rb") as handle:
-        raw = handle.read(MAX_CONFIG_BYTES + 1)
-    if len(raw) > MAX_CONFIG_BYTES:
-        raise LibraryError("config.json is larger than this runtime reads.")
-    config = json.loads(raw.decode("utf-8"))
+    config = json.loads(read_regular(os.path.join(files, "config.json"), MAX_CONFIG_BYTES).decode("utf-8"))
     if not isinstance(config, dict):
         raise LibraryError("config.json is not an object.")
     return config
@@ -114,12 +129,11 @@ def _indexes_name_only(files, indexes, weights):
     """Whether every shard a *.index.json names is one of the hashed top-level weights files.
     A shard in a subfolder, or one not hashed, would load without being in the key."""
     for index in indexes:
-        with open(os.path.join(files, index), "rb") as handle:
-            raw = handle.read(MAX_CONFIG_BYTES * 16 + 1)
-        if len(raw) > MAX_CONFIG_BYTES * 16:
+        body = json.loads(read_regular(os.path.join(files, index), MAX_CONFIG_BYTES * 16).decode("utf-8"))
+        shards = body.get("weight_map") if isinstance(body, dict) else None
+        if not isinstance(shards, dict) or not shards:
             return False
-        shards = json.loads(raw.decode("utf-8")).get("weight_map", {})
-        if not isinstance(shards, dict) or not all(isinstance(v, str) and v in weights for v in shards.values()):
+        if not all(isinstance(v, str) and v in weights for v in shards.values()):
             return False
     return True
 

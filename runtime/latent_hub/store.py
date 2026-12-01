@@ -28,6 +28,7 @@ import contextlib
 import hashlib
 import http.client
 import os
+import secrets
 import stat
 import tempfile
 import urllib.error
@@ -74,12 +75,15 @@ def _folder(folder, create=False):
         raise LibraryError("The library folder must be a path.")
     folder = os.path.abspath(os.path.expanduser(folder))
     try:
-        info = os.lstat(folder)
-    except FileNotFoundError:
-        if not create:
-            raise LibraryError("The library folder does not exist.") from None
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        info = os.lstat(folder)
+        try:
+            info = os.lstat(folder)
+        except FileNotFoundError:
+            if not create:
+                raise LibraryError("The library folder does not exist.") from None
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            info = os.lstat(folder)
+    except OSError:   # a file where a parent folder belongs, no permission, ...
+        raise LibraryError("The library folder cannot be made or read.") from None
     if _linked(info) or os.path.islink(folder) or os.path.isjunction(folder):
         raise LibraryError(f"The library folder {LINKED}; it is not used.")
     if not stat.S_ISDIR(info.st_mode):
@@ -148,7 +152,21 @@ def read_verified(folder, part):
             if info.st_size != part["bytes"]:
                 raise LibraryError(f"{part['file']} is not the size the manifest gives.")
             _same_folder(folder, before)
-            data = stream.read(part["bytes"] + 1)
+            try:
+                data = stream.read(part["bytes"] + 1)
+            except OSError:
+                raise LibraryError(f"{part['file']} could not be read.") from None
+            # Checked again after the read: a link or a hard link that appeared meanwhile, or
+            # another file now under the name, means the folder changed; nothing is used.
+            try:
+                again = os.stat(name, follow_symlinks=False, **where)
+            except OSError:
+                raise LibraryError(f"{part['file']} changed while it was read; it is not used.") from None
+            if (os.fstat(stream.fileno()).st_nlink != 1 or _linked(again)
+                    or _identity(again) != _identity(seen)):
+                raise LibraryError(f"{part['file']} changed while it was read (a link or another name "
+                                   "appeared); it is not used.")
+            _same_folder(folder, before)
     if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
         raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256.")
     return data
@@ -207,39 +225,90 @@ def part_url(base_url, part):
     return urllib.parse.urlunsplit(("https", split.netloc, split.path.rstrip("/") + "/" + part["file"], "", ""))
 
 
-def _publish(folder, before, temporary, staged, target_name):
-    """Move the checked temporary file into place under `target_name`, inside the checked folder,
+def _stage(anchor, folder):
+    """(file object, name, lstat) of a new private staging file inside the checked folder:
+    created exclusively, never through a link, relative to the folder's handle where the OS
+    has one (POSIX), else by mkstemp."""
+    if anchor is None:
+        handle, path = tempfile.mkstemp(dir=folder, prefix=".fetch-")
+        name = os.path.basename(path)
+    else:
+        name = ".fetch-" + secrets.token_hex(12)
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        handle = os.open(name, flags, 0o600, dir_fd=anchor)
+    out = os.fdopen(handle, "w+b")
+    return out, name, os.fstat(out.fileno())
+
+
+def _publish(anchor, folder, before, staging, staged, target_name):
+    """Move the checked staging file into place under `target_name`, inside the checked folder,
     and confirm that what now stands there is the file that was checked."""
-    with _anchor(folder, before) as anchor:
-        source, where = _at(anchor, folder, os.path.basename(temporary))
-        target, _ = _at(anchor, folder, target_name)
-        try:
-            current = os.stat(source, follow_symlinks=False, **where)
-        except OSError:
-            raise LibraryError("The downloaded file was moved before it was kept; it was not kept.") from None
-        if _identity(current) != _identity(staged) or _linked(current):
-            raise LibraryError("The downloaded file was replaced before it was kept; it was not kept.")
-        if anchor is not None:
-            os.replace(source, target, src_dir_fd=anchor, dst_dir_fd=anchor)
-        else:
-            _same_folder(folder, before)
-            os.replace(source, target)
+    source, where = _at(anchor, folder, staging)
+    target, _ = _at(anchor, folder, target_name)
+    try:
+        current = os.stat(source, follow_symlinks=False, **where)
+    except OSError:
+        raise LibraryError("The downloaded file was moved before it was kept; it was not kept.") from None
+    if _identity(current) != _identity(staged) or _linked(current):
+        raise LibraryError("The downloaded file was replaced before it was kept; it was not kept.")
+    if anchor is not None:
+        os.replace(source, target, src_dir_fd=anchor, dst_dir_fd=anchor)
+    else:
         _same_folder(folder, before)
-        placed = os.stat(target, follow_symlinks=False, **where)
-        if _identity(placed) != _identity(staged):
-            raise LibraryError("Another file took the downloaded file's place; check the library folder.")
+        os.replace(source, target)
+    _same_folder(folder, before)
+    placed = os.stat(target, follow_symlinks=False, **where)
+    if _identity(placed) != _identity(staged):
+        raise LibraryError("Another file took the downloaded file's place; check the library folder.")
+
+
+def _discard(anchor, folder, staging, staged):
+    """Remove this download's own staging file, and nothing that took its name since."""
+    name, where = _at(anchor, folder, staging)
+    try:
+        info = os.stat(name, follow_symlinks=False, **where)
+    except OSError:
+        return
+    if _identity(info) == _identity(staged):
+        with contextlib.suppress(OSError):
+            os.unlink(name, **where)
+
+
+def _download(part, url, out, opener, timeout):
+    """Stream the part into `out`, checking size and SHA-256 against the manifest as it comes."""
+    digest, size = hashlib.sha256(), 0
+    try:
+        with opener(url, timeout=timeout) as response:
+            while True:
+                chunk = response.read(CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > part["bytes"]:
+                    raise LibraryError(f"{part['file']} is larger than the manifest says; the download was stopped.")
+                digest.update(chunk)
+                out.write(chunk)
+    except LibraryError:
+        raise
+    except (http.client.HTTPException, ValueError):   # a broken or truncated response
+        raise LibraryError(f"{part['file']}: the server's response broke off; it was not kept.") from None
+    if size != part["bytes"] or digest.hexdigest() != part["sha256"]:
+        raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256; it was not kept.")
 
 
 def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
     """Download one part into `folder` and keep it only when it passes every check.
 
-    The bytes go to a private temporary file in the folder. Size and SHA-256 are checked
-    against the manifest while downloading; then the temporary file is read back through the
-    same handle, hashed again and passed to `validate(bytes)` (pull passes the safetensors
-    and header check). Only a file that passed all of it is moved into place under its
-    SHA-256. A part already there and correct is not downloaded again; a link or junction
-    where the part belongs is refused, not replaced. Only https is read, and a redirect to
-    anything else is refused. The runtime never calls this on its own. Returns the path.
+    The bytes go to a private staging file created in the checked folder (relative to its
+    handle on POSIX). Size and SHA-256 are checked against the manifest while downloading;
+    then the staging file is read back through the same handle, hashed again and passed to
+    `validate(bytes)` (pull passes the safetensors and header check). Only a file that passed
+    all of it is moved into place under its SHA-256, and what then stands there is read back
+    by every load check. Only this download's staging file is ever removed: a part already
+    in the folder, valid or not, and a file changed by someone else are left alone. A part
+    already there and correct is not downloaded again; a link or junction where the part
+    belongs is refused, not replaced. Only https is read, and a redirect to anything else is
+    refused. The runtime never calls this on its own. Returns the path.
     """
     url = part_url(base_url, part)
     folder, before = _folder(folder, create=True)
@@ -249,48 +318,37 @@ def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
             raise LibraryError(f"Something that {LINKED} stands where {part['file']} belongs; remove it first.")
     except FileNotFoundError:
         pass
+    except OSError:
+        raise LibraryError(f"The library folder cannot be read where {part['file']} belongs.") from None
     try:
-        data = read_verified(folder, part)
+        existing = read_verified(folder, part)
     except LibraryError:
-        data = None   # absent or damaged: fetched below
-    if data is not None:
+        existing = None   # absent or damaged: fetched below
+    if existing is not None:
         if validate:
-            validate(data)
+            validate(existing)   # a listed file that fails is reported and left alone
         return target
-    digest, size = hashlib.sha256(), 0
-    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".fetch-")
-    staged = None
     try:
-        with os.fdopen(handle, "w+b") as out:
-            staged = os.fstat(out.fileno())
+        with _anchor(folder, before) as anchor:
+            out, staging, staged = _stage(anchor, folder)
             try:
-                with opener(url, timeout=timeout) as response:
-                    while True:
-                        chunk = response.read(CHUNK)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        if size > part["bytes"]:
-                            raise LibraryError(f"{part['file']} is larger than the manifest says; "
-                                               "the download was stopped.")
-                        digest.update(chunk)
-                        out.write(chunk)
-            except LibraryError:
-                raise
-            except (http.client.HTTPException, ValueError):   # a broken or truncated response
-                raise LibraryError(f"{part['file']}: the server's response broke off; it was not kept.") from None
-            if size != part["bytes"] or digest.hexdigest() != part["sha256"]:
-                raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256; it was not kept.")
-            out.flush()
-            out.seek(0)
-            data = out.read(part["bytes"] + 1)
-        if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
-            raise LibraryError(f"{part['file']} changed on disk while it was downloaded; it was not kept.")
-        if validate:
-            validate(data)
-        _publish(folder, before, temporary, staged, local_name(part))
-    finally:
-        _discard(temporary, staged)
+                with out:
+                    _download(part, url, out, opener, timeout)
+                    out.flush()
+                    out.seek(0)
+                    data = out.read(part["bytes"] + 1)
+                if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
+                    raise LibraryError(f"{part['file']} changed on disk while it was downloaded; it was not kept.")
+                if validate:
+                    validate(data)
+                del data   # the readback below reads the file again; do not hold two copies
+                _publish(anchor, folder, before, staging, staged, local_name(part))
+            finally:
+                _discard(anchor, folder, staging, staged)
+    except urllib.error.URLError:
+        raise   # the server or the network failed: pull reports the download as failed
+    except OSError:
+        raise LibraryError(f"{part['file']} could not be written to the library folder; it was not kept.") from None
     # What now stands in the folder must pass every load check, or the pull did not succeed.
     # It is not removed: it is no longer this download's file.
     try:
@@ -301,17 +359,6 @@ def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
         raise LibraryError(f"{part['file']} changed after it was moved into place ({error}); "
                            "the runtime will not load it. Check the library folder.") from None
     return target
-
-
-def _discard(temporary, staged):
-    """Remove this download's own temporary file, and nothing that took its name since."""
-    try:
-        info = os.lstat(temporary)
-    except OSError:
-        return
-    if staged is None or _identity(info) == _identity(staged):
-        with contextlib.suppress(OSError):
-            os.remove(temporary)
 
 
 def pull_part(part, base_url, folder, hub_id, opener=https_open, timeout=60):

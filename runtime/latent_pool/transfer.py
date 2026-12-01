@@ -106,6 +106,8 @@ def register_from_env(registry, root, env):
         sender, receiver = state["sender"], state["receiver"]
     except (OSError, RuntimeError, KeyError, TypeError) as error:
         raise SystemExit(f"LATENT_MAPPER is not a usable mapper checkpoint: {checkpoint} ({error})") from None
+    if registry.decided(sender, receiver):   # before any model is loaded
+        raise SystemExit("LATENT_MAPPER and LATENT_HUB both decide this model pair; set only one of them for it.")
     device = env.get("LATENT_MAPPER_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
     pair = TransferPair(sender, receiver, device=device, checkpoint=checkpoint)
     service = TransferService(root, pair)

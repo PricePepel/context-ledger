@@ -51,14 +51,19 @@ class BuildKeys(unittest.TestCase):
                      "special_tokens_map.json"):
             with self.subTest(name):
                 path = os.path.join(files, name)
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write("{}")
-                changed = buildkey.key_of(MODEL_A, self.env)
-                self.assertNotEqual(changed, base)
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write('{"x": 1}')
-                self.assertNotEqual(buildkey.key_of(MODEL_A, self.env), changed)
-                os.remove(path)
+                first, second = ('{"weight_map": {"a": "model.safetensors"}}',
+                                 '{"weight_map": {"b": "model.safetensors"}}') if name.endswith("index.json")                     else ("{}", '{"x": 1}')
+                try:
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(first)
+                    changed = buildkey.key_of(MODEL_A, self.env)
+                    self.assertIsNotNone(changed)
+                    self.assertNotEqual(changed, base)
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(second)
+                    self.assertNotEqual(buildkey.key_of(MODEL_A, self.env), changed)
+                finally:
+                    os.remove(path)
         for name in ("README.md", "LICENSE", ".gitattributes", "pytorch_model.bin"):
             with self.subTest(name):
                 path = os.path.join(files, name)

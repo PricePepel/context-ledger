@@ -71,8 +71,8 @@ class AfterPublication(Base):
     def change_after_publish(self, how):
         real = store._publish
 
-        def publish_then_change(folder, before, temporary, staged, name):
-            real(folder, before, temporary, staged, name)
+        def publish_then_change(anchor, folder, before, staging, staged, name):
+            real(anchor, folder, before, staging, staged, name)
             how(os.path.join(folder, name))
 
         return mock.patch.object(store, "_publish", publish_then_change)

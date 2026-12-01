@@ -98,11 +98,11 @@ class Publication(Base):
         foreign = os.path.join(self.root, "foreign")
         real = store._publish
 
-        def swap_then_publish(folder, before, temporary, staged, name):
+        def swap_then_publish(anchor, folder, before, staging, staged, name):
             with open(foreign, "wb") as handle:
                 handle.write(b"someone else's file")
-            os.replace(foreign, temporary)
-            return real(folder, before, temporary, staged, name)
+            os.replace(foreign, os.path.join(folder, staging))
+            return real(anchor, folder, before, staging, staged, name)
 
         with mock.patch.object(store, "_publish", swap_then_publish):
             with self.assertRaises(LibraryError) as caught:

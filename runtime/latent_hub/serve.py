@@ -99,6 +99,7 @@ def register_library(registry, library, folder, loaded, runner_factory=None, max
                     if digest not in checked and digest not in fresh:
                         metadata, index, data = load_part(folder, part, route["hub"])
                         fresh[digest] = (metadata, index, data if runner_factory else None)
+                        data = None   # without a runner the bytes go now, not at the next part
                     parts[role] = checked.get(digest) or fresh[digest]
             except LibraryError as error:
                 registry.refuse(sender, receiver, f"{library.label} cannot use its {role} for this hand-off: {error}")

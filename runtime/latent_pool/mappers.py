@@ -53,6 +53,12 @@ class MapperRegistry:
                 raise ValueError(f"{sender_model} -> {receiver_model} is already decided by another mapper source.")
             self._refused[key] = {"sender": sender_model, "receiver": receiver_model, "reason": message}
 
+    def decided(self, sender_model, receiver_model):
+        """Whether the pair already has a mapper or a refusal."""
+        key = (model_hash(sender_model), model_hash(receiver_model))
+        with self._lock:
+            return key in self._pairs or key in self._refused
+
     def listing(self):
         """GET /latent/mappers: the served pairs, and the refused ones when there are any."""
         with self._lock:

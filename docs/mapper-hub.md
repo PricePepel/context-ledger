@@ -190,7 +190,7 @@ The files themselves are not in the package: 0.6 GB is too large for it.
 ### Download and load
 
 - **Download is a command the user runs,** `python -m latent_hub pull` (T1d, run from `runtime/`), for the models they have, and it downloads only with `--yes`. The runtime never fetches on its own (AGENTS.md section 6: no background collection).
-- `fetch` reads over https only, refuses a redirect to anything else, stops when a file exceeds its declared size, and keeps the file only when size and SHA-256 match. A file that fails is deleted.
+- `fetch` reads over https only, refuses a redirect to anything else, stops when a file exceeds its declared size, and keeps the file only when size, SHA-256, the safetensors layout and its header all pass, checked before the file is moved into place. A download that fails leaves nothing behind; a part already in the folder is reported and left alone (T1d).
 - **A part is stored under its SHA-256,** never under a name from the manifest.
 - **Every load checks again.** The library folder is writable by other local programs. `read_verified` opens the file once and returns the bytes it checked, and the loader reads those bytes, not the path.
 - **Format: safetensors only** (Ruslan, 2026-11-28). The file holds tensors and no code. The runtime parses the format itself and never calls `torch.load` on a library file; a pickle or `torch.save` file is refused even when its checksum matches. Today's direct checkpoints are `torch.save` files, so they must be converted before they ship.
