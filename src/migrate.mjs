@@ -1,8 +1,9 @@
 // Schema versions of ledger.sqlite, kept in PRAGMA user_version. A file written before
 // versions existed is version 0 and is upgraded in place when a store opens it.
 import { appendEvent } from './reviews.mjs';
+import { roomSyncSchema } from './room-sync.mjs';
 
-export const schemaVersion = 8;
+export const schemaVersion = 9;
 
 const userVersion = database => database.prepare('PRAGMA user_version').get().user_version;
 const columns = (database, table) => new Set(database.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
@@ -421,6 +422,8 @@ export function migrate(database, bootstrap = () => {}) {
         PRAGMA user_version = 8;
       `);
     }
+    // Card R3 (ADR-21): a log of room choices, and what other machines sent, kept apart.
+    if (version < 9) database.exec(`${roomSyncSchema} PRAGMA user_version = 9;`);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');

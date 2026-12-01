@@ -291,7 +291,7 @@ function proposalRow(proposal, parties, takesChoices = true) {
     const group = document.createElement('div');
     group.className = 'choice-group';
     const made = proposal.choices[party];
-    group.append(textElement('span', `${party}: ${made ?? 'undecided'}`, 'choice-made'));
+    group.append(textElement('span', `${party}: ${made ?? 'undecided'}${proposal.syncedChoices?.[party] ? ' (from another machine)' : ''}`, 'choice-made'));
     // Card P2a: a read-only room keeps its recorded choices and offers no buttons.
     for (const choice of takesChoices ? ['confirm', 'reject'] : []) {
       const button = textElement('button', `${choice === 'confirm' ? 'Confirm' : 'Reject'} as ${party}`, 'choice-button');

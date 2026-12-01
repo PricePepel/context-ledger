@@ -25,6 +25,20 @@ const plainLabel = /^[^\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\
 /** The prev of the first event. */
 export const genesis = '0'.repeat(64);
 
+/**
+ * What is wrong with a decision, reviewer and label, as a fixed sentence, or null. Card R3
+ * checks review events from another machine with the same rules.
+ */
+export function decisionProblem(decision, reviewer, label) {
+  if (!decisions.includes(decision)) return 'decision must be approve, edit or reject.';
+  if (typeof reviewer !== 'string' || !reviewerPattern.test(reviewer) || !/\S/u.test(reviewer)) return reviewerRule;
+  if (decision !== 'edit') return label === undefined ? null : 'Only an edit carries a label.';
+  // Counted in code points, as graph labels are, so any graph label can be kept as an edit.
+  const valid = typeof label === 'string' && label.length >= 1 && [...label].length <= 500 && label.isWellFormed()
+    && visibleLabel.test(label) && plainLabel.test(label) && !lineBreak.test(label);
+  return valid ? null : labelRule;
+}
+
 /** SHA-256 of the JCS form of what a person checks on a version 3 node: never its ID. */
 export function nodeSha256(node) {
   const content = { kind: node.kind, label: node.label, evidence: node.evidence };
@@ -178,16 +192,8 @@ export function mountReviews(database, readGraph) {
       const current = graph.nodeHashes.find(entry => entry.id === nodeId);
       if (!current) throw new InputError('Unknown node in this graph.');
       if (typeof hash !== 'string' || !hashPattern.test(hash)) throw new InputError('nodeSha256 must be a 64-character lowercase hex hash.');
-      if (!decisions.includes(decision)) throw new InputError('decision must be approve, edit or reject.');
-      if (typeof reviewer !== 'string' || !reviewerPattern.test(reviewer) || !/\S/u.test(reviewer)) throw new InputError(reviewerRule);
-      if (decision === 'edit') {
-        // Counted in code points, as graph labels are, so any graph label can be kept as an edit.
-        if (typeof label !== 'string' || label.length < 1 || [...label].length > 500 || !label.isWellFormed() || !visibleLabel.test(label) || !plainLabel.test(label) || lineBreak.test(label)) {
-          throw new InputError(labelRule);
-        }
-      } else if (label !== undefined) {
-        throw new InputError('Only an edit carries a label.');
-      }
+      const problem = decisionProblem(decision, reviewer, label);
+      if (problem) throw new InputError(problem);
       // The page may show an older snapshot: a decision is only for what the person saw.
       if (hash !== current.sha256) throw new ConflictError('This node has changed since it was shown; reload the graph and review it again.');
       database.exec('BEGIN IMMEDIATE');

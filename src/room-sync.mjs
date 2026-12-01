@@ -1,0 +1,295 @@
+// Card R3 (ADR-21): sync a room's choices and review events between the two machines
+// whose parties made its graphs. An update carries what one ledger decided since what the
+// other last acknowledged; acknowledgements travel inside the other ledger's own updates.
+// Pulled data is kept apart from local data and is never folded into the review chain.
+// A pulled choice counts only for the party whose graph this ledger received, so a
+// proposal is agreed here only after a person confirms it in this machine's browser.
+// Errors are fixed sentences that never echo a value.
+import { InputError } from './errors.mjs';
+import { decisionProblem, eventHash } from './reviews.mjs';
+import { findSecrets } from './secrets.mjs';
+
+export const updateFormat = 'context-ledger-room-update';
+export const maxUpdateBytes = 8 * 1024 * 1024;
+const maxEntries = 100_000;
+const hashPattern = /^[a-f0-9]{64}$/u;
+const originPattern = /^[a-f0-9]{32}$/u;
+// One line of visible text, as reviewer names are.
+const oneLine = /^[^\p{C}\p{Zl}\p{Zp}]{1,200}$/u;
+
+/** The version 9 tables (src/migrate.mjs). Existing choices start the log in the order they were made. */
+export const roomSyncSchema = `
+  CREATE TABLE IF NOT EXISTS ledger_origin (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    id TEXT NOT NULL CHECK (length(id) = 32)
+  ) STRICT;
+  INSERT OR IGNORE INTO ledger_origin (one, id) VALUES (1, lower(hex(randomblob(16))));
+  CREATE TABLE IF NOT EXISTS room_choice_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    proposal_id TEXT NOT NULL,
+    party TEXT NOT NULL,
+    choice TEXT NOT NULL CHECK (choice IN ('confirm', 'reject'))
+  ) STRICT;
+  INSERT INTO room_choice_log (room_id, proposal_id, party, choice)
+    SELECT room_id, proposal_id, party, choice FROM room_choices
+    WHERE NOT EXISTS (SELECT 1 FROM room_choice_log) ORDER BY rowid;
+  CREATE TRIGGER IF NOT EXISTS room_choices_log_insert AFTER INSERT ON room_choices BEGIN
+    INSERT INTO room_choice_log (room_id, proposal_id, party, choice) VALUES (NEW.room_id, NEW.proposal_id, NEW.party, NEW.choice);
+  END;
+  CREATE TRIGGER IF NOT EXISTS room_choices_log_update AFTER UPDATE OF choice ON room_choices WHEN OLD.choice IS NOT NEW.choice BEGIN
+    INSERT INTO room_choice_log (room_id, proposal_id, party, choice) VALUES (NEW.room_id, NEW.proposal_id, NEW.party, NEW.choice);
+  END;
+  CREATE TRIGGER IF NOT EXISTS room_choice_log_keep BEFORE UPDATE ON room_choice_log BEGIN
+    SELECT RAISE(ABORT, 'room_choice_log is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS room_choice_log_keep_rows BEFORE DELETE ON room_choice_log BEGIN
+    SELECT RAISE(ABORT, 'room_choice_log is append-only');
+  END;
+  CREATE TABLE IF NOT EXISTS synced_room_choices (
+    origin TEXT NOT NULL,
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    proposal_id TEXT NOT NULL,
+    party TEXT NOT NULL,
+    choice TEXT NOT NULL CHECK (choice IN ('confirm', 'reject')),
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (origin, room_id, proposal_id, party)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS synced_review_events (
+    origin TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    prev TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    party TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    node_sha256 TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('approve', 'edit', 'reject')),
+    label_json TEXT,
+    reviewer TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    PRIMARY KEY (origin, seq)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS room_sync_peers (
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    origin TEXT NOT NULL,
+    got_choices INTEGER NOT NULL DEFAULT 0,
+    got_reviews INTEGER NOT NULL DEFAULT 0,
+    acked_choices INTEGER NOT NULL DEFAULT 0,
+    acked_reviews INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (room_id, origin)
+  ) STRICT;
+`;
+
+const notUpdate = 'This is not a version 1 Context Ledger room update.';
+const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+const exactKeys = (value, required, optional = []) => isObject(value)
+  && Object.keys(value).every(key => required.includes(key) || optional.includes(key)) && required.every(key => Object.hasOwn(value, key));
+const seqOk = value => Number.isSafeInteger(value) && value >= 0;
+const cursorOk = value => exactKeys(value, ['choices', 'reviews']) && seqOk(value.choices) && seqOk(value.reviews);
+const ascending = list => list.every((entry, index) => entry.seq >= 1 && (index === 0 || list[index - 1].seq < entry.seq));
+
+function choiceOk(entry) {
+  return exactKeys(entry, ['seq', 'proposalId', 'party', 'choice']) && seqOk(entry.seq) && typeof entry.proposalId === 'string'
+    && hashPattern.test(entry.proposalId) && typeof entry.party === 'string' && (entry.choice === 'confirm' || entry.choice === 'reject');
+}
+
+function reviewOk(event) {
+  if (!exactKeys(event, ['seq', 'prev', 'hash', 'sessionId', 'party', 'nodeId', 'nodeSha256', 'decision', 'reviewer', 'decidedAt'], ['label'])) return false;
+  if (!seqOk(event.seq) || ![event.prev, event.hash, event.sessionId, event.nodeSha256].every(value => typeof value === 'string' && hashPattern.test(value))) return false;
+  if (![event.party, event.nodeId, event.decidedAt].every(value => typeof value === 'string' && oneLine.test(value))) return false;
+  return decisionProblem(event.decision, event.reviewer, event.label) === null && event.hash === eventHash(event);
+}
+
+/**
+ * A checked update from a parsed JSON value, or an InputError. Everything that needs no
+ * ledger is checked here: the shape, each review event's own hash and fields, the order of
+ * sequence numbers and that the sender sent only its own party's choices.
+ */
+export function checkRoomUpdate(value) {
+  const keys = ['format', 'version', 'origin', 'roomId', 'graphs', 'party', 'since', 'upTo', 'choices', 'reviews', 'acks'];
+  if (!exactKeys(value, keys) || value.format !== updateFormat || value.version !== 1) throw new InputError(notUpdate);
+  const { origin, roomId, graphs, party, since, upTo, choices, reviews, acks } = value;
+  if (typeof origin !== 'string' || !originPattern.test(origin) || typeof roomId !== 'string' || !hashPattern.test(roomId)) throw new InputError(notUpdate);
+  if (!Array.isArray(graphs) || graphs.length !== 2 || !graphs.every(id => typeof id === 'string' && hashPattern.test(id)) || !(graphs[0] < graphs[1])) {
+    throw new InputError(notUpdate);
+  }
+  if (typeof party !== 'string' || !oneLine.test(party) || !cursorOk(since) || !cursorOk(upTo)) throw new InputError(notUpdate);
+  if (since.choices > upTo.choices || since.reviews > upTo.reviews) throw new InputError(notUpdate);
+  for (const list of [choices, reviews, acks]) {
+    if (!Array.isArray(list) || list.length > maxEntries) throw new InputError(notUpdate);
+  }
+  if (!choices.every(choiceOk) || !ascending(choices) || choices.some(entry => entry.seq <= since.choices || entry.seq > upTo.choices)) {
+    throw new InputError(notUpdate);
+  }
+  if (choices.some(entry => entry.party !== party)) throw new InputError('A room update may carry only its sender\'s own party\'s choices.');
+  if (!reviews.every(reviewOk)) throw new InputError('A review event in this update does not check: its hash, decision, reviewer or label is wrong.');
+  if (!ascending(reviews) || reviews.some(event => event.seq <= since.reviews || event.seq > upTo.reviews)) throw new InputError(notUpdate);
+  const ackOrigins = new Set();
+  for (const ack of acks) {
+    if (!exactKeys(ack, ['origin', 'choices', 'reviews']) || typeof ack.origin !== 'string' || !originPattern.test(ack.origin)) throw new InputError(notUpdate);
+    if (!seqOk(ack.choices) || !seqOk(ack.reviews) || ackOrigins.has(ack.origin)) throw new InputError(notUpdate);
+    ackOrigins.add(ack.origin);
+  }
+  return value;
+}
+
+/** A checked update from the bytes of an update file. */
+export function parseRoomUpdate(bytes) {
+  if (bytes.length > maxUpdateBytes) throw new InputError('A room update is at most 8 MiB.');
+  let value;
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new InputError(notUpdate);
+  }
+  return checkRoomUpdate(value);
+}
+
+/**
+ * The fold of one party's synced review events, per origin: the latest event on each
+ * current node hash. Kept beside the graph's own reviews, never mixed into them.
+ */
+export function syncedReviewsOf(database, graph) {
+  if (graph?.packet.version !== 3 || !Array.isArray(graph.nodeHashes)) return [];
+  const rows = database.prepare(`SELECT origin, seq, hash, node_id AS nodeId, node_sha256 AS nodeSha256, decision, label_json AS labelJson,
+    reviewer, decided_at AS decidedAt FROM synced_review_events WHERE session_id = ? AND party = ? ORDER BY origin, seq`)
+    .all(graph.packet.sessionId, graph.packet.party);
+  const current = new Map(graph.nodeHashes.map(entry => [entry.id, entry.sha256]));
+  const latest = new Map();
+  for (const row of rows) {
+    if (current.get(row.nodeId) === row.nodeSha256) latest.set(`${row.origin}\0${row.nodeId}`, row);
+  }
+  return [...latest.values()].map(({ origin, hash, nodeId, nodeSha256, decision, labelJson, reviewer, decidedAt }) => ({
+    origin, nodeId, nodeSha256, decision, ...(decision === 'edit' ? { label: JSON.parse(labelJson) } : {}), reviewer, decidedAt, event: hash,
+  }));
+}
+
+export function mountRoomSync(database, readGraph, getRoom) {
+  const prepared = new Map();
+  const statement = sql => {
+    if (!prepared.has(sql)) prepared.set(sql, database.prepare(sql));
+    return prepared.get(sql);
+  };
+  const ledgerOrigin = () => statement('SELECT id FROM ledger_origin WHERE one = 1').get()?.id;
+  const received = sessionId => statement('SELECT 1 AS yes FROM session_excerpts WHERE session_id = ?').get(sessionId) !== undefined;
+
+  /** The room's two graphs, and which one this ledger made and which it received; or an InputError. */
+  function sides(roomId) {
+    const row = statement('SELECT graph_a AS a, graph_b AS b FROM rooms WHERE id = ?').get(roomId);
+    if (!row) throw new InputError('Room not found. Open the room on this machine first.');
+    const graphs = [readGraph(row.a), readGraph(row.b)];
+    const flags = graphs.map(graph => received(graph.packet.sessionId));
+    if (flags[0] === flags[1]) {
+      throw new InputError('A room syncs between the two machines whose parties made its graphs: one graph made here and one received in a parcel.');
+    }
+    const local = graphs[flags[0] ? 1 : 0];
+    const remote = graphs[flags[0] ? 0 : 1];
+    return { graphIds: [row.a, row.b], graphs, local, remote };
+  }
+
+  return {
+    ledgerOrigin,
+
+    /**
+     * Card R3: an update for one room with this ledger's own choices and review events
+     * since what every known peer acknowledged (all of them with full). Reads only.
+     * Review events whose label or reviewer looks like a credential are left out.
+     */
+    buildRoomUpdate(roomId, { full = false } = {}) {
+      const { graphIds, graphs, local } = sides(roomId);
+      const top = {
+        choices: statement('SELECT coalesce(max(seq), 0) AS n FROM room_choice_log').get().n,
+        reviews: statement('SELECT coalesce(max(seq), 0) AS n FROM review_events').get().n,
+      };
+      const peers = statement('SELECT origin, got_choices, got_reviews, acked_choices, acked_reviews FROM room_sync_peers WHERE room_id = ? ORDER BY origin').all(roomId);
+      const since = { choices: 0, reviews: 0 };
+      if (!full && peers.length > 0) {
+        for (const field of ['choices', 'reviews']) {
+          const acked = Math.min(...peers.map(peer => peer[`acked_${field}`]));
+          // A peer that acknowledges more than this ledger holds saw another history: start over.
+          since[field] = acked <= top[field] ? acked : 0;
+        }
+      }
+      const party = local.packet.party;
+      const choices = statement(`SELECT seq, proposal_id AS proposalId, party, choice FROM room_choice_log
+        WHERE room_id = ? AND party = ? AND seq > ? ORDER BY seq`).all(roomId, party, since.choices).map(row => ({ ...row }));
+      const rows = statement(`SELECT seq, prev, hash, session_id AS sessionId, party, node_id AS nodeId, node_sha256 AS nodeSha256,
+        decision, label_json AS labelJson, reviewer, decided_at AS decidedAt FROM review_events
+        WHERE seq > ? AND ((session_id = ? AND party = ?) OR (session_id = ? AND party = ?)) ORDER BY seq`)
+        .all(since.reviews, graphs[0].packet.sessionId, graphs[0].packet.party, graphs[1].packet.sessionId, graphs[1].packet.party);
+      let withheld = 0;
+      const reviews = [];
+      for (const { labelJson, ...row } of rows) {
+        const event = { ...row };
+        if (labelJson !== null) event.label = JSON.parse(labelJson);
+        if (event.hash !== eventHash(event)) throw new InputError('This ledger\'s review chain does not check, so nothing was written. Run ledger reviews verify.');
+        if (findSecrets(event.reviewer).length > 0 || (event.label !== undefined && findSecrets(event.label).length > 0)) {
+          withheld += 1;
+          continue;
+        }
+        reviews.push(event);
+      }
+      const acks = peers.map(peer => ({ origin: peer.origin, choices: peer.got_choices, reviews: peer.got_reviews }));
+      const update = { format: updateFormat, version: 1, origin: ledgerOrigin(), roomId, graphs: graphIds, party, since, upTo: top, choices, reviews, acks };
+      return { update: checkRoomUpdate(update), withheld };
+    },
+
+    /** Card R3: stores a checked update in one transaction, or nothing. Returns what it added. */
+    receiveRoomUpdate(update) {
+      checkRoomUpdate(update);
+      database.exec('BEGIN IMMEDIATE');
+      let pending = true;
+      try {
+        const own = ledgerOrigin();
+        if (update.origin === own) throw new InputError('This update was written by this ledger.');
+        const { graphIds, graphs, remote } = sides(update.roomId);
+        if (graphIds[0] !== update.graphs[0] || graphIds[1] !== update.graphs[1]) throw new InputError(notUpdate);
+        if (update.party !== remote.packet.party) {
+          throw new InputError('This update comes from the party whose graph was made on this machine, so it was not stored.');
+        }
+        const proposals = new Set(getRoom(update.roomId).proposals.map(proposal => proposal.id));
+        if (!update.choices.every(entry => proposals.has(entry.proposalId))) throw new InputError('This update names a proposal that is not in the room.');
+        const pairs = new Set(graphs.map(graph => `${graph.packet.sessionId}\0${graph.packet.party}`));
+        if (!update.reviews.every(event => pairs.has(`${event.sessionId}\0${event.party}`))) {
+          throw new InputError('This update carries a review event for a graph that is not in the room.');
+        }
+        const setChoice = statement(`INSERT INTO synced_room_choices (origin, room_id, proposal_id, party, choice, seq) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (origin, room_id, proposal_id, party) DO UPDATE SET choice = excluded.choice, seq = excluded.seq WHERE excluded.seq > seq`);
+        let choices = 0;
+        for (const entry of update.choices) {
+          choices += Number(setChoice.run(update.origin, update.roomId, entry.proposalId, entry.party, entry.choice, entry.seq).changes);
+        }
+        const stored = statement('SELECT hash FROM synced_review_events WHERE origin = ? AND seq = ?');
+        const addEvent = statement(`INSERT INTO synced_review_events (origin, seq, hash, prev, session_id, party, node_id, node_sha256, decision,
+          label_json, reviewer, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        let reviews = 0;
+        for (const event of update.reviews) {
+          const have = stored.get(update.origin, event.seq);
+          if (have) {
+            if (have.hash !== event.hash) throw new InputError('The other ledger\'s review history changed since its last update, so this one was not stored.');
+            continue;
+          }
+          addEvent.run(update.origin, event.seq, event.hash, event.prev, event.sessionId, event.party, event.nodeId, event.nodeSha256, event.decision,
+            event.decision === 'edit' ? JSON.stringify(event.label) : null, event.reviewer, event.decidedAt);
+          reviews += 1;
+        }
+        const peer = statement('SELECT got_choices, got_reviews, acked_choices, acked_reviews FROM room_sync_peers WHERE room_id = ? AND origin = ?')
+          .get(update.roomId, update.origin) ?? { got_choices: 0, got_reviews: 0, acked_choices: 0, acked_reviews: 0 };
+        // What this ledger now holds without a gap: an update that starts past it leaves it where it was.
+        const got = field => (update.since[field] <= peer[`got_${field}`] ? Math.max(peer[`got_${field}`], update.upTo[field]) : peer[`got_${field}`]);
+        const ack = update.acks.find(entry => entry.origin === own);
+        statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (room_id, origin) DO UPDATE SET got_choices = excluded.got_choices, got_reviews = excluded.got_reviews,
+            acked_choices = excluded.acked_choices, acked_reviews = excluded.acked_reviews`)
+          .run(update.roomId, update.origin, got('choices'), got('reviews'),
+            Math.max(peer.acked_choices, ack?.choices ?? 0), Math.max(peer.acked_reviews, ack?.reviews ?? 0));
+        database.exec('COMMIT');
+        pending = false;
+        return { room: getRoom(update.roomId), choices, reviews };
+      } finally {
+        if (pending) database.exec('ROLLBACK');
+      }
+    },
+  };
+}

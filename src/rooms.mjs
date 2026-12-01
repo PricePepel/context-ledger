@@ -3,6 +3,7 @@ import { diffCounts, diffGraphs } from './diff.mjs';
 import { InputError } from './errors.mjs';
 import { isPartyGraph } from './graph.mjs';
 import { nodeGrounding } from './grounding.mjs';
+import { syncedReviewsOf } from './room-sync.mjs';
 
 const hashPattern = /^[a-f0-9]{64}$/u;
 const choices = new Set(['confirm', 'reject']);
@@ -44,6 +45,13 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
   let selectRooms;
   // Prepared on first use: the party column comes from a migration that runs after mounting.
   let selectSameSession;
+  let selectReceived;
+  let selectSynced;
+  // Card R3: review events from another machine, beside the graph's own; absent when none.
+  const syncedReviews = graph => {
+    const list = syncedReviewsOf(database, graph);
+    return list.length > 0 ? { syncedReviews: list } : {};
+  };
   let selectOtherSession;
 
   /**
@@ -100,6 +108,19 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       recorded.get(proposalId).set(party, choice);
     }
 
+    // Card R3 (ADR-21): choices pulled from another machine count only for the party whose
+    // graph this ledger received, and only while exactly one of the two was received.
+    selectReceived ??= database.prepare('SELECT 1 AS yes FROM session_excerpts WHERE session_id = ?');
+    selectSynced ??= database.prepare('SELECT proposal_id AS proposalId, party, choice FROM synced_room_choices WHERE room_id = ? ORDER BY origin');
+    const receivedParties = graphs.filter(graph => selectReceived.get(graph.packet.sessionId)).map(graph => graph.packet.party);
+    const synced = new Map();
+    for (const { proposalId, party, choice } of receivedParties.length === 1 ? selectSynced.all(id) : []) {
+      if (party !== receivedParties[0]) continue;
+      if (!synced.has(proposalId)) synced.set(proposalId, new Map());
+      const seen = synced.get(proposalId);
+      seen.set(party, seen.has(party) && seen.get(party) !== choice ? 'disputed' : choice);
+    }
+
     const proposals = [];
     for (const [index, graph] of graphs.entries()) {
       const other = graphs[1 - index];
@@ -107,7 +128,9 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         if (link.graph !== other.id) continue;
         const proposalId = digest('proposal', graph.id, link.type, link.from, link.to);
         const made = recorded.get(proposalId) ?? new Map();
-        const partyChoices = Object.fromEntries(parties.map(party => [party, made.get(party) ?? null]));
+        const pulled = synced.get(proposalId) ?? new Map();
+        const disputed = [...pulled].some(([party, choice]) => choice === 'disputed' || (made.has(party) && made.get(party) !== choice));
+        const partyChoices = Object.fromEntries(parties.map(party => [party, made.get(party) ?? (pulled.get(party) === 'disputed' ? null : pulled.get(party)) ?? null]));
         const values = Object.values(partyChoices);
         proposals.push({
           id: proposalId,
@@ -115,7 +138,8 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
           from: endpoint(graph, link.from),
           to: endpoint(other, link.to),
           choices: partyChoices,
-          state: values.includes('reject') ? 'rejected' : values.every(value => value === 'confirm') ? 'agreed' : 'proposed',
+          state: disputed ? 'disputed' : values.includes('reject') ? 'rejected' : values.every(value => value === 'confirm') ? 'agreed' : 'proposed',
+          ...(pulled.size > 0 ? { syncedChoices: Object.fromEntries(pulled) } : {}),
         });
       }
     }
@@ -132,6 +156,7 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         readyActionIds: graph.readyActionIds,
         currentDecisionIds: graph.currentDecisionIds,
         openQuestionIds: graph.openQuestionIds,
+        ...syncedReviews(graph),
       })),
       proposals,
       // A room across projects points at no newer graph in either (P2a review).

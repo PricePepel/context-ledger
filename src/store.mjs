@@ -14,6 +14,7 @@ import { groundNodes } from './grounding.mjs';
 import { defaultProject, migrate, refuseNewerSchema, schemaVersion } from './migrate.mjs';
 import { byLine, checkParcel, compatibleTurns, sameTurn } from './parcel.mjs';
 import { mountRooms, roomsSchema } from './rooms.mjs';
+import { mountRoomSync } from './room-sync.mjs';
 import { sourceName } from './text.mjs';
 
 export { ConflictError, InputError };
@@ -464,6 +465,7 @@ function storeOn(database) {
   const rooms = mountRooms(database, readGraph, graphProject);
   const artifacts = mountArtifacts(database, defaultProject);
   const reviews = mountReviews(database, readGraph);
+  const roomSync = mountRoomSync(database, readGraph, rooms.getRoom);
 
   // Version 2 adds projects and sessions.project_id. Version 3 adds one messages row per
   // turn; sessions.messages is still written for builds from before versions. Sessions are
@@ -927,6 +929,8 @@ function storeOn(database) {
     ...artifacts,
 
     ...reviews,
+
+    ...roomSync,
 
     close() {
       database.close();

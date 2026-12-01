@@ -1,0 +1,327 @@
+// Card R3 (ADR-21): a room's choices and review events move between the two machines whose
+// parties made its graphs. Synthetic transcripts, parties and reviewer names only; the fake
+// token is put together from fragments so no committed file holds one whole.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { schemaVersion } from '../src/migrate.mjs';
+import { buildParcel, parseParcel, serializeParcel } from '../src/parcel.mjs';
+import { createRelay } from '../src/relay.mjs';
+import { eventHash } from '../src/reviews.mjs';
+import { checkRoomUpdate, parseRoomUpdate } from '../src/room-sync.mjs';
+import { roomSyncArgs } from '../src/room-sync-cli.mjs';
+import { InputError, openStore } from '../src/store.mjs';
+
+const uuid = (n, s = 'a') => `0000000${n}-${s.repeat(4)}-4bbb-8ccc-00000000000${n}`;
+const claude = (turns, s) => turns
+  .map(([role, text], index) => JSON.stringify({ type: role, uuid: uuid(index + 1, s), message: { role, content: text } })).join('\n');
+const fakeToken = ['gh', 'p_', 'Ab3D'.repeat(9)].join('');
+const anaTurns = [['user', 'Ana: the adapter ships on port 4317.'], ['assistant', 'Noted: port 4317 on Friday.']];
+const benTurns = [['user', 'Ben: the client calls port 4317.'], ['assistant', 'Noted: the client uses 4317.']];
+const tables = ['room_choices', 'room_choice_log', 'synced_room_choices', 'synced_review_events', 'room_sync_peers', 'review_events'];
+
+function ledger(t, name) {
+  const folder = mkdtempSync(join(tmpdir(), `ledger-r3-${name}-`));
+  const path = join(folder, 'ledger.sqlite');
+  const store = openStore(path);
+  t.after(() => {
+    try { store.close(); } catch { /* closed by the test */ }
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const dump = () => {
+    const raw = new DatabaseSync(path, { readOnly: true });
+    try {
+      return JSON.stringify(tables.map(table => raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()));
+    } finally {
+      raw.close();
+    }
+  };
+  return { folder, path, store, dump, env: { CONTEXT_LEDGER_DB: path } };
+}
+
+const send = (from, to, graphId) => {
+  const graph = from.store.getGraph(graphId);
+  to.store.receiveParcel(parseParcel(Buffer.from(buildParcel(graph, from.store.get(graph.packet.sessionId)).text)));
+};
+/** An update through its file form, as `room pull` reads it. */
+const viaFile = update => parseRoomUpdate(Buffer.from(serializeParcel(update)));
+
+/** Ana made GA on A, Ben made GB on B; each received the other's graph and opened the room. */
+function pair(t) {
+  const a = ledger(t, 'a');
+  const b = ledger(t, 'b');
+  const sa = a.store.importTranscript({ provider: 'claude', source: 'ana.jsonl', transcript: claude(anaTurns, 'a') });
+  const ga = a.store.publishGraph({ version: 3, sessionId: sa.id, party: 'ana', edges: [], nodes: [
+    { id: 'port', kind: 'decision', label: 'Port 4317', evidence: [{ message: `u:${uuid(1, 'a')}` }] },
+    { id: 'ship', kind: 'action', status: 'pending', label: 'Ship Friday', evidence: [{ message: `u:${uuid(2, 'a')}` }] },
+  ] });
+  send(a, b, ga.id);
+  const sb = b.store.importTranscript({ provider: 'claude', source: 'ben.jsonl', transcript: claude(benTurns, 'b') });
+  const gb = b.store.publishGraph({ version: 3, sessionId: sb.id, party: 'ben', edges: [], nodes: [
+    { id: 'client', kind: 'action', status: 'pending', label: 'Client calls 4317', evidence: [{ message: `u:${uuid(1, 'b')}` }] },
+    { id: 'uses', kind: 'decision', label: 'Client uses 4317', evidence: [{ message: `u:${uuid(2, 'b')}` }] },
+  ], links: [{ from: 'client', graph: ga.id, to: 'ship', type: 'matches' }, { from: 'uses', graph: ga.id, to: 'port', type: 'conflicts' }] });
+  send(b, a, gb.id);
+  const roomA = a.store.openRoom({ graphIds: [ga.id, gb.id] });
+  const roomB = b.store.openRoom({ graphIds: [gb.id, ga.id] });
+  assert.equal(roomA.id, roomB.id, 'the same room ID on both machines');
+  const [p1, p2] = roomA.proposals.map(proposal => proposal.id);
+  return { a, b, ga, gb, roomId: roomA.id, p1, p2 };
+}
+
+const state = (store, roomId, proposalId) => store.getRoom(roomId).proposals.find(proposal => proposal.id === proposalId);
+const sync = (from, to, roomId, options) => to.store.receiveRoomUpdate(viaFile(from.store.buildRoomUpdate(roomId, options).update));
+
+test('R3: a room agreed on two machines shows both parties\' choices on both', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  assert.equal(state(a.store, roomId, p1).state, 'proposed');
+  assert.equal(state(b.store, roomId, p1).state, 'proposed');
+
+  const added = sync(a, b, roomId);
+  assert.equal(added.choices, 1);
+  const onB = state(b.store, roomId, p1);
+  assert.equal(onB.state, 'agreed');
+  assert.deepEqual(onB.choices, { ana: 'confirm', ben: 'confirm' });
+  assert.deepEqual(onB.syncedChoices, { ana: 'confirm' });
+  assert.equal(state(a.store, roomId, p1).state, 'proposed', 'A has not pulled yet');
+
+  sync(b, a, roomId);
+  const onA = state(a.store, roomId, p1);
+  assert.equal(onA.state, 'agreed');
+  assert.deepEqual(onA.syncedChoices, { ben: 'confirm' });
+  assert.deepEqual(a.store.getRoom(roomId).agreedProposalIds, b.store.getRoom(roomId).agreedProposalIds);
+});
+
+test('R3: each push starts after what the peer acknowledged; repeats and reordering change nothing', t => {
+  const { a, b, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const first = a.store.buildRoomUpdate(roomId).update;
+  assert.deepEqual(first.since, { choices: 0, reviews: 0 }, 'nothing acknowledged yet');
+  b.store.receiveRoomUpdate(viaFile(first));
+  // A has not heard back, so it sends everything again; B keeps one copy.
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'reject' });
+  const second = a.store.buildRoomUpdate(roomId).update;
+  assert.equal(second.choices.length, 2);
+  b.store.receiveRoomUpdate(viaFile(second));
+  const settled = b.dump();
+  b.store.receiveRoomUpdate(viaFile(second));
+  b.store.receiveRoomUpdate(viaFile(first));
+  assert.equal(b.dump(), settled, 'the same update twice, or an older one after it, changes nothing');
+  assert.equal(state(b.store, roomId, p1).choices.ana, 'reject', 'the later choice stays');
+
+  // B's own update carries its acknowledgement; A's next push starts after it.
+  sync(b, a, roomId);
+  const third = a.store.buildRoomUpdate(roomId).update;
+  assert.deepEqual(third.choices, []);
+  assert.equal(third.since.choices, second.upTo.choices);
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
+  assert.deepEqual(a.store.buildRoomUpdate(roomId).update.choices.map(entry => entry.proposalId), [p2]);
+  assert.equal(a.store.buildRoomUpdate(roomId, { full: true }).update.choices.length, 3, '--full sends everything');
+  // A choice made again with the same value is not logged twice.
+  const logged = a.store.buildRoomUpdate(roomId, { full: true }).update.choices.length;
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
+  assert.equal(a.store.buildRoomUpdate(roomId, { full: true }).update.choices.length, logged);
+});
+
+test('R3: an update with a gap does not move the acknowledgement past the gap', t => {
+  const { a, b, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const lost = a.store.buildRoomUpdate(roomId).update;
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
+  const later = a.store.buildRoomUpdate(roomId).update;
+  // A crafted cursor that skips the lost update: B stores what it carries but acknowledges nothing.
+  const skipping = { ...later, since: { ...later.since, choices: lost.upTo.choices }, choices: later.choices.filter(entry => entry.seq > lost.upTo.choices) };
+  b.store.receiveRoomUpdate(viaFile(skipping));
+  const ack = b.store.buildRoomUpdate(roomId).update.acks.find(entry => entry.origin === lost.origin);
+  assert.equal(ack.choices, 0);
+});
+
+test('R3: no update can confirm for the party whose graph was made here', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  const update = b.store.buildRoomUpdate(roomId).update;
+  assert.equal(update.party, 'ben', 'a push sends its own party');
+  const before = a.dump();
+  // A forged update claiming to be Ana's own choice from elsewhere.
+  const forged = { ...update, party: 'ana', choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) };
+  assert.throws(() => a.store.receiveRoomUpdate(viaFile(forged)), /party whose graph was made on this machine/u);
+  // Another party's choice smuggled into Ben's update.
+  const smuggled = { ...update, choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) };
+  assert.throws(() => viaFile(smuggled), /only its sender's own party/u);
+  assert.equal(a.dump(), before, 'nothing stored');
+  // Ben's real choice alone never makes the proposal agreed on A: Ana must confirm in A's browser.
+  a.store.receiveRoomUpdate(viaFile(update));
+  assert.equal(state(a.store, roomId, p1).state, 'proposed');
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  assert.equal(state(a.store, roomId, p1).state, 'agreed');
+});
+
+test('R3: a room with both graphs, or neither, received does not sync', t => {
+  const { a, b, ga, gb, roomId } = pair(t);
+  const c = ledger(t, 'c');
+  send(a, c, ga.id);
+  send(b, c, gb.id);
+  c.store.openRoom({ graphIds: [ga.id, gb.id] });
+  assert.throws(() => c.store.buildRoomUpdate(roomId), /one graph made here and one received/u);
+  assert.throws(() => c.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update)), /one graph made here and one received/u);
+  const d = ledger(t, 'd');
+  assert.throws(() => d.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update)), /Room not found/u);
+});
+
+test('R3: pulled review events stay beside the local chain and the graph\'s own reviews', t => {
+  const { a, b, ga, roomId } = pair(t);
+  const hash = id => ga.nodeHashes.find(entry => entry.id === id).sha256;
+  a.store.reviewNode(ga.id, { nodeId: 'port', nodeSha256: hash('port'), decision: 'approve', reviewer: 'Ana Ito' });
+  a.store.reviewNode(ga.id, { nodeId: 'ship', nodeSha256: hash('ship'), decision: 'edit', label: 'Ship on Friday', reviewer: 'Ana Ito' });
+  const head = b.store.verifyReviews();
+  const own = b.store.graphReviews(ga.id);
+  const added = sync(a, b, roomId);
+  assert.equal(added.reviews, 2);
+  assert.deepEqual(b.store.verifyReviews(), head, 'the local chain is unchanged');
+  assert.deepEqual(b.store.graphReviews(ga.id), own, 'the graph\'s own reviews are unchanged');
+  const party = b.store.getRoom(roomId).parties.find(entry => entry.party === 'ana');
+  assert.deepEqual(party.syncedReviews.map(review => [review.nodeId, review.decision, review.label ?? null, review.reviewer]),
+    [['port', 'approve', null, 'Ana Ito'], ['ship', 'edit', 'Ship on Friday', 'Ana Ito']]);
+  assert.equal(b.store.getRoom(roomId).parties.find(entry => entry.party === 'ben').syncedReviews, undefined);
+});
+
+test('R3: two machines that disagree about one party show the proposal as disputed', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  sync(b, a, roomId);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  // Someone at A clicks "Reject as ben".
+  a.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'reject' });
+  assert.equal(state(a.store, roomId, p1).state, 'disputed');
+});
+
+test('R3: anything wrong in an update refuses all of it in fixed words', t => {
+  const { a, b, ga, roomId, p1 } = pair(t);
+  const hash = ga.nodeHashes.find(entry => entry.id === 'port').sha256;
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  a.store.reviewNode(ga.id, { nodeId: 'port', nodeSha256: hash, decision: 'approve', reviewer: 'Ana Ito' });
+  const good = a.store.buildRoomUpdate(roomId).update;
+  const before = b.dump();
+  const refusals = [
+    [{ ...good, format: 'context-ledger-parcel' }, /not a version 1 Context Ledger room update/u],
+    [{ ...good, extra: 1 }, /not a version 1/u],
+    [{ ...good, origin: 'A'.repeat(32) }, /not a version 1/u],
+    [{ ...good, graphs: [...good.graphs].reverse() }, /not a version 1/u],
+    [{ ...good, choices: [{ ...good.choices[0], choice: 'maybe' }] }, /not a version 1/u],
+    [{ ...good, choices: [{ ...good.choices[0], seq: good.upTo.choices + 1 }] }, /not a version 1/u],
+    [{ ...good, reviews: [{ ...good.reviews[0], reviewer: 'Someone else' }] }, /review event in this update does not check/u],
+    [{ ...good, since: { ...good.since, reviews: good.upTo.reviews + 1 } }, /not a version 1/u],
+  ];
+  for (const [update, words] of refusals) {
+    assert.throws(() => b.store.receiveRoomUpdate(update), error => error instanceof InputError && words.test(error.message), JSON.stringify(update).slice(0, 80));
+  }
+  // Checks that need the ledger.
+  const unknownProposal = { ...good, choices: [{ ...good.choices[0], proposalId: 'f'.repeat(64) }] };
+  assert.throws(() => b.store.receiveRoomUpdate(unknownProposal), /proposal that is not in the room/u);
+  const otherSession = { ...good.reviews[0], sessionId: 'e'.repeat(64) };
+  assert.throws(() => b.store.receiveRoomUpdate({ ...good, reviews: [{ ...otherSession, hash: eventHash(otherSession) }] }), /graph that is not in the room/u);
+  assert.throws(() => a.store.receiveRoomUpdate(good), /written by this ledger/u);
+  assert.equal(b.dump(), before, 'nothing stored');
+  // A sequence number that comes back with another event: that ledger's history changed.
+  b.store.receiveRoomUpdate(good);
+  const rewritten = { ...good.reviews[0], decision: 'reject' };
+  assert.throws(() => b.store.receiveRoomUpdate({ ...good, reviews: [{ ...rewritten, hash: eventHash(rewritten) }] }), /history changed/u);
+  assert.throws(() => parseRoomUpdate(Buffer.from('{')), /not a version 1/u);
+  assert.throws(() => parseRoomUpdate(Buffer.alloc(8 * 1024 * 1024 + 1)), /at most 8 MiB/u);
+  assert.throws(() => checkRoomUpdate(null), /not a version 1/u);
+});
+
+test('R3: a review event whose label looks like a credential stays home', t => {
+  const { a, ga, roomId } = pair(t);
+  const hash = ga.nodeHashes.find(entry => entry.id === 'ship').sha256;
+  a.store.reviewNode(ga.id, { nodeId: 'ship', nodeSha256: hash, decision: 'edit', label: `Ship with token ${fakeToken}`, reviewer: 'Ana Ito' });
+  const { update, withheld } = a.store.buildRoomUpdate(roomId);
+  assert.equal(withheld, 1);
+  assert.equal(update.reviews.length, 0);
+  assert.ok(!JSON.stringify(update).includes(fakeToken));
+});
+
+test('R3: schema version 9 starts the choice log from the choices already made', t => {
+  assert.equal(schemaVersion, 9);
+  const { a, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'reject' });
+  a.store.close();
+  // Back to version 8: the version 9 objects gone, as a file written before R3 has them.
+  const raw = new DatabaseSync(a.path);
+  raw.exec(`DROP TRIGGER room_choices_log_insert; DROP TRIGGER room_choices_log_update; DROP TRIGGER room_choice_log_keep;
+    DROP TRIGGER room_choice_log_keep_rows; DROP TABLE room_choice_log; DROP TABLE synced_room_choices; DROP TABLE synced_review_events;
+    DROP TABLE room_sync_peers; DROP TABLE ledger_origin; PRAGMA user_version = 8;`);
+  raw.close();
+  const store = openStore(a.path);
+  let update;
+  try {
+    update = store.buildRoomUpdate(roomId).update;
+  } finally {
+    store.close();
+  }
+  assert.deepEqual(update.choices.map(entry => [entry.proposalId, entry.choice]), [[p1, 'confirm'], [p2, 'reject']]);
+  assert.match(update.origin, /^[a-f0-9]{32}$/u);
+  const check = new DatabaseSync(a.path);
+  assert.throws(() => check.exec('DELETE FROM room_choice_log'), /append-only/u);
+  check.close();
+});
+
+function run(args, env) {
+  return new Promise(resolve => {
+    execFile(process.execPath, ['src/cli.mjs', ...args], { env: { ...process.env, ...env } }, (error, stdout, stderr) => {
+      resolve({ code: error ? error.code : 0, stdout, stderr: stderr.split('\n').filter(line => !/ExperimentalWarning|trace-warnings/u.test(line)).join('\n') });
+    });
+  });
+}
+
+test('R3: room push and pull through files and through a relay', async t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  a.store.close();
+  b.store.close();
+  const file = join(a.folder, 'update.json');
+  const pushed = await run(['room', 'push', roomId, '--out', file], a.env);
+  assert.equal(pushed.code, 0, pushed.stderr);
+  assert.match(pushed.stdout, /It carries 1 choice of party ana and 0 review events\./u);
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal((await run(['room', 'push', roomId, '--out', file], a.env)).stderr.trim(), 'The output file already exists. Choose a new file.');
+  const pulled = await run(['room', 'pull', file], b.env);
+  assert.equal(pulled.code, 0, pulled.stderr);
+  assert.match(pulled.stdout, /1 choice and 0 review events from another machine added\.\nAgreed here: 1 of 2 proposals\./u);
+  // An update never stores as a parcel, and a parcel never as an update.
+  assert.match((await run(['receive', file], b.env)).stderr, /not a version 1 Context Ledger parcel/u);
+  const parcelFile = join(a.folder, 'parcel.json');
+  writeFileSync(parcelFile, readFileSync(file, 'utf8').replace('context-ledger-room-update', 'context-ledger-parcel'));
+  assert.match((await run(['room', 'pull', parcelFile], b.env)).stderr, /not a version 1 Context Ledger room update/u);
+
+  const { server } = createRelay();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const relayed = await run(['room', 'push', roomId, '--relay', `http://127.0.0.1:${server.address().port}`], b.env);
+  assert.equal(relayed.code, 0, relayed.stderr);
+  const code = relayed.stdout.trim().split('\n').at(-1);
+  const fetched = await run(['room', 'pull', '--from', code], a.env);
+  assert.equal(fetched.code, 0, fetched.stderr);
+  assert.match(fetched.stdout, /Agreed here: 1 of 2 proposals\.\nThe relay says it deleted its sealed copy\./u);
+});
+
+test('R3: room push and pull take one source and one target', () => {
+  const id = 'a'.repeat(64);
+  assert.deepEqual(roomSyncArgs(['push', id, '--out', 'x.json']), { action: 'push', roomId: id, out: 'x.json', relay: undefined, full: false });
+  assert.equal(roomSyncArgs(['push', id, '--relay', 'http://127.0.0.1:1', '--full']).full, true);
+  assert.deepEqual(roomSyncArgs(['pull', 'x.json']), { action: 'pull', filePath: 'x.json' });
+  assert.deepEqual(roomSyncArgs(['pull', '--from', 'code']), { action: 'pull', code: 'code' });
+  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['push', id, '--out', 'x', '--bogus']]) {
+    assert.throws(() => roomSyncArgs(args), /^Error: Usage: npm run ledger -- room push/u, JSON.stringify(args));
+  }
+});

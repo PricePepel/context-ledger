@@ -26,6 +26,8 @@ const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--proj
   '       npm run ledger -- share <graph-id> --out <new-file> | --relay <relay-url>\n' +
   '       npm run ledger -- receive <parcel-file> | --from <code>\n' +
   '       npm run ledger -- relay serve [--host <address>] [--port <port>]\n' +
+  '       npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full]\n' +
+  '       npm run ledger -- room pull <update-file> | --from <code>\n' +
   '       npm run ledger -- artifact add commit|pr|file <repo> <ref> [--project <slug>]\n' +
   '       npm run ledger -- artifact list [--project <slug>] [--limit <n>] [--after <id>]\n' +
   '       npm run ledger -- login\n' +
@@ -728,6 +730,8 @@ function redactionOutput(session, format) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === 'import-t3') return importT3(argv.slice(1));
+  // Card R3: room sync opens the database itself, like share and receive.
+  if (argv[0] === 'room' && (argv[1] === 'push' || argv[1] === 'pull')) return (await import('./room-sync-cli.mjs')).roomSyncCommand(argv.slice(1));
   // Card G8: setup edits the agents' own config files and needs no server.
   if (argv[0] === 'install' || argv[0] === 'uninstall') return setup(argv[0], argv.slice(1));
   const { action, path, packetPath, body, login, sessionId, provider, filePath, raw, signDir, dir, fingerprint, format, id, head, graphId, out, relay, code, relayHost, relayPort } = command(argv);

@@ -95,11 +95,30 @@ If the receiver had already imported the same transcript, its session stays as i
 
 The savings meter of `context_for` compares a graph with its session's hand-off. For an excerpt session that hand-off is only the carried lines, and the meter says so with `baseline: "excerpts"`.
 
+## Keep a room in step
+
+Once both people hold both graphs and have opened the room, each confirms or rejects proposals in their own browser. To show each other's choices and review decisions (card R3, ADR-21), each pushes and the other pulls, by file or through a relay:
+
+```sh
+npm run --silent ledger -- room push ROOM_ID --out room-update.json
+npm run --silent ledger -- room pull room-update.json
+npm run --silent ledger -- room push ROOM_ID --relay http://192.168.1.20:4319
+npm run --silent ledger -- room pull --from CODE
+```
+
+A push carries this machine's own party's choices and the review events on the room's two graphs, from after what the other machine last said it holds (it says so in its own updates; `--full` sends everything). Pulling the same update twice changes nothing.
+
+- **Only one graph made here.** A room syncs between the two machines whose parties made its graphs. On each machine one graph was made there and the other came in a parcel.
+- **A pulled choice speaks only for the other party.** An update cannot confirm for the party whose graph was made on this machine, so a proposal is agreed here only after someone confirms it in this browser. If this machine records a different choice for a party than the other machine sent, the proposal shows as disputed.
+- **Pulled review events are shown beside your own,** marked as from another machine. They never enter this ledger's review chain, so `ledger reviews verify` and signed hand-offs are unchanged.
+- **A review event whose label or reviewer looks like a credential stays home,** and push says how many.
+- **An update is not signed,** like a parcel. The same advice about codes and relays applies.
+
 ## Limits
 
 - **A parcel is not signed.** `receive` trusts the file the way `import` trusts a transcript you chose. Take parcels only from people you trust. A relay code shows that the parcel comes from whoever made the code, and nothing more. Signing with the sender's key is a later card.
 - **The receiver cannot check the lines against the sender's transcript.** It checks that the graph is valid against the lines it came with.
-- **Review decisions and room choices do not travel.** Each machine records its own (card R3).
+- **Review decisions and room choices travel only with `room push` and `room pull`** (above), never inside a parcel.
 - **A graph that cites only artifacts** has no line to carry and cannot be shared.
 - **Someone who knows a transcript's exact bytes** can send excerpts under its ID that do not match it. The real file is then refused on import while a graph cites those excerpts.
 - **A parcel is at most 8 MiB.** `share` refuses a graph that cites more text than that.
