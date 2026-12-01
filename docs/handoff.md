@@ -8,6 +8,14 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H19 tests in folders (2026-12-01)
+
+- The Node tests moved from `tests/*.test.mjs` into area folders: `helpers`, `store`, `graph`, `cli`, `server`, `mcp`, `security`, `latent`, `integration`, `scripts`, `docs`, `console`, `demo` and `evals`. Each move is a pure `git mv` commit; one later commit fixes relative paths. `tests/e2e/` and `tests/fixtures/` stay. H18's `tests/structure-guards.test.mjs` is the only file left at the top level.
+- New tests go in the folder of the area they cover, and import helpers from `../helpers/` and code from `../../src/`. CI and `npm run test:node` find them with `"tests/**/*.test.mjs"`.
+- Open branches that add or change top-level tests (C17's `runtime/` work is unaffected; T1b, P1g and any branch touching `tests/*.test.mjs`) will see rename conflicts. Git follows the renames on merge, and new top-level tests should be moved into a folder, with `../` paths made `../../`.
+- Comments and docs owned by other cards still name old test paths. None is read by code; the list is in the H19 eval (E4).
+- Follow-ups: H19b, merging duplicate helpers into `tests/helpers/`; moving `structure-guards.test.mjs` to `tests/scripts/`; marking slow files `*.slow.test.mjs`.
+
 ## Current checkpoint — H18 structure guards (2026-11-30)
 
 Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`). (The `src/lib/` import rule moved to Backlog card H18b, to be built with H20 on Node's resolve hooks.) The 70 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.

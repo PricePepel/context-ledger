@@ -10490,3 +10490,21 @@ Acceptance:
 - Those two files again, alone, with `--test-timeout=1200000`: tests 63, pass 60, fail 0, cancelled 0, skipped 3.
 - So the whole baseline is tests 1002, pass 985, fail 0, skipped 17 (941 − 2 + 63). The test names are kept in TAP form outside the repository for the comparison.
 - `npm run -s test:graph`: tests 9, pass 9, fail 0, skipped 0.
+
+### H19 second batch after main moved on (2026-12-01)
+
+H18 merged as 1ee83be, and main also gained H20a, H20b and K2 meanwhile. Merging main (780ae20) brought three new top-level tests, which move the same way: `cli-common-split` to `tests/cli/`, `store-transcript-split` to `tests/store/` and `project-ledger` to `tests/scripts/` (pure `git mv` in 25989ba, paths fixed in 30e3605). H20b's change to `tests/readonly-store.test.mjs` merged into `tests/store/readonly-store.test.mjs` with its paths at `../../src/`. H18's final rule also renames a moved file's entry in `tests/fixtures/file-size-pinned.json`. That rule came after the 21 moves of listed files, so their 21 pinned entries are renamed in one later commit (30e3605) rather than in each move commit. After the merge, `tests/` holds only H18's `structure-guards.test.mjs` and folders.
+
+Since main's tests changed, E1 compares main at 1ee83be (`tests/**/*.test.mjs`, before the moves) with this branch after them. The results are below.
+
+### Review of H19, round 1 (2026-12-01, at 2781134)
+
+Two independent reviewers, given the eval, the diff from 17d2ca3 and the walkthrough: Codex (`codex exec --sandbox read-only`) and a Claude Sonnet subagent, because Codex had hit its usage limit when the round started (the coordinator asked for both). Neither found a code defect: every moved file resolves its paths, no data string was wrongly rewritten, and the baseline key renames are complete.
+
+- Codex, medium: E1 compared different test sets, since the recursive run also finds H18's `structure-guards.test.mjs`, and recorded no after-move numbers. Fixed: the comparison now accounts for H18's tests (the new before/after pair below runs both sides on the same tree of tests), and the after numbers are recorded.
+- Codex, medium: the per-area commits do not run on their own (for example `test:graph` at the graph move fails on `../src/graph.mjs`), while the card asks for the same counts after each move. Answered in the clarifications: pure-rename commits cannot carry the path fixes, so the counts are compared across the PR.
+- Codex low, and Sonnet low: E2 did not allow for H18's top-level test, the scope statement left out the brand link, and E4 promised a list of old-path mentions without giving it. All three are fixed in the eval text (05f2955).
+- Sonnet low: no after-move evidence. Fixed below.
+- Nit (Sonnet): `scripts/file-size-baseline.json` keys are no longer in alphabetical order. Not changed: the file is H18's, and reordering it would touch every line for no behaviour. Logged here.
+- FYI (Sonnet): `tests/integration/delete.test.mjs` timed out on this loaded machine. It passes alone (12 of 12, 164 s).
+- Flaky under load, found while gathering evidence: `tests/evals/handoff-bench.test.mjs` fails one or two tests when the machine is busy (spend log not yet written). It fails the same way before the move: 3 of 12 at 17d2ca3, run alone, against 1 of 12 after. So it is not caused by the move. Tracked by the existing tests, not changed here.
