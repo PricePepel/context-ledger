@@ -78,8 +78,27 @@ Agents can open and read rooms (`POST /api/rooms` with `{"graphIds": [A, B]}`, a
 
 ## Privacy
 
-Everything stays on your computer. The server listens on 127.0.0.1 only, and the database holds the transcript text you import, nothing you did not select. Requests need the access token (CLI and MCP) or the browser's sign-in, made from a one-time link (the exceptions are listed in the details); the token keeps out other users of the machine and web pages, but not programs running as you. Read [your data, sign-in and the access token](docs/user/explanation/data-and-security.md) for the details, and the [signed hand-off](docs/signed-handoff.md) and [parcel](docs/user/how-to/share-a-graph.md) guides for what leaves the machine when you send something.
+Everything stays on your computer. The server listens on 127.0.0.1 only, and the database holds the transcript text you import, nothing you did not select. Requests need the access token (CLI and MCP) or the browser's sign-in, made from a one-time link (the exceptions are listed in the details); the token keeps out other users of the machine, as long as the folder that holds the database is private (your user profile qualifies), and web pages, but not programs running as you. Read [your data, sign-in and the access token](docs/user/explanation/data-and-security.md) for the details, and the [signed hand-off](docs/signed-handoff.md) and [parcel](docs/user/how-to/share-a-graph.md) guides for what leaves the machine when you send something.
 
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) first: cards, evals, reviews and the engineering rules. The contributor half of the [docs map](docs/README.md) lists the board, the eval log, the architecture and the research notes. From a checkout, `npm test` runs the Node and Playwright suites (`npx playwright install chromium` once first).
+
+## Sections that moved
+
+These README sections moved to their own pages (card H23). The anchors keep old bookmarks working.
+
+- <a id="for-judges"></a>For judges: [docs/user/explanation/for-judges.md](docs/user/explanation/for-judges.md)
+- <a id="swarm-demo"></a>Swarm demo: [docs/user/tutorials/swarm-demo.md](docs/user/tutorials/swarm-demo.md)
+- <a id="run-locally"></a>Run locally: [docs/user/how-to/run-from-source.md](docs/user/how-to/run-from-source.md)
+- <a id="data-and-scope"></a>Data and scope: [docs/user/explanation/data-and-security.md](docs/user/explanation/data-and-security.md)
+- <a id="evaluate"></a>Evaluate: [docs/README.md](docs/README.md#for-contributors-and-agents)
+- <a id="exchange-a-semantic-graph"></a>Exchange a semantic graph: [docs/user/how-to/exchange-a-graph.md](docs/user/how-to/exchange-a-graph.md)
+- <a id="version-2-two-parties"></a>Version 2: two parties: [docs/user/how-to/exchange-a-graph.md](docs/user/how-to/exchange-a-graph.md#version-2-two-parties)
+- <a id="version-3-citations-by-message-key-or-artifact"></a>Version 3: citations by message key or artifact: [docs/user/how-to/exchange-a-graph.md](docs/user/how-to/exchange-a-graph.md#version-3-citations-by-message-key-or-artifact)
+- <a id="approving-nodes"></a>Approving nodes: [docs/user/how-to/exchange-a-graph.md](docs/user/how-to/exchange-a-graph.md#approving-nodes)
+- <a id="graph-context-and-the-savings-meter"></a>Graph context and the savings meter: [docs/user/how-to/exchange-a-graph.md](docs/user/how-to/exchange-a-graph.md#graph-context-and-the-savings-meter)
+- <a id="share-a-graph-with-another-machine"></a>Share a graph with another machine: [docs/user/how-to/share-a-graph.md](docs/user/how-to/share-a-graph.md)
+- <a id="decisions-beside-code-graphify"></a>Decisions beside code (Graphify): [docs/user/how-to/graphify.md](docs/user/how-to/graphify.md)
+- <a id="two-agent-demo"></a>Two-agent demo: [docs/user/tutorials/two-agent-demo.md](docs/user/tutorials/two-agent-demo.md)
+- <a id="ask-about-files-with-a-local-model-m2a-warm-latent-pool"></a>Ask about files with a local model (M2a, warm latent pool): [docs/user/how-to/local-model.md](docs/user/how-to/local-model.md)

@@ -36,7 +36,12 @@ Start with [Install](../README.md#install) in the README.
 
 ## For contributors and agents
 
-Read [AGENTS.md](../AGENTS.md) first. `node scripts/project-context.mjs` maps the three large process files below by card. `npm test` runs the Node and Playwright suites (run `npx playwright install chromium` once first), and `node scripts/doc-links.mjs` checks every relative link in the Markdown files.
+Read [AGENTS.md](../AGENTS.md) first. `node scripts/project-context.mjs` maps the three large process files below by card. `node scripts/doc-links.mjs` checks every relative link in the Markdown files. To run the Node and Playwright suites:
+
+```sh
+npx playwright install chromium
+npm test
+```
 
 Playwright uses synthetic records and a separate test database. See [the handoff notes](handoff.md) and [eval log](evals.md) for decisions and checkpoints.
 
