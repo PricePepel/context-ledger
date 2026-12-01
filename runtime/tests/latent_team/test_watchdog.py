@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from tests.test_latent_team import HAVE_TORCH, CharTokenizer, tiny_team
+from tests.latent_team.test_latent_team import HAVE_TORCH, CharTokenizer, tiny_team
 
 if HAVE_TORCH:
     import torch
