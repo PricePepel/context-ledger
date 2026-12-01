@@ -444,19 +444,46 @@ On top of that, the systems that handle updates well never delete an old value: 
 Ranked by value for cost; cheap and offline first. Each line says where the evidence comes from.
 
 1. **Choose τ for the goal, and tune it on held-out pairs.** For a compact graph, keep τ near 0.7 and never 0.8: on the real pair, τ=0.8 turns 52 matching "ticket"/"issue" records into duplicates. For reader accuracy, a higher τ scores better on the synthetic two-way test (1c), because a duplicate costs a reader less than an overwrite; pair it with item 3 rather than in-place sync. Either way, a τ tuned on held-out data carries over (within one grid step in both runs), so tune it as two cut-offs on held-out pairs, as record linkage does. *Cost: none. Evidence: 1c, 1d, Fellegi-Sunter and Splink.*
-2. **Normalise entity names before matching.** Drop a leading "the", and treat a trailing kind word ("job", "dataset", "audit", "service") as an alias of the bare name. The first fixes 92 of the 146 synthetic errors. The second lets 4 real same-fact pairs meet (ledger job, render job, Tonol audit); their attribute names still have to pass τ. *Cost: about an hour, no model. Evidence: 1a, 1d, Graphiti's exact-normalised-name first stage.*
+2. **Normalise entity names before matching.** Drop a leading "the", and treat a trailing kind word ("job", "dataset", "audit", "service") as an alias of the bare name. The first fixes 92 of the 146 synthetic errors. The second joins 5 real entity names; behind them sit 4 same-fact pairs, of which at most 3 are likely to pass τ, plus 2 facts cut differently (follow-up checks). *Cost: about an hour, no model. Evidence: 1a, 1d, Graphiti's exact-normalised-name first stage.*
 3. **Never overwrite: keep the old value, marked superseded.** "Sender always wins" loses facts in the two-way test (0.879). Keeping the newer receiver value gives 0.903, and append-all with a reader that uses `history` gives 0.97. Store both values with provenance and a `supersedes` link, and let the reader pick the newest. *Cost: a schema change. Evidence: 1b, 1c, Graphiti `invalid_at`, Mem0's ADD-only prompt.*
 4. **Check value equivalence before calling a pair a delta or a conflict.** On the real pair, 21 of 21 differing values were rewordings of the same fact. A small yes/no check on only those pairs ("same fact, same value?") would cut the delta and stop false conflicts. *Cost: one cheap model call per differing pair, about 20 per sync. Evidence: 1d, Graphiti's dedupe prompt (numbers, dates and qualifiers decide), Peeters et al. on matching with values.*
 5. **Give both writers one canonical record shape.** One atomic fact per record. The item goes in the value, not the attribute ("release blocker" = "gavelea-migration"). Status goes in `status`. Values are typed: number and unit, list, or short text, never a JSON object in one writer and prose in the other. No empty records. On the real pair this removes the 17 "cut differently" records and most of the 21 rewordings. *Cost: a prompt change and a validator. Evidence: 1d, 2f.*
 6. **Keep the value tie-break and status flex; drop the value gate, set rule and value link as hard rules.** The first two are harmless or helpful on real data. The other three gain up to 0.025 on the synthetic two-way test but block 2, 4 and up to 16 of the 22 real same-fact pairs, because real writers do not copy values word for word. If a value check is wanted, make it the soft check in item 4. *Cost: none. Evidence: 1c, 1d.*
 7. **Stop treating "append everything" as the loser.** For a reader that uses `history`, append-all was the most accurate arm in every two-way table (0.97). Sync's advantage is size: about a third of the graph sent and one record per fact. The honest design is append with supersede links (item 3) plus periodic compaction, not in-place sync. *Cost: none to decide. Evidence: 1b, 1c, Mem0's own LoCoMo table where full context beats every memory system.*
 8. **Remove the leak from `WRITER_SYSTEM` before trusting memory-all scores.** Make the category list open-ended, and score named and held-out question kinds separately. The writers keep 100% of named kinds and about 0% of unnamed ones, and where they keep an unnamed kind they disagree with each other (dry runs: Astra 2 of 7 memories, Fable 0 of 5). *Cost: a prompt change; the test that proves it is item 10. Evidence: 2a, 2b.*
-9. **Add the free, offline write-stage score.** The generator knows every fact, so fact recall, stale-value rate, wrong-status rate and duplicate rate can be scored for every memory with no model call. It can run on all 12 existing memories now. Add the uncited-lines check, behind a filter for filler. *Cost: a day of scripting. Evidence: 2b, 2e, MemOps and Ground Truth First (abstracts only).*
+9. **Add the free, offline write-stage score.** The structural part runs now ([writestage.mjs](x1-sync-memory-analysis/writestage.mjs)): no uncited records, Astra 2.2% duplicate keys and 1.5% empty values, Fable none. Fact recall, stale values and wrong status need the generator to emit its own facts, because the log rolls values back in wordings a pattern misses (follow-up checks). That is a small change to `items2.mjs`, for the X1 owner. Add the uncited-lines check, behind a filter for filler. *Cost: an hour in the generator, then no model call. Evidence: 2b, 2e, MemOps and Ground Truth First (abstracts only).*
 10. **Run the X1 v3 pilot** (held-out kinds, 120k logs, a memory updated in chunks, two writer prompts). The pilot is about $55 for both directions, or about $15 for one context per direction. It needs your yes because it spends Fable and Astra limits. *Evidence: 2e.*
 
 Not recommended now: a bigger embedding model (no model separates synonyms from look-alikes, and 3B is too slow on CPU), and search over the memory (at about 3,800 tokens, reading the whole memory is cheaper than any search that finds the evidence).
 
 ---
+
+## Follow-up checks (2026-12-01)
+
+Three offline checks after the first version of this report. WSL broke on this machine before they ran (`/bin/bash` missing, C: not mounted), and Windows Python has no torch, so nothing below needed embeddings.
+
+**Name normalisation on the real pair (recommendation 2).** Dropping a leading "the" and a trailing kind word (job, dataset, audit, service, worker) joins 5 of Fable's 8 unmatched entity names to Astra's: ledger job, render job, Tonol Partners audit, raidrirk dataset and riolon dataset. Behind them sit 4 same-fact pairs and 2 facts cut differently:
+
+| Fable record | Astra record | What still decides it |
+| --- | --- | --- |
+| render job: worker limit = 62 | render: maximum concurrent workers = 62 | attribute similarity ≥ τ; the values are equal |
+| ledger job: worker limit = "hard limit: at most 16 workers at once" | ledger: maximum concurrent workers = 16 | attribute similarity, then a value-equivalence check |
+| ledger job: worker limit (proposed) = "36 (asked whether it can be raised…)" | ledger: maximum concurrent workers (proposed) = 36 | same |
+| Tonol Partners audit: state = "open; report expected next month" | Tonol Partners: audit report = "expected next month" | "state" against "audit report" is unlikely to pass τ |
+| raidrirk dataset / riolon dataset: shard migration (1 record each) | required, migrated and pending shards (3 records each) | cut differently; needs one record shape (recommendation 5) |
+
+The similarity of "worker limit" to "maximum concurrent workers" was not measured here, because the embedding cache needs torch. So name normalisation is cheap and safe, but on its own it fixes at most 3 real pairs; the rest need recommendations 4 and 5.
+
+**Free write-stage score (recommendation 9)**, [writestage.mjs](x1-sync-memory-analysis/writestage.mjs). The generator exposes only the log lines and the graded questions, not a fact list. A first version read values from the log by pattern and flagged correct memories as stale: the log also rolls settings back in wordings the pattern does not catch (the graded final profile port is 4305, while the last "set … to" line says 2311). So scoring values needs the generator to emit its own facts. That is a change to `items2.mjs` on the X1 branch, which belongs to the X1 session. The structural checks do work:
+
+| Writer | Memories | Records | Duplicate-key records | Empty values | No source | Source outside the log |
+| --- | --- | --- | --- | --- | --- | --- |
+| Astra | 7 | 1,247 | 2.2% | 1.5% | 0% | 0% |
+| Fable | 5 | 874 | 0% | 0% | 0% | 0% |
+
+Both writers cite every record, and every citation points into the log. Astra writes 4 records with duplicate keys in every memory and some empty values ("cluster: None"); Fable writes neither.
+
+**The τ difference between runs** is explained in 1c: the runs tuned τ for different goals.
 
 ## Limits of this analysis
 
@@ -478,6 +505,7 @@ The scripts are copied in [x1-sync-memory-analysis/](x1-sync-memory-analysis/). 
 | `buckets.py` | 1a: reproduces the hybrid arm and labels every error | WSL venv `~/venvs/latent`, `PYTHONPATH` = the parent's graphsync folder |
 | `experiment.py` | 1b and 1c: baselines, fixes, fair split, embedding models, LLM verifier (`--llm --models`) | same; about 30 min on CPU |
 | `embed_quality.py` | synonym-vs-look-alike separation per embedding model | same |
+| `writestage.mjs` | structural write-stage checks on the 12 memories (follow-up checks) | `node writestage.mjs` (reads the X1 checkout) |
 | `realpair_arms.py`, `realpair_attrs.py` | 1d: the 1c fixes on the real Fable/Astra pair, and the renamed attributes it matches | same, with the parent's `pair.json` as argument |
 | `results-first-run.json`, `realpair-arms.json` | the numbers behind the 1c and 1d tables | – |
 | `coverage.mjs` | 2b held-out probe | `node` |
