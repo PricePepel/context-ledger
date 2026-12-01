@@ -7,7 +7,7 @@ follow latent_transfer.mapper.Mapper term by term, so a shape change there shows
 the tests here.
 """
 DESIGNS = ("direct", "split", "pivot")
-# The mapper every pair is trained with (L5's recipe, ADR-19): width, FFN width, blocks.
+# The mapper every pair is trained with (L5's recipe, ADR-22): width, FFN width, blocks.
 DIM, FFN, SLOTS = 384, 1536, 8
 
 

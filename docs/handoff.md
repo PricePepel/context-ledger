@@ -8,6 +8,102 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
+
+Branch `claude/g9c-scoped-briefing-a6be6d`. A `context_for` briefing scoped to a question now ends its state section with one `left out: <kind> <id>: <label>` line per current decision and constraint it did not show, so an agent that asked a narrow question sees which requirements it missed (D4 round 1). Labels pass through `inlineText`. The lines count toward the budget. Because they can make a briefing with fewer nodes longer, `scopedText` tries every node count from the most down and refuses with the smallest size seen. Unscoped briefings are unchanged byte for byte. The eval, results and three review rounds (Sonnet, since Codex was rate-limited) are in the G9c section of [the eval log](evals.md).
+
+Next owner: rerun the D4 website build with the round 1 setup to see whether builders that make a scoped call now keep the requirements. If small budgets on graphs with many constraints are refused too often in practice, revisit the eval's "no cap" answer.
+
+## Current checkpoint — D4b scorer edge cases (2026-12-01)
+
+D4b (PR #139) fixes the four synthetic pages that D4 review round 12 left open in the website-demo scorer: a bracketed one-time fee before the monthly $18, a dash that starts a note after "close at 3pm", Tuesday's own hours after another day's closure, and "Tuesday, closed.". After 13 review rounds, each check keeps the old reading and changes it only on narrow allow-listed patterns (docs/evals.md, D4b). Inputs left as before are on Backlog card D4c. The page-reading half of `demo/roaster.mjs` moved unchanged to `demo/page-text.mjs`, so `roaster.mjs` is 385 lines and its entry left `scripts/file-size-baseline.json`. Tests: `tests/roaster-d4b.test.mjs`, arranged by eval item. The 25 saved sites (outside Git, in the `context-ledger-web` checkout's `demo/out/website`) rescore identically. Next owner: D4c's lasting fix is to score the rendered page in a headless browser, which needs an ADR for the runtime dependency.
+
+## Current checkpoint — H19 tests in folders (2026-12-01)
+
+- The Node tests moved from `tests/*.test.mjs` into area folders: `helpers`, `store`, `graph`, `cli`, `server`, `mcp`, `security`, `latent`, `integration`, `scripts`, `docs`, `console`, `demo` and `evals`. Each move is a pure `git mv` commit; one later commit fixes relative paths. `tests/e2e/` and `tests/fixtures/` stay. H18's `tests/structure-guards.test.mjs` is the only file left at the top level.
+- New tests go in the folder of the area they cover, and import helpers from `../helpers/` and code from `../../src/`. CI and `npm run test:node` find them with `"tests/**/*.test.mjs"`.
+- Open branches that add or change top-level tests (C17's `runtime/` work is unaffected; T1b, P1g and any branch touching `tests/*.test.mjs`) will see rename conflicts. Git follows the renames on merge, and new top-level tests should be moved into a folder, with `../` paths made `../../`.
+- Comments and docs owned by other cards still name old test paths. None is read by code; the list is in the H19 eval (E4).
+- Follow-ups: H19b, merging duplicate helpers into `tests/helpers/`; moving `structure-guards.test.mjs` to `tests/scripts/`; marking slow files `*.slow.test.mjs`.
+
+## Current checkpoint — H21 re-exports removed (2026-12-01)
+
+Branch `claude/h21-remove-reexports`. The one re-export H20 left, `maxLineBytes` and `maxMessageBytes` in `src/store.mjs`, is gone; import them from `src/store/transcript.mjs`. A branch that still imports them from store.mjs fails at load. H19 moved `tests/import-file.test.mjs` to `tests/store/`; when it merges main, its line 8 needs the new import with `../../src/store/transcript.mjs`. The scan in `tests/store-transcript-split.test.mjs` finds the repository root from `package.json`, so it works after H19 moves it; H19's merge will likely conflict in that file's import lines: keep H19's `../../src/` paths and H21's new `node:fs`, `node:path` and `node:url` imports.
+
+## Current checkpoint — H22 runtime tests by package (2026-11-30)
+
+Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchanged, from the flat `runtime/tests/` into `runtime/tests/<package>/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. The shared fakes (`helpers.py`, `grade.py`, `chat_template_fixtures.py`) stay in `runtime/tests/`. The command is unchanged: `python -m unittest discover -s tests -t .` from `runtime/`; `-s tests/<package>` runs one package. `runtime/tests/test_layout.py` fails on a flat test file, a folder without `__init__.py` (discovery would skip it silently) or a folder with no matching package. `runtime/AGENTS.md` holds the runtime-only rules. Against main with C17 merged, the same 740 tests with the same outcome each before and after, plus 7 layout tests (eval H22 in [the eval log](evals.md)).
+
+Next owner: branches that edit a runtime test (T1b) merge main as usual; git follows the renames. A new test goes in the folder of the package it tests; a test that needs CUDA goes in `runtime/tests/gpu/` and skips without it. Two comments outside `runtime/` still name the old path `runtime/tests/test_rule_conformance.py`: the `about` string in `rules/latent-conformance.json` and a comment in `tests/latent-rules.test.mjs`; H22 left them because its brief limits it to `runtime/`, its board row and the two docs logs; Backlog card H22b fixes them, with the two layout-test lows from review round 2.
+
+## Current checkpoint — H18 structure guards (2026-11-30)
+
+Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`). (The `src/lib/` import rule moved to Backlog card H18b, to be built with H20 on Node's resolve hooks.) The 70 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.
+
+Next owner (H19, H20): when you move a listed file, rename its key in `scripts/file-size-baseline.json` in the same commit (for `run.py` or `report.py`, whose names two listed files share, also rename it in `tests/fixtures/file-size-pinned.json`); new files from a split must be 400 lines or fewer. When a listed file drops to 400 or fewer, remove its entry. H19 marks the slow test files.
+
+## Current checkpoint — H20 first wave and H24 (2026-11-30)
+
+Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
+
+- **H24** (`claude/h24-adr-numbers`): L5 mapper training becomes ADR-22 and H15 Windows token write becomes ADR-10b. The earlier decisions keep ADR-19 (R1 parcels) and ADR-10a (P1f). ADR-21 is left for P1g. A test fails on a repeated ADR number.
+- **H20a** (`claude/h20a-store-transcript`): the transcript parser moves from `src/store.mjs` to `src/store/transcript.mjs`.
+- **H20b** (`claude/h20b-cli-common`): the CLI helpers move to `src/cli/common.mjs`.
+- **H20c** (`claude/h20c-cli-share`, stacked on H20b): the parcel commands move to `src/cli/commands/share.mjs`.
+
+Each move is pure: no logic changes, the old file imports the moved code and re-exports any public name by name, and the test counts match before and after. Card H21 (SpaceX session) removes the re-exports later.
+
+Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
+
+## Current checkpoint: K2 project graph in the ledger (2026-11-30)
+
+PR #136, branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.
+
+- **Run.** With the ledger started, `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>]`. Add `--dry-run` to see the plan without a ledger.
+- **What it stores.** The doc files become `file` artifacts of the project. A digest session is imported, one message per map entry. The cards are published as graphs: `docs-open` for cards that are not Done, `docs-done` for Done cards, split every 100 cards.
+- **Reading it.** `graph_list` with the project finds the graphs. Then `context_for` on `docs-open` gives the open work, and `session_read` of a cited line gives the section with its doc file and lines.
+- **Snapshots.** Unchanged docs give the same IDs. Changed docs give a new snapshot beside the old one, and nothing runs the command by itself.
+- **Limits.** A `context_for` question drops words under three letters (G9), so ask with title words, not a two-character ID such as K2. The digest is stored as a `claude` session, and the graphs have no edges.
+
+Next: run it on this repository after merge, and give Codex the project slug.
+
+## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
+
+Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.
+
+- **Result:** the one finished run failed the gate. Qwen2.5-3B was trained with a thought adapter and a reader LoRA (on only while the Solver reads) on synthetic three-fact questions, the team sealed so the facts could reach the Solver only through each thinking agent's latent steps and turn-closing tokens. On 300 held-out questions the trained thoughts and random thoughts read by the same reader each scored 2 of 300 (p = 1). The Solver learned the answer's form. Its numbers matched the facts no more often with trained thoughts than with random ones (65 of 900 operands against 75 of 831). The run detected no advantage for trained thoughts; whether any fact got through in part is not measured.
+- **Run 2** (the LoRA in the thinking agents too, lr 5e-4, test seed 1) was stopped by Ruslan mid-training. It has no result. Restart only on his word; the commands are in the eval log.
+- **Code:** `runtime/latent_team/split_facts.py` (generator with disjoint train and test vocabularies, the text-notes hand-off, `train`, `eval` and `combine` with the gate); `lora.py` gains `lora_switched`; `team.py` gains `reader_lora`, `_writing()` and split arguments on `latent_loss`, all additive (W1's hooks are untouched). Tests in `runtime/tests/latent_team/test_split_facts.py` (moved there by H22).
+- **Not for shipping:** W1 flags a loaded thought adapter as a configuration fault, so a trained team would need a design decision from Ruslan.
+- **Next owner:**
+  - C16 stays blocked on a hand-off that carries facts. Until one does, its choice is between one agent and a vote.
+  - Before any rerun, consider hiding the turn-closing tokens (Codex round 1, high: a channel open to every arm) and a fixed-norm random control.
+  - The text-notes baseline at 8 tokens was weak (8 of 300). It needs a longer budget or a stricter note prompt before it can serve as a ceiling.
+- Machine note: a GPU run started from a session dies with that session. Start long runs inside WSL with `setsid nohup` so they survive, and have the script release the lock on exit.
+## Current checkpoint — mapper library in the runtime (T1d, 2026-11-30)
+
+T1d connects T1a's library to the runtime. Eval: `docs/evals.md`, section "T1d — Mapper library in the runtime". Nothing was downloaded and no GPU was used.
+
+- **Ruslan's rules, met first.** The runtime turns a library file into tensors only through `latent_hub/safetensors_file.py`, a safetensors parser in the standard library; a pickle or `torch.save` file is refused even when its checksum matches. Sizes and SHA-256s come only from `runtime/latent_hub/manifest.json` in the package (`registry.shipped`, no path or option anywhere). Each file's header must name the manifest's hub, role and build.
+- **Folder.** `store.py` (the file functions, moved from `library.py`) refuses a library folder that is a symbolic link or junction, and a part that is a link, has a second hard link, or changes between `lstat` and open. A junction test runs on Windows.
+- **Runtime.** `LATENT_HUB=<folder>` with `LATENT_HUB_MODELS=<ids>` computes build keys from the models' cached files (`buildkey.py`) and registers each offered route, or the library's refusal sentence, on the `MapperRegistry`. The receipt gains `hub`, `hubLibrary`, `routeKind`, `encoderSha256` and `decoderSha256`, and `src/latent.mjs` keeps them.
+- **Pull.** `python -m latent_hub pull --model … --from https://… [--folder …] --yes`, run from `runtime/`.
+
+What the next owner should know:
+
+- The package ships **no manifest yet**, so `LATENT_HUB` stops the runtime with a sentence saying so, and the pull command does the same. Shipping one needs parts converted to safetensors with the header above, a host for the files, and Ruslan's licence decision on Qwen2.5-3B (mapper-hub.md section 6).
+- A verified hub route answers 501 until T1b's runner exists; it plugs in as `serve.register_library(..., runner_factory=...)`.
+- `LATENT_MAPPER` (a direct checkpoint) and `LATENT_HUB` cannot be set together (review round 14): run one or the other. Open findings that did not block are on Backlog card T1f; T1e holds the runner work. The stop rule and its round-12 refinement, which narrows the threat model and needs Ruslan's confirmation, are in the T1d section of `docs/evals.md`.
+- Hashing the weights at startup reads every weights file once. If that is slow for large models, cache the digests by size and modification time in a later card.
+- The checkpoint order in `buildkey.CHECKPOINTS` follows transformers 4.57 loading from a snapshot folder (single file before its index, safetensors before `.bin`). If the runner pins another transformers version or passes loader options such as `use_safetensors`, check that order again. Pull publishes only by a hard link relative to the folder handle (POSIX) or by `rename` on Windows, and refuses elsewhere.
+
+## Current checkpoint — H23 user docs apart from contributor docs, first half (2026-11-30)
+
+- `README.md` is a short user-first page (Install, guides, MCP setup, Negotiation room, privacy, contributing). Its other sections moved whole into `docs/user/{tutorials,how-to,reference,explanation}/`; `docs/README.md` maps every doc in a user half and a contributor half.
+- `docs/demo.md`, `docs/swarm-demo.md`, `docs/parcels.md` and `docs/feature-map.md` moved with `git mv`; each old path keeps a stub, so old links in the eval log and the handoff still resolve.
+- `node scripts/doc-links.mjs` checks every relative link and fragment, stub links from user pages, and the map; `--readme-from REF` checks that nothing taken out of the README was lost; `--self-test` runs its unit cases. It is not in CI yet.
+- Next: the three follow-ups in the H23 board row (contributing folder after H17, signed hand-off and integration guides after H19, CI after H18). When you add a doc, link it from `docs/README.md` or the check fails.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
@@ -32,6 +128,32 @@ Next owner:
 2. The `accelerate` offload comparison is still open. The coordinator agreed to install it in the venv for measurement only, provided nothing in the repository imports it.
 3. Copy-compute overlap (prefetch on a second CUDA stream) is untested.
 4. Reviews: an independent Claude subagent reported 11 findings; Codex round 1 reported 6 medium findings, round 2 reported 4 medium and 2 low, round 3 reported 3 medium and 1 low, round 4 reported 3 medium and 2 low, round 5 reported 2 medium and 3 low, round 6 reported 2 medium and 3 low, round 7 reported 3 medium and 2 low, round 8 reported 2 medium and 2 low, and round 9 reported 3 medium and 1 low. All are fixed and recorded in the eval. Ruslan chose to merge after fixing round 9, without another Codex round. One check needs the GPU: compare the resident loader's logits with `from_pretrained`.
+
+## Current checkpoint — mappers for more model pairs (L5, 2026-11-29)
+
+Card L5, branch `claude/l5-mapper-train`. L2 left 55 of 64 latent cells at "no mapper yet". This card trained the latent-transfer mapper for more pairs on the 16 GB laptop GPU and measured each with `latent_compare` against the same controls as M2b-S. Tables, intervals, cost and the review are in [evals](evals.md) under L5.
+
+**Result.** Five pairs trained and measured, and all five pass the rule fixed before any run (beat a mismatched cache and a zeroed cache, paired 95% interval above zero, on L2's 200 items): Phi-3.5-mini to Qwen2.5-1.5B again at half the steps (F1 0.833), Qwen2.5-3B to 1.5B (0.842), Qwen2.5-1.5B to 3B (0.859), Granite-3.1-2B to Qwen2.5-1.5B (0.836), Qwen2.5-3B to 0.5B (0.795). Mismatched caches score 0.08 to 0.12 and zeroed ones 0.00 to 0.11. Every pair beats the sender's text summary by 0.30 to 0.39 F1 at about a tenth of the time. A receiver below 2B did not fail, and a sender from another family did as well as one from the same family, within overlapping intervals. Against the receiver reading the passage the picture is mixed: see the hit-rate columns before quoting "as good as reading it".
+
+**What it does not show.** Every measured pair has a Qwen2.5 receiver. The two pairs with another receiver were not finished: Qwen2.5-1.5B to Phi-3.5 was stopped 20 minutes into training when the GPU was handed to another card on 2026-11-28, and Qwen2.5-1.5B to Granite was not started. Phi-3.5-mini to Qwen2.5-3B does not fit in 16 GiB for training (out of memory at both batch sizes, before any step).
+
+**Cost.** One mapper at the full M2b-S step counts took 3.6 to 4.0 hours for the Qwen and Granite pairs, about 5.4 with Phi-3.5 as sender (M2b-S), plus 7 to 10 minutes to measure; 8 to 13 GiB of GPU memory at the peak. Half the steps (2.6 hours) lost an estimated 0.026 F1 against the registered checkpoint, with an interval of [−0.064, +0.011] that crossed the −0.05 margin set in advance, so the full step counts were used after the first run.
+
+What changed in the code:
+
+- **`runtime/latent_pairs/`** (new): `plan.py` (the recipe, the batch, which pairs cannot be trained here), `run.py` (trains and measures pairs one after another, resumable, with a GPU-hour budget, one small-batch retry after out-of-memory and the recipe decision before the second pair), `evaluate.py` (measures a new checkpoint with `latent_compare`'s latent phase, unchanged), `report.py` (the L5 table and verdicts; a pair gets a verdict only from the result recorded for its checkpoint file).
+- **`runtime/latent_transfer/train.py`**: the process is capped at 92% of the card and releases torch's cache after sigma calibration, which now holds one batch at a time. Under WSL an allocation past the card's memory does not fail, it spills into host memory and every step runs 2 to 10 times slower with no error; the first two starts of run 1 were lost to that. The log has the reserve with each step line and the peak with each evaluation. A loss that is not a number stops the run.
+- **`runtime/latent_transfer/data.py`, `pair.py`**: the answer's end marker is the receiver's own end token when it has no `<|im_end|>` (`data.end_marker`); checkpoints are moved into place. No recorded number changes: Qwen and SmolLM2 receivers stop at the same tokens as before.
+- **`runtime/latent_compare/models.py`**: four new pairs in `MAPPERS`. The regenerated latent table has 51 of 64 cells at "no mapper yet". The Phi-3.5 to Qwen2.5-1.5B cell keeps the registered M2b-S checkpoint.
+
+For the next owner:
+
+- **To finish the batch** (needs the GPU lock, and Ruslan's word after the pause): on the GPU machine, `~/l5-mappers/l5batch.sh 3`, which runs `python -m latent_pairs.run --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro` from `~/l5-mappers/code` (sync it from the branch's `runtime/` first). It skips what is measured or failed and trains Qwen2.5-1.5B to Phi-3.5 from zero, about 6 hours. About 18.9 of the 24 budget hours are used, so the last pair needs `--budget-hours` raised, which is a decision, not a default. Then `python -m latent_pairs.report …` for the table, add the checkpoint ids to `MAPPERS`, and extend the L5 record.
+- **The pairs with a receiver that is not Qwen are the open question.** They read the M2b document, a ChatML user turn, as plain text (ADR-22). If they pass, fine; if they fail, the first thing to try is the receiver's own chat template in the mapper path, which changes `latent_compare` and every mapper number, so it is a card of its own.
+- **The other 12 trainable pairs** cost about 4 hours each without Phi-3.5 and about 5.5 with it; Phi-3.5 with Granite may not fit and Qwen2.5-3B to Phi-3.5 is not expected to. The 36 pairs with Mistral-7B or a vLLM-only model cannot be trained on this machine.
+- **Run heavy test suites when no training runs.** A training step is bound by one CPU core, and the Node or browser suites on the Windows side roughly double the step time.
+- A checkpoint id names the pair, the settings and the dev score, not the weights. Tie a result to the checkpoint file's SHA-256, as `latent_pairs.run` does.
+- Checkpoints and per-item results stay on the GPU machine under `~/l5-mappers/`. Nothing but aggregates is in Git.
 
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 
@@ -127,7 +249,7 @@ For the `cross-model` and `statebridge` sessions:
 Not done, for the next owner: the effect of rule 2 and of norm calibration on transfer quality (both need the GPU); a Backlog card for control-token strings inside passages (Qwen reads a typed `<|im_end|>` as the real token); Phi-3.5 reads the ChatML document header as seven plain tokens; Llama and Mistral run without their BOS because the pipeline turns special tokens off.
 ## Current checkpoint: H15 the Windows token write survives a slow PowerShell (2026-11-27)
 
-On Windows the server's token-file write is now asynchronous (`writeTokenFile` in `src/token.mjs`, awaited in the listen callback of `src/server.mjs`). Until the file exists and its descriptor is confirmed private, the server answers 503 and prints nothing. Each PowerShell attempt is bounded at 60 s and only a pure timeout is retried, once, after the killed child has exited and the path is cleared. Every other failure fails closed and empties the record, as before. The runner `runWithInput` settles only when its child closes. A stop during the write aborts it and waits for that close. ADR-10a in `docs/architecture.md` records the choice; the eval and three Codex rounds are in the H15 section of `docs/evals.md`. The private-file checks, the write and read scripts and the read path are unchanged.
+On Windows the server's token-file write is now asynchronous (`writeTokenFile` in `src/token.mjs`, awaited in the listen callback of `src/server.mjs`). Until the file exists and its descriptor is confirmed private, the server answers 503 and prints nothing. Each PowerShell attempt is bounded at 60 s and only a pure timeout is retried, once, after the killed child has exited and the path is cleared. Every other failure fails closed and empties the record, as before. The runner `runWithInput` settles only when its child closes. A stop during the write aborts it and waits for that close. ADR-10b in `docs/architecture.md` records the choice; the eval and three Codex rounds are in the H15 section of `docs/evals.md`. The private-file checks, the write and read scripts and the read path are unchanged.
 
 Next owner: the read path still uses one PowerShell call with a 30 s timeout (`readPrivateFile`), and under heavy local load (100% CPU, about a hundred node processes) client reads in `mcp-live` and `list-api` ran out of time the same way. A bounded retry there is a separate card. PowerShell's "preparing modules for first use" progress shows up on stderr under load; pointing `PSModuleAnalysisCachePath` elsewhere might shorten cold starts, but nobody has measured that. The PR touches token code, so Ruslan merges it. P1f (#65) edits other functions in the same file; whichever lands second merges `main` once.
 

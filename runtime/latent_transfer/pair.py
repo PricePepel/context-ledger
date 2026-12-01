@@ -9,6 +9,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .align import ALIGNMENT_RULE, RULE_RAW
 from .batch import make_pair
+from .data import end_ids, end_marker
 from .kv import build_cache, continue_from_cache, greedy_after_cache, model_shape, prefill
 from .mapper import Mapper, init_weights
 from .norm import calibrate_cache
@@ -38,7 +39,9 @@ class TransferPair:
         self.receiver = load_model(receiver, device)
         state = None
         if checkpoint:
-            state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+            # an already loaded state (latent_pool.transfer reads the file once), or a path
+            state = checkpoint if isinstance(checkpoint, dict) else torch.load(
+                checkpoint, map_location="cpu", weights_only=True)
             if (state["sender"], state["receiver"]) != (sender, receiver):
                 raise ValueError(f"Checkpoint is for {state['sender']} -> {state['receiver']}.")
             mapper_config = state["config"]
@@ -53,7 +56,10 @@ class TransferPair:
         # A mapper keeps the alignment rule it was trained with. Checkpoints from before
         # the L3 audit record none and used rule 1 (raw offsets).
         self.alignment = state.get("alignment", RULE_RAW) if state else ALIGNMENT_RULE
-        self.eos = {self.receiver_tok.convert_tokens_to_ids("<|im_end|>"), self.receiver_tok.eos_token_id}
+        # What stage 2 teaches the receiver to end an answer with (data.end_marker): ChatML's
+        # token where the receiver has it, its own end-of-sequence token otherwise.
+        self.end_text = end_marker(self.receiver_tok)
+        self.eos = end_ids(self.receiver_tok)
 
     # Caches ---------------------------------------------------------------
     def pair(self, texts, max_tokens=384):
@@ -159,7 +165,10 @@ class TransferPair:
         body = json.dumps(identity, sort_keys=True)
         checkpoint_id = hashlib.sha256(body.encode()).hexdigest()[:16]
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        # Written beside the target and moved into place, so a run cut off while saving never
+        # leaves half a checkpoint under the name a resume would load.
         torch.save({"sender": self.sender_name, "receiver": self.receiver_name, "config": config,
                     "mapper": {k: v.detach().cpu() for k, v in self.mapper.state_dict().items()},
-                    "meta": meta, "id": checkpoint_id, "alignment": self.alignment}, path)
+                    "meta": meta, "id": checkpoint_id, "alignment": self.alignment}, path + ".tmp")
+        os.replace(path + ".tmp", path)
         return checkpoint_id

@@ -5248,6 +5248,43 @@ Found while rehearsing the investor demo from a clean install of a08c6e9: Ali's 
 
 **Codex review, round 2** (of 6ad003f): every round 1 fix confirmed, no new production issue. (low) The budget regression never checked the refusal message: the test now asserts that a budget below both sizes names the full briefing's estimate when it is the smaller. Suites after round 1 fixes (Windows): node 532 of 542 (10 skipped), graph suite passing.
 
+## G9c — Scoped briefing names the decisions and constraints it left out (defined 2026-11-30, before the code)
+
+Found in D4 round 1 (section D4 below): a builder called `context_for` a second time with a narrow question and built from that scoped briefing. The briefing said `current decisions: …; 5 more left out`, as G9b intends, but a count does not say what is missing, and the builder invented a colour and fonts the full graph had. A scoped briefing now names the current decisions and constraints it left out by ID and label, so an agent that asked a narrow question can see which requirements it did not get.
+
+| Eval | Expected |
+| --- | --- |
+| Named | A scoped briefing that leaves out a current decision (a decision no shown or hidden decision supersedes) or a constraint ends its state section with one line per left-out item, before the scope line: `left out: constraint <id>: <label>` and `left out: decision <id>: <label>`, sorted by kind name then ID (so constraints come first). The G9b counts stay as they are. |
+| Only those | A superseded decision, a goal, an offer, an action, a blocker or a question that was left out is not named (actions and questions keep their G9b counts). A shown decision or constraint is not named. |
+| Escaped | Each label passes through `inlineText`, so a control, format or bidi character in a left-out label prints as an escape and cannot add a line; IDs are already limited to safe characters by the graph schema. |
+| Unchanged elsewhere | An unscoped briefing, and a scoped one that shows every current decision and constraint, has no `left out:` line and is byte-identical to before. The scope line stays the last line. |
+| Budget | The lines count toward the budget. When the budget, not the question, drops a decision or constraint, it is named; the result still fits the budget, and a budget too small for the named lines is refused with the existing message rather than answered over budget. |
+| Paging | Over MCP, the reassembled pages of a scoped briefing equal the HTTP briefing byte for byte and carry each `left out:` line once. |
+
+Synthetic data only: the G9 orbit fixture with an added constraint and decision.
+
+Clarifications:
+- Q: Which kinds are named? → A: The card's two: current decisions (not superseded) and constraints (a constraint has no status and cannot be superseded, so every constraint is current). Ready actions and open questions keep their G9b counts. Recommended answer taken; the owner was away.
+- Q: Is the list capped? → A: No. The budget already counts every line; a cap would bring back the silent omission G9b and K1 fixed. Recommended answer taken.
+- Q: Where do the lines go? → A: In the state section, after the other state lines and before the scope line, which stays last (G9). Recommended answer taken.
+- Q: Does a left-out item show its citations or edges? → A: No, only kind, ID and label; the scope line already says how to read the whole graph. Recommended answer taken.
+
+### G9c results (2026-12-01)
+
+- `src/scope.mjs` `graphWith` adds `leftOutNodes` (current decisions and constraints not shown); `src/context.mjs` prints one `left out:` line each, label through `inlineText`, sorted by kind then ID, before the scope line.
+- Naming left-out items can make a briefing with fewer nodes longer, so the budget is no longer monotonic in the node count. The old shortcut (refuse when the no-node briefing does not fit) wrongly refused budgets that a partial briefing fits. `scopedText` now tries every count from the most down (at most 101 renders; 27 to 52 ms on a 100-node graph) and refuses with the smallest size seen.
+- Tests: `tests/scope-named.test.mjs` (8 tests; one is the G9b loopback test, moved from `tests/scope.test.mjs` to keep that file in its H18 size budget) covers Named, Only those (a superseded decision, offer, question, action and blocker are left out and not named), Escaped (U+2060 and a tag character through the store; RLO, LF and TAB through `contextText`), Unchanged elsewhere, Budget (a sweep of every budget, a decision the budget drops, and a stub render with sizes 400, 100 and 300 that fails against the old shortcut) and a question that matches nothing. Byte-identical unscoped output is the existing golden test "without a question the briefing and meter are byte for byte what main gave before G9" in `tests/scope.test.mjs`. Paging: the MCP test there carries one left-out constraint and asserts its line appears once in the joined pages.
+- Commands after the last code change (b57bb2b, on origin/main 4412a57): `node scripts/check.mjs` → `check: 429 files, no findings`; `npm run -s test:graph` → `# tests 9 # pass 9 # fail 0`; `node --test tests/scope-named.test.mjs tests/scope.test.mjs tests/context.test.mjs` → `# tests 34 # pass 34 # fail 0` (run before the round 2 test fix; `tests/scope-named.test.mjs` alone after it → `# pass 8 # fail 0`); `npm run -s test:node` → `# tests 997 # pass 981 # fail 2 # skipped 14`; the two failures are the handoff-bench spend-log tests (ENOENT on spend.jsonl under load), which also failed on the base commit dfd20e4 and do not touch G9c code.
+- FYI, accepted by the eval's "no cap" answer: the smallest briefing grows with the number of current decisions and constraints (about 12,300 tokens in a 100-node test graph). A small budget on a large graph is refused, with the right size in the message, rather than answered with a few nodes.
+
+### G9c review
+
+Codex hit its usage limit on every attempt (2026-11-30 and 2026-12-01), so, as the coordinating session asked, independent Claude Sonnet agents reviewed it, given the eval, the diff and the walkthrough.
+
+- Round 1 (Sonnet, on 7924913): no high or medium. Lows, fixed: no test for a question that matches nothing (added); the Named row's sort order was unclear (reworded). FYI: `tests/scope.test.mjs` is slow from its existing MCP tests.
+- Round 2 (Sonnet, on 73111bd, after merging origin/main): no high or medium. Lows: no test left out an action or a blocker (fixed in b57bb2b); a test comment claimed the old shortcut refused a budget without asserting it (removed, since the stub-render test pins that regression); no golden byte-identical check (answered by the existing golden test above). FYI: the minimum-size trade-off above.
+- Round 3 (Sonnet, on b57bb2b, the final diff): no high or medium; both lows confirmed closed. Nit: the absence checks for `pack` and `visa` are substring matches, which are safe today, and the `deepEqual` on the left-out lines is the stronger guard. FYI: only the 'Sunday' test carries a left-out action and blocker.
+
 ## I3 — Codex agent-to-agent messages (defined 2026-11-17, before implementation)
 
 Codex multi-agent runs write messages between agents in two forms: `response_item` records of type `agent_message`, with an `author` and a `recipient` agent path (for example `/root` and `/root/worker`) and content blocks of `input_text` or `encrypted_content`; and the rollout's own `inter_agent_communication` records, with the same paths, a plain `content` string and an optional `encrypted_content`. The plain text carries a short envelope (`Message Type`, `Task name`, `Sender`, `Payload`). The importer dropped these records, so a hand-off between Codex agents vanished from the ledger. The format is taken from the public Codex issues that introduced it (openai/codex#26210, #27830 and #28368) and from `InterAgentCommunication` and `RolloutItem` in the Codex source; the fixtures are synthetic.
@@ -10001,3 +10038,1335 @@ Fable wrote each memory from the whole log, and Astra answered the checklist. Te
   - The synonym table was hand-written from the writers' variants.
   - The real test (Astra and Fable each writing a memory of the same project, then syncing them) is scheduled after the Codex reset.
   - A separate analysis is comparing the sync with simply appending every fact.
+
+## L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
+
+L2 measured eight models and found a trained mapper for one ordered pair of 56 (Phi-3.5-mini to Qwen2.5-1.5B, M2b-S). L4 showed that a closed-form alignment does not replace the mapper (0 of 28 checks). So the other pairs need a trained mapper each. This card trains them where the laptop GPU allows and measures each one the way M2b-S was measured. Some pairs are expected to fail: a published audit (arXiv 2603.18908) reports that transfer quality follows tokenizer overlap and that receivers under 2B tend to fail. A failed pair is a result and is reported as one.
+
+### Which pairs can be trained here
+
+Training holds the sender, the receiver and the mapper on the GPU at once, and the receiver's loss is backpropagated through the receiver (stage 2). That needs both models loadable in torch.
+
+| Models | Ordered pairs | Status before any run |
+| --- | --- | --- |
+| Qwen2.5-0.5B, 1.5B, 3B, Phi-3.5-mini, Granite-3.1-2B (torch, bf16) | 20, one of them M2b-S | Candidates. The largest two together, Phi-3.5-mini (7.6 GiB of weights) and Qwen2.5-3B (6.2 GiB), are the tight case |
+| Mistral-7B v0.3 (torch, bf16, 14 GiB of weights) with any of the five | 10 | Not expected to be trainable on 16 GiB: with the smallest partner (Qwen2.5-0.5B, 1 GiB) the two models alone take about 15 GiB before the mapper, its optimizer state and any activation. Stated from the weight sizes; the measured peak of run 1 says how much room training needs on top of the weights |
+| Qwen2.5-7B AWQ and Llama-3.1-8B AWQ (vLLM only) with any model | 26 | Out. vLLM does not hand over a KV cache, and L2 found no checkpoint of either that loads in torch on this machine (AWQ and GPTQ need packages the venv does not have; the FP8 Qwen2.5-7B decompresses to 14.2 GiB and thrashes). This card did not find one either; if one turns up it is a new card |
+
+### Decisions taken before the run (ADR-22 in `docs/architecture.md`; ADR-19 until H24)
+
+- **One recipe for every pair,** half the M2b-S step counts: stage 1 8,000 steps at batch 4, stage 2 10,000 steps at batch 2, learning rates 3e-4 and 1e-5, QA share 0.7, mapper of 8 blocks, width 384, 6 heads, passages capped at 256 tokens, seed 0, bf16, alignment rule 2. The M2b-S log is the reason: stage 1 was at 0.168 normalized error after 8,000 steps and 0.161 after 15,000, and stage 2 reached its best dev F1 (0.8275 on 100 questions) at step 10,500, with every later evaluation inside the noise of 100 questions. M2b-S took 5.4 hours; half the steps is what lets a batch of pairs fit in a day.
+- **The first run retrains Phi-3.5-mini to Qwen2.5-1.5B with this recipe.** It gives the cost of one mapper (seconds per step in each stage, wall time, peak GPU memory), and it tests the recipe against the registered M2b-S checkpoint on the same items. The recipe is adequate when the lower end of the paired 95% interval of (retrained − registered) `swat` F1 is above −0.05. If it is not, the remaining pairs use the full M2b-S step counts and the batch shrinks to what fits the budget, in the order below. The retrained mapper also uses alignment rule 2 where the registered one uses rule 1 (3 of 200 SQuAD passages differ, L3), so this comparison does not separate the two changes; it bounds them together.
+- **Budget: about 24 hours of GPU time for the first batch.** No new pair starts after that. Pairs not reached are listed with a time estimate from the measured seconds per step.
+- **The document format does not change.** Every pair trains and is measured on the M2b document (a ChatML user turn that opens with "Read this passage."), which is what `latent_compare` sends through a mapper. A Qwen receiver reads its own template. Phi-3.5 and Granite as receivers read it as plain text, so for them the `text_m2b` arm is the receiver reading a foreign template and the harness's `text` arm (its own template, from L2) is the fair passage reference; both are reported. Moving the mapper path to each receiver's own template would change `latent_compare` and every number in its mapper table, so it is a card of its own.
+- **One code change to training:** the answer's end marker. `train.py` taught every receiver to end its answer with the literal `<|im_end|>`. A receiver that does not know that token would learn to spell it out and never stop. The marker becomes the receiver's own end-of-sequence token when `<|im_end|>` is not one token in its vocabulary. Qwen receivers are unchanged.
+- **One seed per pair.** No pair is retrained to look for a better result. A pair that runs out of memory at the recipe's batch sizes is retried once at batch 2 and 1, and recorded as such.
+
+### First batch, in this order
+
+Tokenizer overlap is L3's and L4's measurement: Qwen sizes share one tokenizer (99% of entries); Phi-3.5 and Qwen2.5 share 0.17 to 0.22 of their vocabularies (Jaccard), Granite and the others 0.23 to 0.33. The only close cross-family pairs (Phi-3.5 with Mistral, Qwen2.5 with Llama 3.1) are among the pairs that cannot be trained here, so "close against distant tokenizer" is covered by same family against cross family, and the two axes cannot be separated on this machine.
+
+| # | Sender to receiver | Family | Receiver | Why it is in the batch |
+| --- | --- | --- | --- | --- |
+| 1 | Phi-3.5-mini to Qwen2.5-1.5B | cross | 1.5B, below 2B | The M2b-S pair again: cost, and the check on the recipe |
+| 2 | Qwen2.5-3B to Qwen2.5-1.5B | same | 1.5B | Same tokenizer, large to small |
+| 3 | Qwen2.5-1.5B to Qwen2.5-3B | same | 3B, above 2B | Same tokenizer, small to large |
+| 4 | Phi-3.5-mini to Qwen2.5-3B | cross | 3B | The cross-family pair with a receiver above 2B; the memory limit case |
+| 5 | Granite-3.1-2B to Qwen2.5-1.5B | cross | 1.5B | A third family as sender (GPT-2 style tokenizer) |
+| 6 | Qwen2.5-3B to Qwen2.5-0.5B | same | 0.5B | The smallest receiver, with the tokenizer held equal |
+| 7 | Qwen2.5-1.5B to Phi-3.5-mini | cross | 3.8B | The M2b-S pair reversed; the first receiver that is not Qwen |
+| 8 | Qwen2.5-1.5B to Granite-3.1-2B | cross | 2.5B | A second receiver family, if the budget allows |
+
+### Measurement
+
+`latent_compare`'s latent phase, unchanged, for every trained mapper: the 200 main SQuAD v1.1 validation items of L2 (seed 0, passages that fit 384 tokens on every registered tokenizer) and its edge groups, greedy, 24 new tokens. The sender summaries are the ones L2 wrote, so the `t2t_m2b` arm reads the same text as L2's table. Arms: `swat` (the mapped cache), `mismatched` (the cache of the next item with a different passage), `zeroed` (the sender's cache set to zero), `t2t_m2b` (the receiver reads the sender's 40-word summary), `text_m2b` (the receiver reads the passage), and the harness `text` arm from L2 (the receiver's own template). Token F1 with a bootstrap 95% interval per arm, and paired bootstrap 95% intervals of the difference (10,000 resamples), as in L2.
+
+### Pass rule, fixed before any run
+
+| Verdict | When |
+| --- | --- |
+| **Pass: carries the passage** | `swat − mismatched` and `swat − zeroed` both have the paired 95% interval of the F1 difference above zero, on all 200 main items with no failed item. This is the rule of M2b-S and L4 |
+| Against the text summary (reported for every pair) | `swat − t2t_m2b`: "better" when the interval is above zero, "worse" when it is below zero, otherwise "no detectable difference" |
+| Against reading the passage (reported for every pair) | `swat − text_m2b` and `swat − text` (harness), F1 and hit rate, the same three words. A higher F1 than reading the passage is not claimed as better reading: stage 2 trains SQuAD's short answer style (M2b-S), so the hit rate is read beside it |
+| **Fail** | Either interval of the pass rule reaches zero, or training diverges, or the pair does not fit in memory after the one retry. Reported with its numbers |
+
+Also recorded per pair: best dev F1 and its step, seconds per step in each stage, wall time, peak GPU memory, mean end-to-end time of `swat` against `t2t_m2b`. Not covered, as in M2b-S: budget-matched compaction, a receiver fine-tuned on the same SQuAD data, more than one task, more than one seed.
+
+### Acceptance for the code
+
+- `data.end_marker` returns `<|im_end|>` for a tokenizer that has it as one token and the tokenizer's own end-of-sequence token otherwise, and refuses a tokenizer with neither; unit tests without torch.
+- The new pairs are registered in `latent_compare/models.py` `MAPPERS` with their checkpoint ids, and the latent table shows a measured F1 for them where it said "no mapper yet".
+- The runtime suite, `node scripts/check.mjs`, `npm run -s test:graph`, `node --test tests/*.test.mjs` and `npx playwright test` pass.
+
+### L5 results: run 1 and the recipe decision (2026-11-28)
+
+RTX 4090 Laptop GPU, 16 GiB, WSL, torch 2.14, bf16. Per-item files stay on the GPU machine under `~/l5-mappers/`; aggregates only here.
+
+**Before any number: two defects that made the first two starts of run 1 useless.** Both were silent, and both are fixed in `latent_transfer/train.py`.
+
+- After sigma calibration torch kept 17.5 GiB reserved for a training loop that needs 11.5 GiB (13.2 GiB were in use at the calibration peak). Under WSL an allocation past the card's 16 GiB does not fail: it goes to host memory. The first start ran at 4.97 s per step. Fix: calibration holds one batch at a time and the cached blocks are released after it.
+- With that fixed, the reserve still crept to 16.0 GiB during training and the step time was 1.07 s. Fix: the process is capped at 92% of the card, so torch reuses its cached blocks, and a run that really does not fit stops with an out-of-memory error instead of slowing down. With the cap: 13.2 GiB reserved, 0.43 to 0.46 s per step on a quiet machine.
+- A third effect is not a defect: the step is bound by one CPU core (tokenizer alignment), so a test suite running on the Windows side at the same time roughly doubles the step time (0.83 to 1.16 s per step while the Node tests ran). The seconds per step below include such stretches.
+
+**Run 1: Phi-3.5-mini to Qwen2.5-1.5B with the half recipe** (stage 1 8,000 steps at batch 4, stage 2 10,000 at batch 2, alignment rule 2, seed 0). Checkpoint `d9b9d75377881ea6`, kept at stage 2 step 8,500 with dev F1 0.8198 on 100 held-out questions (M2b-S: 0.8275 at step 10,500 of 20,000). Stage 1 ended at a normalized error of 0.168, the value M2b-S had at the same step.
+
+| Arm, 200 main items | F1 [95%] |
+| --- | --- |
+| `swat` (the mapped cache) | 0.833 [0.784, 0.876] |
+| `mismatched` (another passage's cache) | 0.077 [0.047, 0.110] |
+| `zeroed` (the sender's cache set to zero) | 0.001 [0.000, 0.003] |
+| `t2t_m2b` (the receiver reads the sender's summary) | 0.445 [0.385, 0.503] |
+| `text_m2b` (the receiver reads the passage) | 0.755 [0.708, 0.801] |
+
+| Difference | F1 [95%] | Hit rate [95%] |
+| --- | --- | --- |
+| `swat − mismatched` | +0.756 [+0.701, +0.808] | |
+| `swat − zeroed` | +0.832 [+0.783, +0.875] | |
+| `swat − t2t_m2b` | +0.388 [+0.318, +0.457] | |
+| `swat − text_m2b` | +0.077 [+0.026, +0.129] | −0.065 [−0.125, −0.005] |
+| `swat − text` (harness, Qwen's own template) | +0.126 [+0.070, +0.181] | −0.075 [−0.135, −0.010] |
+
+Verdict by the rule fixed before the run: **Pass**, both intervals far above zero. Against the text summary: better. Against reading the passage: higher F1 and a lower hit rate, both with intervals clear of zero. The mapper answers in SQuAD's short style, which F1 rewards; it finds the answer less often than the receiver reading the passage, by 6.5 points [0.5, 12.5]. M2b-S's claim "finds the answer as often as reading it, within 5 points" is not established for this shorter-trained mapper on these items: the interval allows a deficit smaller than five points as well as a larger one. Mean end to end: `swat` 311 ms, `t2t_m2b` 3,553 ms.
+
+**Cost of this mapper.** Training 2.61 hours of wall time (stage 1 0.615 s per step and stage 2 0.433 s per step, both including the dev evaluations and the slow stretches named above), one measurement about 9.5 minutes. Peak GPU memory in training 13.24 GiB reserved, 12.87 GiB in use, of which the two models and the mapper, as loaded, are 10.4 GiB. So training needed about 2.9 GiB on top of what is loaded for this pair. Carried over as an estimate, not measured, that leaves no room for a Mistral-7B pair (about 13.5 GiB of weights before a partner and that overhead, against a 14.7 GiB cap).
+
+**The recipe check.** Retrained minus the registered M2b-S checkpoint (`ade79c34041fd529`), `swat` F1 on the same 200 items: **−0.026 [−0.064, +0.011]**. The interval includes zero, so no difference is detected, but its lower end is below the −0.05 margin fixed before the run. By that rule the recipe is **not adequate**: every pair after run 1 is trained with the full M2b-S step counts (15,000 and 20,000). The comparison covers two changes together, half the steps and alignment rule 2. The −0.026 is an estimated joint difference whose interval includes zero; it is not a cost assigned to either change.
+
+What that does to the batch: the estimate from run 1 is 5.5 hours per pair at the full step counts against 3.1 at half, so the 24-hour budget reaches about four more pairs, not seven. The order does not change. Pairs not reached are listed with the final table.
+
+### L5 results: the batch (2026-11-28, paused before pair 7 finished)
+
+Five pairs are trained and measured, one failed for memory, one was stopped while training and one was not started. The batch was paused on 2026-11-28 at 23:03 UTC at Ruslan's request, to give the GPU to another card. About 18.9 of the 24 budget hours had been used: 17.58 hours of training in the six pairs that ran to an end or failed, 0.94 hours of measuring (all three measurements of pair 1 are charged) and the 0.33 hours of pair 7. Same machine, items and method as run 1 above. Pairs 2 to 6 use the full M2b-S step counts (15,000 and 20,000), as the recipe decision requires; pair 1 is the half-recipe run.
+
+| # | Pair | `swat` (mapper) | `mismatched` | `zeroed` | `t2t_m2b` (text summary) | `text_m2b` (passage) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Phi-3.5-mini to Qwen2.5-1.5B (half recipe) | 0.833 [0.784, 0.876] | 0.077 [0.047, 0.110] | 0.001 [0.000, 0.003] | 0.445 [0.385, 0.503] | 0.755 [0.708, 0.801] |
+| 2 | Qwen2.5-3B to Qwen2.5-1.5B | 0.842 [0.794, 0.885] | 0.106 [0.073, 0.142] | 0.039 [0.025, 0.055] | 0.448 [0.389, 0.506] | 0.755 [0.708, 0.801] |
+| 3 | Qwen2.5-1.5B to Qwen2.5-3B | 0.859 [0.817, 0.898] | 0.122 [0.086, 0.163] | 0.101 [0.071, 0.133] | 0.489 [0.424, 0.553] | 0.867 [0.826, 0.903] |
+| 5 | Granite-3.1-2B to Qwen2.5-1.5B | 0.836 [0.789, 0.881] | 0.098 [0.065, 0.133] | 0.065 [0.042, 0.090] | 0.537 [0.478, 0.597] | 0.755 [0.708, 0.801] |
+| 6 | Qwen2.5-3B to Qwen2.5-0.5B | 0.795 [0.743, 0.846] | 0.076 [0.050, 0.103] | 0.112 [0.081, 0.145] | 0.435 [0.374, 0.497] | 0.729 [0.676, 0.780] |
+
+F1 with its bootstrap 95% interval, 200 main items, every arm on all 200 with no failed item. Paired differences with their 95% intervals:
+
+| Pair | `swat − mismatched` | `swat − zeroed` | `swat − t2t_m2b` | `swat − text_m2b` | `swat − text` (harness, receiver's own template) |
+| --- | --- | --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | +0.756 [+0.701, +0.808] | +0.832 [+0.783, +0.875] | +0.388 [+0.318, +0.457] | +0.077 [+0.026, +0.129] | +0.126 [+0.070, +0.181] |
+| 2 Qwen-3B to Qwen-1.5B | +0.736 [+0.681, +0.790] | +0.803 [+0.753, +0.849] | +0.394 [+0.323, +0.462] | +0.087 [+0.034, +0.140] | +0.136 [+0.078, +0.194] |
+| 3 Qwen-1.5B to Qwen-3B | +0.737 [+0.682, +0.789] | +0.758 [+0.709, +0.806] | +0.370 [+0.300, +0.440] | −0.007 [−0.047, +0.030] | +0.033 [−0.003, +0.071] |
+| 5 Granite-2B to Qwen-1.5B | +0.739 [+0.681, +0.793] | +0.772 [+0.720, +0.819] | +0.299 [+0.237, +0.363] | +0.081 [+0.029, +0.133] | +0.130 [+0.072, +0.188] |
+| 6 Qwen-3B to Qwen-0.5B | +0.720 [+0.661, +0.777] | +0.683 [+0.624, +0.742] | +0.360 [+0.286, +0.431] | +0.066 [+0.006, +0.126] | +0.189 [+0.129, +0.249] |
+
+| Pair | Hit rate: `swat` / `text_m2b` | hit: `swat − text_m2b` | hit: `swat − text` (harness) | `swat` ms | `t2t_m2b` ms |
+| --- | --- | --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | 0.785 / 0.850 | −0.065 [−0.125, −0.005] | −0.075 [−0.135, −0.010] | 311 | 3,553 |
+| 2 Qwen-3B to Qwen-1.5B | 0.800 / 0.850 | −0.050 [−0.110, +0.010] | −0.060 [−0.115, −0.005] | 284 | 2,990 |
+| 3 Qwen-1.5B to Qwen-3B | 0.875 / 0.865 | +0.010 [−0.035, +0.055] | +0.000 [−0.045, +0.045] | 376 | 2,777 |
+| 5 Granite-2B to Qwen-1.5B | 0.820 / 0.850 | −0.030 [−0.085, +0.025] | −0.040 [−0.100, +0.020] | 305 | 5,504 |
+| 6 Qwen-3B to Qwen-0.5B | 0.775 / 0.700 | +0.075 [+0.000, +0.150] | +0.085 [+0.015, +0.155] | 290 | 2,925 |
+
+**Verdicts by the rule fixed before any run.**
+
+| Pair | Carries the passage | Against the text summary | Against reading the passage |
+| --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | **Pass** | better | F1 better, hit rate worse (both arms) |
+| 2 Qwen-3B to Qwen-1.5B | **Pass** | better | F1 better; hit rate no detectable difference against `text_m2b`, worse against the harness `text` |
+| 3 Qwen-1.5B to Qwen-3B | **Pass** | better | no detectable difference, F1 and hit rate, both arms |
+| 4 Phi-3.5 to Qwen-3B | **Fail: does not fit in memory** | not measured | not measured |
+| 5 Granite-2B to Qwen-1.5B | **Pass** | better | F1 better, hit rate no detectable difference (both arms) |
+| 6 Qwen-3B to Qwen-0.5B | **Pass** | better | F1 better; hit rate no detectable difference against `text_m2b` (the interval's lower end is 0.000), better against the harness `text` |
+| 7 Qwen-1.5B to Phi-3.5 | not finished | | |
+| 8 Qwen-1.5B to Granite-2B | not started | | |
+
+Five of five measured pairs pass, each by about 0.7 F1 over both controls. Every one also beats the sender's text summary, by 0.30 to 0.39 F1, at 284 to 376 ms end to end against 2.8 to 5.5 s.
+
+**What the batch says about the three axes, and what it does not.**
+
+- **Same family against cross family.** With the receiver held at Qwen2.5-1.5B, the three point estimates are close and their intervals overlap: a Qwen sender (0.842), a Phi-3.5 sender (0.833 at half the steps; the registered full-length mapper has 0.859 on these items) and a Granite sender (0.836). That is not a test of equivalence: there is no paired contrast between senders in the table, and family and tokenizer overlap (99% against 0.17 to 0.33) change together here, so the two cannot be told apart. The published link between tokenizer overlap and transfer quality (arXiv 2603.18908) is not seen here; that paper's method is not this one, and three senders are not a test of a correlation.
+- **Receiver below 2B against above.** The prediction that receivers under 2B fail does not hold for a trained mapper: Qwen2.5-0.5B passes (0.795) and so does Qwen2.5-1.5B, three times. F1 does fall with the receiver: 0.795 for 0.5B, 0.833 to 0.842 for 1.5B, 0.859 for 3B. The receiver's own reading of the passage is ordered the same way (0.729, 0.755, 0.867). The senders differ between these rows too, so the table does not separate the receiver's ability from the pairing.
+- **Zeroed cache.** It scores 0.001 with the Phi sender and 0.04 to 0.11 with a Qwen or Granite sender, in every case at about the level of the receiver with no passage at all or below it (L2's `closed` arm: 0.110, 0.171 and 0.166 for the 0.5B, 1.5B and 3B receivers). A mapper with the receiver's own token embeddings and no sender carries almost nothing.
+- **What is missing.** No pair with a receiver that is not Qwen was measured: pair 7 was stopped and pair 8 not started. So the batch does not say whether a mapper works into Phi-3.5 or Granite, and the one cross-family pair with a receiver above 2B (pair 4) did not fit. Every "pass" here has a Qwen2.5 receiver.
+- **Reading the passage.** The claim that stands for every measured pair is "beats the text summary and carries the passage". For "finds the answer as often as reading the passage" the hit-rate intervals include zero for pair 3 (both passage arms), pair 5 (both), pair 2 against `text_m2b` and pair 6 against `text_m2b`; none of those is a test of equivalence. The hit rate is lower with the interval clear of zero for pair 1 (both arms, 6.5 and 7.5 points) and for pair 2 against the harness `text` (6.0 points), and higher for pair 6 against the harness `text`. The higher F1 beside an equal or lower hit rate may come from the short answer style stage 2 trains, as M2b-S suggested; these aggregates do not show how much.
+
+**Edge groups** (answerable items; `swat` hit rate, with `text_m2b` in brackets): long passages, cut to 384 tokens by the mapper path, 0.40 to 0.55 (0.45 to 0.50) on 20 items; tiny passages 1.00 (1.00) on 10; non-English and emoji 0.92 to 1.00 (1.00) on 12. No errors in any group.
+
+**Pair 4, Phi-3.5-mini to Qwen2.5-3B: failed, does not fit.** The two models' weights are about 12.9 GiB (7.1 and 5.7 GiB; the 7.6 and 6.2 in the table written before the runs are the same weights in decimal gigabytes, and the 14 for Mistral-7B is about 13.5 GiB). Sigma calibration peaked at 14.6 GiB in use, and the first stage 1 step ran out of memory under the 14.7 GiB cap (92% of the card). The one retry at batches 2 and 1 calibrated in prefills of 8 documents (13.9 GiB peak) and ran out of memory at the first step too. 78 seconds of GPU time in all. By the rule this is a failed pair, and the reason is the card, not the method: no training step ran. L4 had this pair loaded for inference at batch 1 with 15.4 GiB in use; training needs the mapper, its optimizer state and the receiver's backward pass on top.
+
+**Pair 7, Qwen2.5-1.5B to Phi-3.5-mini: stopped.** Killed at stage 1 step 2,100 of 15,000, 20 minutes in, before any checkpoint, when the GPU was handed over. Stage 1 was running at 0.50 s per step with 13.7 GiB reserved, so the pair fits through the part of stage 1 that ran; stage 2, with the backward pass through Phi-3.5, was not reached. It starts from zero when the batch is resumed; nothing of it is a result.
+
+**Cost per mapper.**
+
+| Pair | Steps | Stage 1 s/step | Stage 2 s/step | Training h | Measuring min | Peak GPU GiB (reserved / in use) | Mapper parameters | Kept checkpoint: dev F1 (stage 2 step) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 Phi-3.5 to Qwen-1.5B | 8,000 + 10,000 | 0.615 | 0.433 | 2.61 | 9.5 | 13.24 / 12.87 | 100.5M | 0.8198 (8,500) |
+| 2 Qwen-3B to Qwen-1.5B | 15,000 + 20,000 | 0.381 | 0.352 | 3.57 | 8 | 10.28 / 10.10 | 32.1M | 0.8079 (6,000) |
+| 3 Qwen-1.5B to Qwen-3B | 15,000 + 20,000 | 0.372 | 0.390 | 3.74 | 7 | 10.56 / 10.31 | 32.3M | 0.8675 (7,000) |
+| 5 Granite-2B to Qwen-1.5B | 15,000 + 20,000 | 0.368 | 0.372 | 3.63 | 8 | 9.41 / 9.15 | 40.7M | 0.8234 (14,500) |
+| 6 Qwen-3B to Qwen-0.5B | 15,000 + 20,000 | 0.525 | 0.324 | 4.01 | 7 | 8.05 / 8.03 | 28.7M | 0.7802 (16,000) |
+
+Seconds per step include the dev evaluations and whatever else the machine was doing. The same mapper settings give 29M to 100M parameters because the input and output layers follow the two models' KV shapes; Phi-3.5 has 32 KV heads per layer, Qwen2.5 has 2. A mapper at the full step counts costs **3.6 to 4.0 hours** for the Qwen and Granite pairs measured, and about 5.4 hours with Phi-3.5 as sender (M2b-S). Pair 1's measuring time in the runner's books is 27 minutes because it was measured three times (once by the first runner, once cut off when the runner was replaced after the review, once by the fixed runner); one measurement is 7 to 10 minutes.
+
+**Not trained, and why.**
+
+- **In the batch, not finished:** pair 7 (stopped, about 6 hours to run from zero with its measurement, from its 0.50 s per step in stage 1) and pair 8 (not started, about 4 hours). Resuming is `~/l5-mappers/l5batch.sh 3` on the GPU machine, which runs `python -m latent_pairs.run` with the same folders; it skips what is measured or failed. After pair 7 the 24-hour budget is used, so pair 8 needs the budget raised (`--budget-hours`), which is a decision for whoever resumes.
+- **Trainable here and not in the batch, 12 ordered pairs.** Seven without Phi-3.5 (Qwen2.5-0.5B to 1.5B, 0.5B to 3B, 1.5B to 0.5B, 0.5B to Granite, 3B to Granite, Granite to 0.5B, Granite to 3B): about 4 hours each at the full step counts, about 28 GPU hours. Five with Phi-3.5: Qwen2.5-0.5B to Phi-3.5 and back should fit (smaller than pair 1) at about 5.5 hours each; Phi-3.5 with Granite, either way, is about 11.8 GiB of weights and, with the mapper and pair 1's 2.9 GiB of training overhead, would peak at about 15 GiB against the 14.7 GiB cap, so it may fail as pair 4 did; Qwen2.5-3B to Phi-3.5 is pair 4's two models again and is not expected to fit. These are estimates from the measured pairs, not measurements.
+- **Cannot be trained on this machine, 36 ordered pairs.** 26 include Qwen2.5-7B AWQ or Llama-3.1-8B AWQ, which run through vLLM only; vLLM does not hand over a KV cache and no checkpoint of either loads in torch here (L2). 10 include Mistral-7B v0.3, whose 14 GiB of weights leave no room for a second model and the 2.9 GiB of training state measured in run 1.
+
+**In `latent_compare`.** The four new full-length mappers are registered in `latent_compare/models.py` (`MAPPERS`), and the harness's latent table, regenerated from L2's run with the new results beside it, shows a measured F1 in four more cells: 51 of 64 read "no mapper yet", down from 55. The Phi-3.5 to Qwen2.5-1.5B cell keeps the registered M2b-S checkpoint (0.859); the half-recipe retrain (0.833) is this card's check on the recipe, not a replacement. The checkpoints stay on the GPU machine under `~/l5-mappers/<sender>__<receiver>/best.pt`; none is in Git.
+
+Not covered, as in M2b-S: budget-matched compaction, a receiver fine-tuned on the same SQuAD data as the fair control, more than one task, and more than one seed per pair.
+
+### Codex review of L5 (2026-11-28 and 2026-11-29)
+
+Four read-only rounds with `codex exec --sandbox read-only`. Each fix has a regression test in `runtime/tests/test_latent_pairs.py` named for its round and finding (`test_r1_…` to `test_r4_…`). Round 2 stopped once at Codex's usage limit and was run again in full after it reset.
+
+- **Round 1, on 08a1195 (12 findings, 4 high), before any result existed.** The report could give a Pass to a stale result file or to the registered M2b-S result standing in for an L5 row; the item set was not pinned, so a 40-item set or a recipe check on a subset could pass; a re-measurement could reuse a saved file of other weights with the same checkpoint id; the whole-batch run started pair 2 without the recipe decision. Medium: an interruption in the out-of-memory retry, non-atomic checkpoint saves and a torn log line, interrupted time not charged to the budget, a Pass that could hide a missing arm or a diverged run, sigma calibration holding all 16 caches at once (a 3B receiver would not fit), no hit-rate comparison against the harness `text` arm. Low: the end marker could be the unknown token or None; the mapper table could stay changed. All fixed in ebb5511. The calibration finding was a real blocker that the review found before pair 4 reached it.
+- **Round 2, on 787bb91 (3 of 12 closed, 9 partly; 11 points, 3 high).** One folder given for both results would overwrite the baseline; a saved recipe decision was not checked against the results it was made from; a runner cut off right after a trainer's out-of-memory exit lost the retry. Fixed in 5c8bc48: the runner checks its inputs before any GPU work, decides the recipe again from the files on every call, and acts on what a trainer left in its own files before starting another.
+- **Round 3, on 5c8bc48 (5 of 11 closed, 6 partly; 6 points, 2 high).** The recipe evidence was hashed from a second read of the file; two folder names could lead to one `latent` folder through a link; an out-of-memory line of an earlier launch could be read as the current one's; a measured pair whose log says `diverged` was accepted; preflight accepted stale inputs; a stage 1 checkpoint from other settings was resumed. Fixed in cf54125.
+- **Round 4, confirmation, on 98463cc (code and this record).** Code: 3 of round 3's 6 closed, 3 partly, and no new defect above low severity; the one-mapper pin of `test_latent_compare.py` was checked as safe in either module order. Two of the three were fixed with tests (no out-of-memory replay without a launch on record; the alignment rule is part of what a stage 1 checkpoint was made with). Record: all five Pass verdicts, every comparison in the tables and the recipe decision follow the fixed rules. Five sentences claimed more than the tables support and were rewritten above: the hit-rate comparisons (now listed interval by interval), the family and tokenizer inference (overlapping intervals, not equivalence, and the two axes move together), two causal phrasings (the receiver's ability, the short answer style), the memory statements (measured for one pair, estimated for others, GiB against decimal GB), and the budget arithmetic (18.9 hours with its parts, not 18.5).
+
+**Accepted, not fixed.** (1) A process killed after its last log write is charged only up to that write; the runner has no supervisor and a measurement is 7 to 10 minutes, so the budget is a lower bound by at most that much per interruption. (2) A stage 2 restarted from its stage 1 checkpoint draws a fresh random stream; the status counts such restarts (`stage2Restarts`) and none of the five measured pairs has one. (3) Preflight checks the first pair's summaries and receive files for the item set, not for the harness's summary stamps or their coverage; the harness's own reader applies the stamp check when it measures, and a comparison that cannot be made is shown as "not measured", never as a result. Codex judged the first two reasonable for a single-seed eval on one machine.
+
+This card does not touch security, export or signing, so no human review is required by AGENTS.md section 4; Ruslan's review of the PR is still asked for.
+
+#### Repeated findings (AGENTS.md section 4, step 5)
+
+- **A saved file taken as the current result without the checks another path makes.** L2's review found this six times in `latent_compare` and answered it with one reader per kind of file and a test that fails when a file is read elsewhere. It came back here in rounds 1, 2 and 3 (a stale latent file, the baseline as an L5 row, a saved recipe decision, a status without a launch boundary). The answer is the same API shape, not only tests: `report.measured_pair` is the one reader of an L5 result for a verdict (state, digest of the bytes parsed, digest of the checkpoint file, item set, not the baseline, not diverged), `report.recipe_check` the one reader of the baseline, `run.bound` the one place the runner accepts a pair as measured, and `ReaderTest` fails when a result is opened anywhere else. A `scripts/check.mjs` rule was considered and not added: the check is about which Python function calls which, which that script's line patterns cannot see, and the AST test does.
+- **A runner that trusts its own memory across a crash.** Rounds 1, 2 and 3 each found another window between a process exit and the note of what it meant. The answer is `run.replay`: before any launch the runner reads what the last trainer left in its own files (`diverged`, an out-of-memory error within the launch's own output, a finished log), so no window depends on what the runner had in memory. No pattern rule fits this either; the tests replay each window from files.
+- **Claims past the interval.** M2b-S's review found the same kind of wording (a comparison stated without its interval, a mechanism stated as shown). Round 4 found it five times in this record. No lint can read a results table, so this stays a review item; the record now words every comparison from its interval.
+- None of the section 6 rules that earlier reviews kept returning to (raw invisible characters, HTML sinks, loopback binding) came up; `node scripts/check.mjs` reports no findings on this branch.
+
+### Suites for L5 (2026-11-29, on the branch after merging `main` at 5ba57bd)
+
+- `node scripts/check.mjs`: no findings (385 files).
+- `npm run -s test:graph`: 9 of 9.
+- `node --test tests/*.test.mjs`: 935 pass, 14 skipped, 0 failed (949).
+- `npx playwright test`: 74 passed, 1 skipped.
+- `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
+- In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+
+
+## K2 — Project graph in the ledger (defined 2026-11-30, before the code)
+
+K1 prints a map of this repository's board, handoff notes, eval log and architecture notes in a terminal. K2 stores that map in a running ledger as ordinary version 3 graphs, so any agent with the ledger's MCP server (Codex included) can read it with `graph_list`, `context_for` and `graph_read`. The design is ADR-23 in [the architecture](architecture.md) §19.
+
+### What is tested and the expected result
+
+Synthetic board, handoff, eval and architecture texts and a made-up repository (`orbit-labs/adapter`), written inside `tests/project-ledger.test.mjs`. One test also builds the packets from this repository's own docs, without a ledger.
+
+- **One explicit command.** `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>] [--root <folder>] [--dry-run]` is the only way in. Nothing runs it on a timer or at start-up. Like the CLI, it reaches the running ledger on `PORT` with the token file of `CONTEXT_LEDGER_DB`. `--repo` is required and must be a repository path that ADR-7b accepts. `--project` defaults to the last part of the repository, made into a slug. Bad arguments exit with status 2, print a fixed sentence and send nothing.
+- **Docs as artifacts.** Every file the map read (`docs/delivery-board.md`, the three notes files, and any per-card file such as `docs/evals/p4d.md`) is registered as a `file` artifact of the project, with the repository and its path.
+- **A digest session.** The command imports one Claude-format transcript into the project. Its first message names the repository and says what the session is. Each later message is one map entry. A card entry is its board line and cells. A section entry is its file and lines, date, heading and first words. The transcript depends only on the docs, so unchanged docs import to the same session ID.
+- **Card graphs of at most 100 nodes.** Each card becomes a node:
+  - In progress and In review cards: an `action` node, `pending`.
+  - Done cards: an `action` node, `completed`.
+  - Backlog, Ready and any other state: a `goal` node.
+  - The label is the card ID, title, state text, owner and board line, cut to 500 code points.
+  - Each node cites its own digest message, then the sections about the card and the sections that mention it (newest first), then the artifacts of the files it cites. At most 100 citations in all.
+  - Cards that are not Done go in party `docs-open`; Done cards go in `docs-done`. A group of more than 100 cards is split into `docs-open-2`, `docs-done-2` and so on, in board order.
+  - Node IDs are the lowercased card ID. A missing or repeated ID, or one longer than 64 characters, becomes `card-<line>` (`card-<file stem>-<line>` for a per-card board file), with `-2`, `-3` and so on when that is taken too.
+  - Edges are empty: "named together" is not one of the graph's edge types.
+- **Same docs, same IDs.** Running the command twice on the same docs returns the same session ID, graph IDs and artifact IDs, and stores nothing new.
+- **Over MCP.** After a run, through the real stdio adapter:
+  - `graph_list` with the project finds the graphs.
+  - `context_for` on `docs-open` lists each open card's label, citing digest lines and `file <repo>@<path>`.
+  - `context_for` with a word from a card's title (the test asks `Reset`) gives that card and not the others. G9 drops question words under three letters, so a two-character ID such as `K2` alone matches nothing.
+  - `graph_read` returns the packet.
+  - `session_read` of a cited line shows the section entry with its doc file and lines.
+- **Labels are data.** A card title holding a bidi override, a control character and an instruction-like sentence is still published. The packet and the digest have the control and format characters replaced by spaces, and the label survives otherwise unchanged as quoted data. `context_for` output has no raw control, format or bidi character.
+- **Output.** The command prints one JSON summary: project, session ID, graphs with party, ID and node count, and the number of artifacts, through `terminalJson`. `--dry-run` prints the same plan and sends nothing.
+- **Nothing changes in `src/`.** The ledger, its HTTP routes and its MCP tools stay as they are. The script uses only the existing routes `POST /api/artifacts`, `POST /api/import`, `GET /api/sessions/<id>` and `POST /api/graphs`, and is not in the published package.
+
+Clarifications (owner away; the recommended answer taken under the standing instruction, see ADR-23):
+
+- Q: Should the docs graph cite the docs directly, with a new graph shape that has a project and no session? → A: No. The ledger would need a new packet version, store paths and schema for one demo. A digest session keeps every graph rule (ADR-7a, 7b, 7c) as it is.
+- Q: One graph per card, or graphs of up to 100 cards? → A: Up to 100 cards per graph, open and done apart. `context_for` with a question already narrows to one card.
+- Q: Run automatically when the ledger starts, or when the docs change? → A: No. Imports stay explicit (AGENTS.md section 6): a person runs the command.
+- Q: Section nodes too? → A: No. Sections are cited as digest messages, so a card's briefing points at them, and the 100-node bound stays for cards.
+
+### Results (2026-11-30)
+
+`node --test tests/project-ledger.test.mjs`: 10 of 10 pass. The last test starts a real ledger, runs the command, and reads the graphs back through the stdio MCP adapter with `graph_list`, `context_for` (whole and with a question), `graph_read` and `session_read`.
+
+This repository's docs, dry run: 108 cards make two graphs, `docs-open` with 22 nodes and `docs-done` with 86. The digest has 339 messages (about 187 KB). Four doc files become artifacts. A test publishes these packets into an in-memory store, which accepts them.
+
+Local checks:
+- `node scripts/check.mjs`: no findings.
+- `npm run -s test:graph`: 9 of 9.
+- Full Node suite (`node --test tests/*.test.mjs`), on a machine shared with a dozen other sessions:
+  - `tests/handoff-bench.test.mjs` failed twice (a temporary spend file was missing).
+  - `tests/npx-entry.test.mjs` failed once ("No reply 1 within 60 s").
+  - K2 touches neither file nor the code they test. CI's result is the one to read.
+- Playwright and the Python runtime checks were not run: K2 changes no browser, server or runtime code.
+
+**Review.** Codex could not review: its usage limit was reached on 2026-11-30, until 2026-12-01 00:21. Under AGENTS.md section 4 step 4 (a different agent or model), a fresh Claude Sonnet reviewer did instead. It was given the eval, the diff and the walkthrough, and the code was written by Claude Opus.
+
+- **Round 1** (commit d14e312 plus the handoff note): no high, one medium, one low. Fixed in 3dfdaf2, with the test "K2 review round 1".
+  - Medium: the fallback node ID `card-<line>` repeated for cards at the same line of two board files (`docs/delivery-board/*.md`). It also equalled a real ID such as `Card-3`. A repeated ID makes the ledger refuse the packet after the session is stored. Now real IDs are taken first, a per-card board file adds its stem, and a taken ID gets `-2`, `-3` and so on.
+  - Low: an empty owner or state cell left a gap in the label (", owner"). Empty cells are now left out.
+- **Round 2** (3dfdaf2): no high or medium; three low. Fixed in d895346, with the tests "K2 review round 2".
+  - No test covered the citation order or the empty edges.
+  - No spawned test covered exit status 2.
+  - The eval did not say that an ID over 64 characters falls back.
+- **Round 3** (d895346, the final code): no high or medium. One low: no test for the 64-character clause. It is on Backlog card K2b.
+
+Not repeats: no earlier review in this file reported generated graph IDs colliding.
+
+## C17 — Train the latent team on split facts (defined 2026-11-29, before the code and any run)
+
+Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the Solver never sees a fact, only what the thinking agents leave in the shared memory. It asks whether trained thoughts then let the Solver answer better than random thoughts do.
+
+### Task (synthetic only)
+
+`runtime/latent_team/split_facts.py` makes the questions from a seed. No GSM8K text, no transcripts. Each question has three fact sentences and one ask, and the answer needs all three facts:
+
+| Family | Facts (one per thinking agent) | Ask | Answer |
+|---|---|---|---|
+| sum | `Ann has 14 shells.` `Ben has 27 shells.` `Cal has 9 shells.` | How many shells do Ann, Ben and Cal have together? | 14 + 27 + 9 |
+| price | `A pen costs $6.` `A cap costs $13.` `Dee buys 4 pens and one cap.` | How many dollars does Dee pay? | 4 × 6 + 13 |
+| chain | `Eve has 40 cards.` `Fay has 12 fewer cards than Eve.` `Gus has 7 more cards than Fay.` | How many cards does Gus have? | 40 − 12 + 7 |
+
+- The numbers are drawn at random for each question: 2 to 60 in sum; prices 2 to 30 and a count of 2 to 9 in price; a start of 20 to 60, a decrease of 2 to 30 (at most two below the start) and an increase of 2 to 30 in chain. So no question can be memorised. Answers do repeat across questions: 250 of seed 1's 300 answers are also an answer in seed 0's set (188 when each is matched once), and no question occurs in both.
+- **Held out:** the training questions and the test questions use disjoint lists of names and objects, and different seeds. The test set is 300 questions, 100 per family. A dev set of 150 questions comes from the training lists with a third seed. It is used only to check that training runs, never to pick a result on the test set.
+- **Who sees what:** fact k goes to thinking agent k, with the ask (C15's `deal`). The Solver sees only the ask. The team is **sealed** (C15's `team.chain(sealed=True)`): every agent's prompt is hidden from the later agents and from the Solver. So the facts can reach the Solver only through what each agent leaves visible: its latent steps and its turn-closing tokens. The keys and values of both were computed while the agent read its fact (see the review record; the design missed the closing tokens).
+
+### Setup
+
+- Model: Qwen2.5-3B-Instruct, bf16, as in C15. Three thinking agents (Planner, Critic, Refiner) and the Solver, with C15's prompts.
+- m = 8 latent steps per thinking agent, in training and in the eval. Greedy decoding, at most 256 new tokens.
+- **What trains** (the base weights stay frozen):
+  - the thought adapter of C13 (`adapter.py`), rank 64, which changes the soft thoughts the thinking agents feed back;
+  - a LoRA of rank 16 on the attention projections, switched on **only while the Solver reads and answers** (a "reader LoRA"). The thinking agents run on the frozen model. So on the writing side only the thought vectors change, and the random control below is written by exactly the same frozen weights.
+- Training target: the worked answer, for example `14 + 27 + 9 = 50.` then `The answer is 50.` and the chat template's close. Cross-entropy on the target tokens only (`team.target_loss`), with gradients flowing back through the Solver's reading of the latent memory into every latent step and into the adapter.
+- 3,000 training questions, one epoch, batch 4, one batch per optimizer step (750 steps), AdamW at 2e-4. These are fixed before the test set is run; the dev set may be used to check that the loss falls.
+- Changed before any test-set run, after a 200-question probe on the dev set: the plan said 6,000 questions and at most 64 new tokens. Training measured 2.4 s per question at a 14.6 GiB peak, so 6,000 would take about 4 hours per run, and there are two runs; 3,000 with one batch per step gives the same 750 optimizer steps as 6,000 at the code's defaults then (batch 4, two batches per step). At 64 tokens the base model was cut off before it answered on all 30 probe questions (single_full scored 0 of 30), so every system now gets 256.
+
+### Systems, all on the same 300 test questions
+
+| System | Weights | What reaches the Solver |
+|---|---|---|
+| single_full | base | the whole question (the ceiling) |
+| alone | base | the ask only (the floor) |
+| text_notes@3 | base | each thinking agent writes a note of at most 8 tokens from its fact; the Solver reads the ask and the three notes. A text hand-off with the same budget, 8 positions per agent |
+| latent_sealed | base | untrained soft thoughts (C15's system) |
+| random_sealed | base | random thoughts at the soft norm |
+| **trained_latent** | adapter + reader LoRA | trained soft thoughts |
+| **trained_random** | the same adapter + reader LoRA | random thoughts at the soft norm. The same reader, with noise for thoughts. The noise's norm still comes from the agent's own state, which has read the fact (review round 2) |
+| random_reader | a reader LoRA trained the same way but on random thoughts | random thoughts. Tells "the reader learned to read the facts out of any latent step's keys and values" apart from "the thought vectors carry them" |
+
+### What counts
+
+- **Primary test (the gate):** trained_latent against trained_random, exact McNemar on the same questions. C17 **passes** if trained_latent is right on at least 10 points more of the questions and p < 0.001.
+- Secondary, reported and not gated: trained_latent against random_reader, text_notes@3, latent_sealed and alone; each family on its own; and accuracy on the 150 dev questions.
+- A negative result is recorded as one.
+- **Not for shipping as is.** The watchdog (W1) treats a loaded thought adapter as opaque mode, for research only, and its configuration check flags one (`faults.py`). A team trained this way would fail W1's legibility and configuration checks, so shipping it would need a design decision from Ruslan. Production teams use untrained soft thoughts.
+
+Predictions, written before the run:
+- The untrained sealed systems stay at the floor, as in C15.
+- text_notes@3 is close to the ceiling, because 8 tokens hold one short fact.
+- The gate is the open question. If it passes, the reader may still learn to read facts from random_reader's keys and values, so random_reader may also rise above the floor.
+
+Clarifications (added 2026-11-30 under the AGENTS.md rule that came in with H16. The owner was away, so these are the recommended answers the design took):
+- Q: Which model? → A: Qwen2.5-3B-Instruct, as in C15, so the floor and ceiling compare with C15's split-fact results.
+- Q: Adapter only, or a LoRA too? → A: both, with the LoRA on only while the Solver reads, so the writing side changes only through the thought vectors (the card names either).
+- Q: Does a GSM8K transfer test belong here? → A: no. Synthetic only, as the card says; GSM8K split facts stay C15's.
+
+### Acceptance for the code
+
+- Standard-library unit tests (no torch): the generator is reproducible by seed; every question has three facts, one ask and the right integer answer; train and test name and object lists are disjoint; the hands follow `deal`.
+- Tiny-model tests (skip without torch):
+  - the reader LoRA is off during the thinking agents' turns and on during the Solver's, and switching it off gives the base model exactly;
+  - the training loss runs through the sealed split chain and its gradient reaches the adapter and the LoRA factors but no base weight;
+  - a short training run lowers the loss and saves a checkpoint that loads back with the same scope;
+  - the default three-agent path and `latent_loss` with its default arguments are unchanged;
+  - text_notes passes each agent's note to the Solver and caps each note at its budget;
+  - the eval runner writes every system and the McNemar comparisons.
+- The full runtime suite still passes.
+
+### Run 1 results (2026-11-29, reader LoRA, test seed 0): the gate fails
+
+The raw reports and checkpoints stay outside the repository (`~/c17/run1` in WSL). Every system answered the same 300 test questions in the same order (`combine` checks this). Qwen2.5-3B-Instruct, bf16, RTX 4090 Laptop, under the shared GPU lock.
+
+| System | Accuracy | sum / price / chain | Mean tokens | s / question |
+|---|---|---|---|---|
+| single_full (ceiling) | 1.000 | 1.00 / 1.00 / 1.00 | 166.7 | 2.07 |
+| alone (floor) | 0.000 | 0 / 0 / 0 | 64.8 | 1.15 |
+| text_notes@3 (8 tokens per note) | 0.027 | 0 / 0.08 / 0 | 182.9 | 2.42 |
+| base_latent (latent_sealed, untrained) | 0.000 | 0 / 0 / 0 | 103.5 | 2.31 |
+| base_random (random_sealed, untrained) | 0.000 | 0 / 0 / 0 | 129.6 | 2.61 |
+| **trained_latent** | **0.007** | 0 / 0 / 0.02 | 21.9 | 0.55 |
+| **trained_random** | **0.007** | 0 / 0 / 0.02 | 32.3 | 1.40 |
+| rreader_random (random_reader) | 0.013 | 0 / 0.02 / 0.02 | 21.6 | 0.57 |
+
+| Test | Only first right / only second right | Exact p | Verdict |
+|---|---|---|---|
+| **Gate:** trained_latent vs trained_random | 2 / 2 | 1.00 | **fails** (difference 0.0 points) |
+| trained_latent vs random_reader | 2 / 4 | 0.69 | |
+| trained_latent vs text_notes | 2 / 8 | 0.11 | |
+| trained_latent vs alone | 2 / 0 | 0.50 | |
+| trained_latent vs latent_sealed (base_latent) | 2 / 0 | 0.50 | |
+| base_latent vs base_random | 0 / 0 | 1.00 | |
+
+Training (750 optimizer steps each):
+
+| Run | Trainable | Loss, first 20 batches to last 20 | Dev accuracy (60) | Time | Peak GiB |
+|---|---|---|---|---|---|
+| soft: adapter + reader LoRA | 262,144 + 7,372,800 | 3.57 to 0.474 | 0.000 | 66 min | 14.58 |
+| random: reader LoRA only | 7,372,800 | 1.79 to 0.460 | 0.033 | 32 min | 7.67 |
+
+Reading:
+- **The run detected no advantage for trained thoughts over random thoughts read by the same reader.** The trained team, with its thoughts or with random ones, answers 2 of 300, no better than the Solver with the ask alone (0 of 300). The trained Solver learned the answer's form. In the raw answers (read outside the repository) all 300 have the trained form `a + b + c = s.` then `The answer is s.`, in the family the ask names, at 21.9 tokens on average. Their numbers look made up. 65 of the 900 operands are one of the question's fact numbers, against 75 of 831 operands with random thoughts.
+- **No benefit from the adapter was seen.** The loss, logged every 25 steps, stayed between 0.45 and 0.57 from step 150 to step 750 in both runs (apart from one 0.86 at step 575 in the soft run). The reader trained on random thoughts scored as well as the one trained with the adapter. This does not show that the thoughts hold no trace of a number. The gate scores whole answers, so a Solver that recovered some facts, or recovered all three and then added wrongly, would also score zero. The operand counts above have no chance baseline either; they only compare the two arms.
+- **The text hand-off was weak too** (8 of 300), so it is not a ceiling for the latent team. At 8 tokens, 547 of the 900 notes held no number at all. Many began "The team needs the…" or "The given fact…" and was cut off. A longer budget or a stricter note prompt would be a fairer text baseline. It was not run.
+- Scope: one model, one training size, m = 8, a reader LoRA of rank 16 on the attention projections.
+
+### Run 2 plan (written 2026-11-29 after run 1's negative result, before run 2)
+
+Run 1 failed the gate (results above). Both of its training runs levelled off at about the same loss, 0.45 to 0.57 from step 150, with the thinking agents frozen. So the second attempt lets the thinking agents learn to write:
+
+- **The LoRA is on in every turn** (`train --lora-scope all`): the thinking agents write with it and the Solver reads with it. The adapter still trains with soft thoughts. The random control trains the same LoRA, everywhere, on random thoughts.
+- Learning rate 5e-4 (run 1: 2e-4). Everything else as in run 1: 3,000 questions, batch 4, 750 steps, m = 8, 256 new tokens.
+- **A fresh test set:** seed 1 (run 1 used seed 0), so nothing about run 2's design was chosen on its test questions. Base systems on it: single_full and alone. text_notes and the untrained latent systems are not rerun; run 1 measured them.
+- **The gate is unchanged:** trained_latent against trained_random from one eval run, at least 10 points and p < 0.001.
+- What run 2 can and cannot show: with the LoRA in the writers, the keys and values of any latent step (random ones too) can learn to carry the facts. If that happens, trained_random and random_reader rise above alone, and the gate then measures what changing the thought mode adds, not by which route the facts arrive.
+- Known channel in both runs (Codex review, high): each thinking agent's turn-closing tokens stay visible to the Solver, and they were computed while the agent read its fact. Every arm has it, but its states depend on each arm's thoughts. So a pass would show an effect of the thought mode, not that the latent steps themselves carry the facts. "Beats alone" would not show it either.
+
+### Run 2 outcome (2026-11-30): stopped by Ruslan, no result
+
+- Stage 1 finished on 2026-11-29 on test seed 1: single_full 298 of 300 (0.993), alone 0 of 300.
+- The training stage started twice and finished neither time:
+  - The first start (2026-11-29 18:00) died with the session that launched it, and left this card's lock in place until 2026-11-30 09:08.
+  - It restarted at 09:08, detached. Ruslan asked to stop all training, and the coordinating session stopped it (SIGTERM to the run's process group). The script released the lock and its queue file itself.
+- No checkpoint was written. No trained system ran on seed 1. **Run 2 has no result**: it neither passes nor fails the gate, and nothing in it bears on whether trained thoughts carry facts.
+- Restart only on Ruslan's word, as planned above: `train --mode soft --lora-scope all --lr 5e-4` and `train --mode random --lora-scope all --lr 5e-4`, each into a new folder, then `eval --seed 1 --checkpoint <soft folder> --systems latent,random --out trained.json` and `eval --seed 1 --checkpoint <random folder> --tag rreader --systems random --out rreader.json`, and `combine` with stage 1's report. Stage 1's report is `~/c17/run2/base.json` in WSL.
+
+### C17 outcome
+
+- **The card's gate failed in the one run that finished** (run 1: 2 of 300 against 2 of 300, p = 1). On this task, a thought adapter with a reader LoRA gave trained thoughts no measurable advantage over random ones. Whether any fact got through in part is not measured.
+- Run 2's question was whether thinking agents that also learn to write could do it. It was stopped before a result, so that stays open.
+- **C16 is not unblocked.** Its choice remains between one agent and a vote of N samples.
+
+### Code review (Codex, read-only)
+
+**Round 1** (commit 96c49e5, before run 1's results were read). No leak was found in the trained_latent against trained_random comparison: one checkpoint, one eval run, the same questions and prompts. The reader LoRA is off for the whole of every thinking turn, closing tokens included. The train and test vocabularies share no word, and the default three-agent path and `latent_loss` are unchanged. Findings:
+
+1. *(high, recorded, not changed)* The turn-closing tokens of each thinking agent are a channel besides the latent steps. They were computed while the agent read its fact, they stay visible to the Solver, and their positions reveal the prompt's length. Every arm has the channel, but its states depend on each arm's thoughts (round 2). Round 2 also found that the design and the handoff said the facts could reach the Solver only through the latent steps. Both now name the closing tokens too. Hiding the closing tokens would change `team.chain`, which W1's watchdog also uses, so it is left for whoever reruns this with a result to explain.
+2. *(medium, recorded, not changed)* The random arm takes its norm from its own trajectory's soft thought, as in C13 and C15. After the first step the two arms' norms can differ. The norm is kept as it was so that C17 compares with those cycles. A positive result would need a fixed-norm control.
+3. *(medium, fixed)* `combine` could compute the gate from two reports (different checkpoints or step counts) or from a training split. It now refuses reports whose model, split, count, seed, steps or token budget differ. It takes the gate's two arms from one eval run, and it marks whether the gate is on the held-out protocol (`heldOut`). Tests: `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`, `test_combine_reports_the_gate_families_and_comparisons`.
+4. *(medium, fixed)* A non-finite last batch skipped the only flush of the window, and a finite loss with a non-finite gradient reached AdamW. The window is now flushed after the loop, and an update whose gradient norm is not finite is skipped and counted. Tests: `test_the_last_window_is_applied_when_its_last_batch_is_skipped`, `test_an_update_with_a_non_finite_gradient_is_skipped`.
+5. *(medium, fixed)* Training into a used folder could leave one run's adapter beside another run's LoRA. `train` now refuses a folder that is not empty, and `eval` loads only checkpoints that `split_facts train` wrote. Tests: `test_a_used_output_folder_is_refused`, `test_eval_refuses_a_lora_that_split_facts_did_not_train`.
+6. *(low, fixed)* The dev eval used 60 questions and 64 tokens. It now uses 150 questions and 256 tokens, as the eval says. Run 1's dev figures are from the old setting and are labelled so.
+7. *(low, fixed)* Random draws depended on the `--tag` label. They are now seeded by the system's kind. Test: `test_each_kind_runs_its_own_thought_mode_and_random_draws_do_not_depend_on_the_tag`.
+8. *(low, fixed)* Some tests would survive the regressions they guard. New tests check that the split loss is the sealed team with the ask only, and that each eval kind runs its own thought mode. The flush and the gradient check have their own tests (item 4).
+
+Not a repeat of an earlier entry: none of these is the same rule or API misuse as a finding recorded for C13 to C15.
+
+**Round 2** (commit 681f56e). It checked the spec and the code. The run 1 arithmetic reproduced: the counts out of 300, the five p-values, the gate's 0-point difference, and run 2's 298 of 300. Findings, all fixed in the next commit:
+
+1. *(high)* The design and the handoff said the facts could reach the Solver only through the latent steps, but the turn-closing tokens (round 1, item 1) are a route too. Their states depend on each arm's thoughts, so the gate measures an effect of the thought mode, not the route. The design, the run 2 plan and the handoff now say so. The code is unchanged (see round 1).
+2. *(medium)* Calling the random arm's thoughts "carrying nothing" overstated it: their norm comes from the agent's own state, which has read the fact. The systems table says so now.
+3. *(medium)* Some run 1 readings went past the recorded figures. "The adapter added nothing" and "flattened" are now the logged loss range. "Makes up the numbers" and the notes' wording are now counts from the raw answers: 65 of 900 operands against 75 of 831, and 547 of 900 notes with no number.
+4. *(medium, code)* `combine` took the gate's arms on their names alone, and `heldOut` checked only the split and the declared count. The gate now needs the eval run to have loaded a checkpoint that `split_facts train` wrote, and it reports that checkpoint's run id and scope. `heldOut` needs the test split, 300 answered questions, m = 8 and 256 tokens. `eval` with a checkpoint now refuses the base systems, which would otherwise keep their base names on trained weights. Tests: `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`, `test_held_out_means_the_whole_protocol`, `test_a_checkpoint_runs_only_the_latent_systems`.
+5. *(medium, code)* Two runs started at once into one empty folder could still mix their parts, and a soft checkpoint missing its adapter loaded as LoRA-only. `train` now claims its folder with an exclusively created file and writes a run id into every part. `eval` refuses a LoRA and an adapter from different runs, and a soft run without its adapter. Tests: `test_two_runs_cannot_claim_one_folder`, `test_a_mixed_or_partial_checkpoint_is_refused`.
+6. *(low, code)* The log could repeat a step number or show step 0 after a skipped update, and it left out the last partial window. A run with no applied update still saved a checkpoint. Log lines now follow applied updates only, the last one included, and a run with none raises before saving. Tests: `test_the_log_has_each_applied_step_once_and_the_last_one`, `test_a_run_with_no_applied_update_saves_nothing`.
+7. *(low, code)* The eval's progress line printed `--tag` raw (AGENTS.md section 6). It is now JSON with ASCII escapes. Test: `test_printed_lines_escape_what_a_tag_contains`.
+8. *(low, tests)* The gate test did not try each condition on its own. The protocol test did not try another split. The tag test compared decoded text, not the seed. The split-loss test did not check `hide` on the Solver's forward. Each now does: the gate test, `test_held_out_means_the_whole_protocol`, the tag test (it compares `torch.manual_seed` arguments), and `test_the_sealed_loss_hides_the_prompts_from_the_solver_forward`.
+9. *(low, docs)* The value ranges were incomplete and the answers do repeat across sets. The `latent_sealed` comparison was missing from the run 1 table. The 750-step equivalence did not name the original batch, and the run 2 restart line gave `eval` training flags. All four are corrected above.
+
+Repeat check: item 7 breaks the section 6 rule on terminal output. No earlier C-cycle entry reports it for the Python runtime. `scripts/check.mjs` reads JavaScript sinks only, and a Python print of a user value cannot be told from a safe one by pattern, so no check rule is added.
+
+**Round 3** (commit 8d1cae6, after main was merged in). The figures reproduced again, including the answer overlap across the two test seeds. Findings, all fixed in the next commit:
+
+1. *(medium, docs)* The reading still said the Solver "could not recover all three facts" and that training "did not make the hand-off carry facts". The gate scores whole answers. The reading and the outcome now say the run detected no advantage over random thoughts, and they note that partial recovery is not measured and that the operand counts have no chance baseline.
+2. *(medium, code)* A checkpoint trained on random thoughts could run as `trained_latent`, and `combine` accepted a report with no run id. `eval` now refuses the latent system on a checkpoint not trained with soft thoughts. Every eval run records the checkpoint's provenance: run id, scope, mode, whether an adapter loaded. The gate needs a soft run with its adapter and a run id, or the legacy mark below. Tests: `test_a_random_reader_checkpoint_cannot_run_the_trained_latent_system`, `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`.
+3. *(medium, code)* Round 2's run id check refused run 1's own checkpoints, which were written before run ids. A checkpoint with no run id in either part now loads, marked `legacy`. One with a run id in one part only is refused. Run 1's two checkpoints load as legacy (checked outside the repository). Test: `test_a_run_1_checkpoint_without_run_ids_loads_as_legacy`.
+4. *(low, docs)* The module description still said facts reach the Solver only through the latent steps, and the cycle's opening framed the thoughts as the only route. Both now name the closing tokens and the state-derived norm of random thoughts.
+5. *(low, docs)* The run 2 restart line lacked `--systems` and `--out`. It now gives both eval commands and the `combine`.
+6. *(low, code)* The last applied update could be missing from the log when the batches after it were skipped. It is logged now. Test: `test_the_last_applied_update_is_logged_when_later_batches_are_skipped`.
+7. *(low, code)* An error could print the output path raw (section 6). The message no longer includes it.
+8. *(low, tests)* The held-out test did not try a report that declares 300 questions but answers 299. It does now.
+
+Repeat check: item 7 repeats round 2's item 7 (the section 6 terminal rule, in this module). The fix removes the path from the message. As round 2 says, no `scripts/check.mjs` pattern can tell a Python message carrying user text from a safe one. The module's printed lines all go through `json.dumps` now. Round 4 found that this sentence was wrong: two `combine` errors still print a system key, which carries `--tag` (round 4, item 1).
+
+**Round 4, the last** (commit 6727558, after main's board edits were merged in). Codex hit its usage limit three times on this round, and the local Claude CLI was too old for another model. So this round was a read-only subagent on Claude Fable 5.2, a different model from the one that wrote the code (Opus 5.5). It was given the eval, the diff and AGENTS.md, not the chat history.
+
+It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and `check.mjs` (393 files, no findings). It recomputed every figure with the module's own code: the accuracies, the family splits, the six p-values, the trainable sizes, 750 steps and the seed overlap. All match. It found no duplicate question within a set and no dev question among the training ones. Every round 3 finding is fixed; it confirmed by reverting items 2, 3 and 6 that their tests then fail.
+
+**No high or medium finding.** As AGENTS.md section 4 says, the four low findings go to Backlog card C17b without a new round:
+
+1. *(low, a repeat of round 2's and round 3's item 7)* Two `combine` errors interpolate a system key read back from a report, and the key carries `--tag` raw. A tag with an escape sequence or a bidi character reaches the terminal unescaped. Under the repeat rule, the fix should be a single helper that every message with a variable goes through, plus a test. The sentence in round 3's repeat check that said otherwise is corrected above.
+2. *(low, tests)* Since round 3 refuses a random checkpoint for the latent system, the mixed-checkpoint test no longer guards the run-id comparison. Two soft runs' parts would still be refused, but no test shows it.
+3. *(low, code)* Only the gate checks provenance. `--tag base` or `--tag rreader` on the wrong checkpoint gives secondary systems misleading names.
+4. *(low, reproducibility)* `combine` needs a `provenance` field that run 1's retained reports, written before round 2, do not have. So run 1's table cannot be rebuilt by `combine` from those reports without rerunning its eval on the GPU from the legacy checkpoints. The figures above came from run 1's own `combine` at the time.
+
+It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
+
+## H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
+
+What changes: the 27 `test_*.py` files in the flat `runtime/tests/` (28 after C17 merged `test_split_facts.py` on 2026-11-30, which joins `latent_team`) move with `git mv`, names unchanged, into `runtime/tests/<package>/`, one folder per package under `runtime/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. A file goes to the package it mostly imports; the pool's HTTP service tests (`test_team_service.py`, `test_transfer_service.py`, `test_fixture_e2e.py`) go to `latent_pool`, where that service lives. The shared helpers (`helpers.py`, `grade.py`, and `chat_template_fixtures.py`, which both `latent_team` and `latent_compare` tests import) stay in `runtime/tests/`. Imports between test files and paths built from `__file__` gain the extra level. The command stays `python -m unittest discover -s tests -t .` from `runtime/`, so AGENTS.md, `runtime/README.md`, the PR template and `.github/workflows/runtime.yml` keep their wording. A short `runtime/AGENTS.md` lists the runtime-only rules and points to the root AGENTS.md for the rest.
+
+Clarifications:
+- Q: The card says "one package per PR". Seven PRs, or one? → A: One (recommended answer, taken while the owner is away; the coordinating session's brief asks for one PR). The count check is about the whole suite, and every extra PR reopens a rename conflict for the open branches that edit runtime tests (T1b; C17 #127 when this was written, merged since).
+- Q: The card says to keep GPU tests in `runtime/tests/gpu/`. Which tests move there? → A: None. No test needs CUDA today: the torch tests skip without torch, and the CUDA strings in tests are fake error messages. No empty folder is added; `runtime/AGENTS.md` says a test that needs CUDA goes to `tests/gpu/` and skips without it.
+- Q: Add a CI job filtered to `runtime/**`? → A: No. `runtime.yml` already runs the runtime tests on every push and pull request, so runtime changes are always checked; a path filter would leave that check pending on pull requests outside `runtime/` and add nothing. The workflow is unchanged.
+- Q: Rename the test files to drop the repeated package name (`latent_hub/test_latent_hub.py`)? → A: No. Unchanged names keep git's rename detection exact, so branches such as T1b merge main without hand edits.
+
+Acceptance (synthetic data only; no GPU):
+
+- E1. Same tests before and after. Before, on `origin/main` dfd20e4 (Windows, Python 3.13, no torch): `Ran 703 tests`, `OK (skipped=162)`, no failures. After the move, the same 703 tests, identified by module, class and method name, run with the same outcome each (pass or skip, and the same skip reason); the new layout tests in E2 are counted separately.
+- E2. `runtime/tests/test_layout.py` fails if a `test*.py` other than itself sits in `runtime/tests/`, if a folder under `runtime/tests/` holding Python files, at any depth, lacks `__init__.py` (discovery would skip it without a word), or if a top-level folder's name is not a package under `runtime/` (`gpu`, from the second clarification, is the one exception). Folders holding no `.py` file, such as a `__pycache__` left by a branch switch, are ignored.
+- E3. `runtime/AGENTS.md` exists, has at most 40 lines, points to the root AGENTS.md, and states: tests use the standard library only, torch is optional and its tests skip without it, the GPU lock procedure before any GPU run, synthetic data only, and only aggregate numbers in commits. A test in `test_layout.py` checks each of these.
+- E4. `node scripts/check.mjs` and `npm run -s test:graph` pass; the command in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml` still runs the whole suite.
+
+### H22 results (2026-11-30, Windows, Python 3.13, no torch)
+
+Measured from `runtime/` with `python -m unittest discover -s tests -t .`, and with a recorder that runs the same discovery and keeps every test's id (module, class, method) with its outcome and skip reason, so the two runs can be compared test by test.
+
+- E1, first baseline: `origin/main` dfd20e4 gave `Ran 703 tests`, `OK (skipped=162)`. After the move: the same 703 ids, each with the same outcome and skip reason, plus the layout tests.
+- E1, final baseline: C17 (#127, 0c1950b) merged into main during the card and added `test_split_facts.py`, which H22 moved to `tests/latent_team/`. On 0c1950b: `Ran 740 tests`, `OK (skipped=188)`. On the branch after the review fixes (merge of main fb9781a): `Ran 747 tests`, `OK (skipped=188)`. None of the 740 ids is missing, none changed its outcome or skip reason, and the 7 new ids are all in `tests.test_layout`.
+- E2: `tests.test_layout` passes on the branch (7 tests). Its temporary-tree tests break each rule in turn: a flat test file, a top-level folder and a nested folder without `__init__.py`, a folder with no runtime package, a `tests/tests` folder, and leftovers holding no `.py` file. The first version did not report the nested folder and flagged the leftovers; review round 1 caught both.
+- E3: `runtime/AGENTS.md` is 24 lines; `RuntimeAgentsTest` checks the link and each rule's phrase.
+- E4: `node scripts/check.mjs` and `npm run -s test:graph` pass (summary lines in the PR). The documented command is unchanged in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml`; one package runs with `-s tests/<package>`.
+
+### H22 review, round 1 (2026-11-30, commit 5feaa08)
+
+Codex had hit its usage limit (until 2026-12-01 00:21), so the independent review came from Claude Fable 5.2, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Two parts. It reproduced `Ran 745 tests`, `OK (skipped=188)` and the same 740 test ids. No high, one medium, five low.
+
+- *(medium)* No results were recorded under the eval, and E1 still named the pre-C17 baseline. Fixed: the results above.
+- *(low)* The handoff still gave 703 tests. Fixed: it now gives 740 plus 7 layout tests.
+- *(low)* The handoff's reason for leaving the old path in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` did not hold: no In-progress card owns either file. Fixed: the handoff now gives the real reason (the brief keeps H22 inside `runtime/`, and `tests/` belongs to H19) and asks the next owner of that test file to fix both strings.
+- *(low)* The eval and the handoff still called C17 #127 an open branch. Fixed.
+- *(low)* The layout check looked only one level down, so a nested folder without `__init__.py` was skipped silently. Fixed, with `test_nested_folders_and_lone_rules_are_reported`.
+- *(low)* Leftover folders with no Python file (a `__pycache__` after a branch switch, `.pytest_cache`) failed the suite locally. Fixed, with `test_leftovers_without_python_are_ignored`.
+- Nits, all fixed: the flat-file rule now matches discovery's `test*.py`; `tests/tests` is reported; the package rule is tested on its own; E2 states the `gpu` exception.
+- Optional, fixed: the board row listed the CI job and `tests/gpu/`, which the clarifications drop; the row now says so. FYI, not changed: the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
+
+### H22 review, round 2 (2026-12-01, commit f4fa042)
+
+The same reviewer (Claude Fable 5.2), on the final diff, two parts. It reproduced `Ran 747 tests`, `OK (skipped=188)`, 740 ids unchanged and 7 new `tests.test_layout` ids, and `check: 402 files, no findings`. It confirmed that every round 1 finding is fixed. No high, no medium, three low, so review stops here; the lows go to Backlog card H22b:
+
+- *(low)* `test_every_package_folder_holds_tests` wants a `test_*.py` directly in each top-level folder, so a package split into subfolders fails it although discovery runs those tests.
+- *(low)* A top-level dot-folder holding a `.py` file (`.ipynb_checkpoints`) is still flagged, against the docstring; discovery never imports it.
+- *(low)* The old path `runtime/tests/test_rule_conformance.py` in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` is tracked only by a handoff sentence, and H19 does not name it.
+- Nit (also in H22b): the folder check matches `test_` while the flat-file rule matches `test`.
+
+## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+
+`docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
+
+What is tested, with no transcript data:
+
+1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
+2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
+3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass; the only new tests are the five in `tests/adr-numbers.test.mjs`.
+
+Clarifications:
+- Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
+- Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+### Review of H24 (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 39a9060: 1 medium, 2 low.**
+  - Medium: the H15 paragraph of `docs/handoff.md` still cited ADR-10a for the Windows token write, so claim 3 ("`ADR-10a` only P1f ones") was false. Fixed (it now cites ADR-10b), with the regression test `H24 review round 1: the H15 token-write handoff cites ADR-10b`. That test fails on 39a9060.
+  - Low: a definition written without a comma after its number would escape the repeat check. Fixed: a new test fails on any bold ADR list item that is neither a definition nor one of the two known discussion items.
+  - Low: the test file exported helpers that nothing imports. Fixed.
+  - Nit: the place test pins words of the ADR titles. Kept, since a retitle should be looked at.
+  - FYI: the L5 heading in this log now reads "ADR-22 …; ADR-19 until H24", so a grep for ADR-19 also finds that one deliberate mention.
+- **Round 2, on 38d92e8 (the final diff): no defects.** All three round 1 findings are closed. The reviewer checked that every remaining ADR-10a citation is a P1f one and that the five tests pass.
+  - FYI: the H15 test matches handoff lines that mention `writeTokenFile`, so a later line about that function must cite ADR-10b too.
+- Repeated findings: none. No earlier review in this log reported a stale citation after a renumbering.
+
+## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
+
+The plan for the first wave of card H20, recorded here and in the H20a PR description: measured on `main` at dfd20e4, the longest files in `src/` are `store.mjs` (954 lines), `cli.mjs` (860), `secrets.mjs` (792), `latent.mjs` (752), `sign.mjs` (710), `token.mjs` (566), `install.mjs` (564) and `server.mjs` (468). `secrets.mjs` and `latent.mjs` are edited by the open W2 and W3 branches, and `sign.mjs`, `token.mjs` and `secrets.mjs` belong under `security/`, which needs Ruslan's review, so they wait. `server.mjs` routes read module-level state (the store, the token, the swarm), so splitting them needs a refactor PR first. The first wave is three pure moves: H20a (this one), H20b (CLI helpers) and H20c (CLI parcel commands).
+
+H20a moves the JSONL transcript parser out of `src/store.mjs` into `src/store/transcript.mjs`: the Codex context filter, agent messages, `messageAt`, line keys, the size limits, `transcriptParser`, `parseTranscript`, `parseTranscriptFile` and `titleFor`. The code moves without edits. `store.mjs` imports what it uses and re-exports `maxMessageBytes` and `maxLineBytes` by name (no `export *`), so every existing import keeps working.
+
+What is tested, with the existing synthetic fixtures:
+
+1. The same `node --test tests/*.test.mjs` result before and after: the same numbers of tests, passes, skips and failures.
+2. `npm run -s test:graph` and `node scripts/check.mjs` pass. `src/` has no raw control or format characters (the check's rule).
+3. The moved code is byte-for-byte the code removed from `store.mjs`, apart from the import lines: a script compares the removed lines with the new file's body.
+4. Every name `store.mjs` exported before is still exported, with the same value: a test imports the module and compares its export names with the list taken on `main`.
+5. `src/store/transcript.mjs` is under H18's 400-line budget and imports nothing from `store.mjs`, so there is no import cycle.
+
+Clarifications:
+- Q: H20 depends on H18, which has not merged. Wait? → A: No (recommended): the new files stay under 400 lines and nothing goes in `src/lib/`, so H18's guards pass whichever merges first. The coordinator assigned this work in parallel.
+- Q: Keep the name `isProvider` and `isProjectSlug` in the store? → A: Yes. They check request input for the server and the MCP tools, not transcript lines, so they stay where their callers import them.
+
+
+
+
+### Review of H20a (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on e354747: no defects.**
+  - The reviewer cut the four ranges from `store.mjs` at dfd20e4 and diffed them against the new file. The only differences were the new import lines, the `export` keyword on three functions, and blank lines at the seams.
+  - It found the export list of `store.mjs` unchanged against dfd20e4, no moved name still referenced in `store.mjs`, no import cycle, and 293 lines, under the budget.
+  - Nit: the cut leaves runs of two blank lines in `store.mjs` where blocks left. Kept, so the PR stays a pure move; a later refactor can tidy them.
+  - Nit: the header says "without changes" although imports and `export` keywords were added. Kept: the eval says what was added.
+  - FYI: the Windows worktree copy has mixed line endings. The index and commit are LF, so CI sees LF.
+- Repeated findings: none.
+
+## H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
+
+Moves `readSmallFile` (with its 8 MiB limit), `openCurrentStore` and `plural` from `src/cli.mjs` into `src/cli/common.mjs`, without edits apart from the relative paths of the lazy imports (`./store.mjs` becomes `../store.mjs`). `cli.mjs` imports them. They are internal to the CLI, so no re-export is needed. This lets later command modules import the helpers without importing `cli.mjs`, which runs the CLI when loaded.
+
+What is tested: the same `node --test` counts before and after; `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; `store.mjs` and `migrate.mjs` are still imported lazily inside `openCurrentStore`, so `node:sqlite` loads only when a command opens the store (a new test imports `src/cli/common.mjs` in a child process and checks that `node:sqlite` is not among the loaded built-in modules); `src/cli/common.mjs` does not import `cli.mjs`.
+
+Clarifications: none.
+
+
+### Review of H20b (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 7c0783e: no defects.** The reviewer confirmed:
+  - the move is verbatim apart from `export` and the two lazy import paths, which are still inside `openCurrentStore`;
+  - `common.mjs` does not import `cli.mjs`;
+  - `cli.mjs` keeps no stale use of the dropped names.
+- Nit: the "does not import cli.mjs" check matches only a quoted `../cli.mjs`. Kept, since the child-process load would also run the CLI if `cli.mjs` were imported.
+- Nit: the 8 MiB "exceeds" paths have no new test. Unchanged moved code, covered as before.
+- FYI: the moved comment "Read one session straight from the ledger database…" reads a little oddly above `openCurrentStore`.
+- Repeated findings: none.
+
+#### CI fix after round 1 (2026-12-01)
+
+CI failed one existing test on all three systems: `P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper` (`tests/readonly-store.test.mjs`). It reads the source of `src/cli.mjs` to check how the CLI opens the ledger, and `openCurrentStore` now lives in `src/cli/common.mjs`. So the eval's "every existing test keeps working without edits" did not hold for this source-reading test.
+
+The test now reads `src/cli.mjs` together with every module under `src/cli/`. What it asserts is unchanged: one read-only open in `openCurrentStore`, which signing and verifying use, and no `new DatabaseSync(` anywhere. It also covers H20c's `src/cli/commands/` and later CLI splits. The local suite run that was going at the time had not yet reached this test, because Windows ran out of processes when four suites ran at once; the runs are now one at a time.
+
+## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the three commands and calls them as before.
+
+Corrected after the move (2026-11-30): `relayServeCommand` was planned to move too, but stays in `cli.mjs`. `scripts/check.mjs` allows its one `listen(port, host, resolve)` beyond loopback only in `src/cli.mjs`, and changing that security rule (owned by H18, needing Ruslan's review) is not a pure move. A new test fails if the listener leaves `cli.mjs`.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `errors.mjs`, `graph.mjs` and `store.mjs` stay lazy.
+
+Clarifications: none.
+
+### Review of H20c (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on dafd7cb: 1 low.**
+  - Low: this eval and the board row still said `relay serve` moves. In the commit it stays in `cli.mjs`, because `scripts/check.mjs` allows that one listener beyond loopback only in `src/cli.mjs`, and changing that security rule is not a pure move. Fixed: the eval and the board row now give the real scope and the reason. `tests/cli-share-split.test.mjs` already fails if the listener leaves `cli.mjs`.
+  - The reviewer compared the moved hunks line by line and found only the relative import paths and the `export` keyword changed. The lazy imports stay lazy, and `cli.mjs` keeps no stale imports.
+  - Optional: the static-import check reads single-line imports only. Kept: the list is compared exactly, so a new single-line import fails it.
+  - Optional: the listener test matches the literal call. Kept, since it fails safe.
+  - Nit: the sqlite test spawns a child process (about 7 s).
+- Repeated findings: none.
+
+## H18 — Structure guards before any move (defined 2026-11-30)
+
+Order, stated plainly: the line counts on main and the open branches came first, then the guards and their tests, written alongside this section.
+
+Why: the 2026-11-30 structure research (npm/cli, fastify, the MCP servers repo, vllm, Aider) recommends small files split by command, route or feature, and leaf helper modules. Cards H19 to H21 will move tests and split source files. H18 adds the guards first and moves nothing, so every move after it is checked.
+
+What changes:
+
+- `scripts/check-structure.mjs` holds the structure rules: H16's repeated-heading check, moved here unchanged, plus a new size rule. `scripts/check.mjs` imports and re-exports them, so its size drops from 517 lines to 455.
+  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json`; 70 files. Each limit is the longest length seen, except `scripts/check.mjs`, which H18 itself shrinks and so starts at its new 455 lines; `tests/fixtures/file-size-pinned.json` keeps the historical lengths (517 for check.mjs) as the ceiling no entry may pass. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
+- `scripts/run-tests.mjs` runs the node:test files under `tests/`, subfolders included. `npm run test:unit` leaves out files named `*.slow.test.mjs`, `test:slow` runs only those, and `test:node` runs all. CI runs every file with `node --test "tests/**/*.test.mjs"` (quoted, so node expands it), and AGENTS.md and the PR template give that command.
+
+Clarifications:
+- Q: Must open branches stay green? → A: Yes (the coordinator's condition). The baseline takes the longest length of each file across main and the six open branches, including files that exist only on a branch.
+- Q: Which files count? → A: Code files only: `.mjs`, `.cjs`, `.js`, `.py`, tests included, `node_modules` excluded. Markdown, JSON and CSS do not.
+- Q: Does H18 rename the slow test files? → A: No. H19 moves test files in parallel, so a rename here would collide with it; H18 adds only the `*.slow.test.mjs` convention, and H19 marks files. Timed alone on 2026-11-30, the slowest were delete.test.mjs (37 s), import-t3 (35 s), handoff-bench (25 s) and citations (17 s).
+- Q: What happens when H19 or H20 moves a listed file? → A: Its entry moves to the new path in the same commit; the pinning test matches it by file name and still refuses a higher count.
+
+Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
+- E1. Lines are counted without a final empty line, the same with LF and CRLF.
+- E2. A new code file of 401 lines is a `file-size` finding at line 1; 400 lines passes; `.md`, `.json`, `.css` and `node_modules` files are never checked.
+- E3. A listed file passes at its recorded length and below, and fails one line above it.
+- E4. (Withdrawn in round 4: the `src/lib/` import rule moved to card H18b.)
+- E5. The runner finds test files in subfolders, skips fixtures, specs and helpers, splits slow from unit, and rejects an unknown mode.
+- E6. CI's test step uses the quoted recursive glob, and the three package scripts exist.
+- E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), one pinned entry covers one file only, so a split cannot keep the old entry and add a copy, and a file name two pinned files share (`run.py`, `report.py`) is not matched by name, so moving one of those updates the pinned fixture too.
+- E8. `node scripts/check.mjs` passes on the tree, and on each open branch merged with this branch: C17, T1b and P1g (checked, no structure finding); X1 (its one long file is in the baseline; its merge was not run); W2 and W3 (not checkable until their existing `src/secrets.mjs` conflict with main is resolved; the size they must keep is recorded below).
+- E9. Every earlier test passes, including H16's heading tests through the re-exports.
+
+
+E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and P1g have no structure finding. W3 merged with main makes src/latent.mjs 826 lines, one more than any branch alone, so its entry is 826. W2 and W3 still conflict with main in src/secrets.mjs (the conflict the coordinator recorded for W2); whoever resolves it must keep the file at 792 lines or fewer, or split it, since W2 alone has 676 and main 792.
+
+### H18 review, round 1 (2026-11-30): Claude Fable 5.2, read-only
+
+Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on this machine is too old for Fable, so round 1 ran as a read-only Fable 5.2 subagent: a different model from the one that wrote H18 (Opus 5.5). Codex runs again once it resets. Two medium, six low, no high. It confirmed 69 baseline lengths against main, C17, T1b, W2 and W3 (P1g has no remote branch, so it was not checked; the 70th, X1, was added after this round), the 517-to-455 drop, the CI glob on Windows with Node 22.14, and that H16's code moved unchanged.
+
+- *(medium)* An active branch outside the five, X1 `claude/x1-bridge-pilot`, has `evals/bridge/items2.mjs` at 417 lines and would have turned red. Fixed: it is in the baseline and the pinned list (70 files). Two old branches about 1,000 commits behind main (`vuek0/subagent-graphs`, `wizardly-pasteur`) are not covered; they would need a fresh merge of main anyway.
+- *(medium)* The pinning test let one pinned entry cover two baseline entries, so a split could keep the old entry and add a copy, and a moved `run.py` took the larger of two limits. Fixed: entries at their own path claim first, a moved entry takes the smallest unclaimed pinned entry with its file name, and each pinned entry covers one file; tested.
+- *(low, fixed)* `lib-boundary` read comments and JSDoc types, and missed `require`, template literals and a bare `..`. Comments are now blanked with offsets kept, and the three forms are found; tested.
+- *(low, fixed)* `run-tests.mjs` now says it skips `tests/fixtures/` where CI's glob does not, and exits 1 when `unit` or `all` finds no file.
+- *(low, fixed)* The baseline test is renamed to say what it checks; the tree itself is checked by `tests/check.test.mjs`.
+- *(low, fixed)* The branch is brought up to date with main (C17 #127 merged).
+- *(low, noted)* H22 moves ten listed runtime tests; whichever of H18 and H22 lands second renames those keys (agreed through the coordinator).
+
+Evidence, 2026-11-30: the full Node run had 9 files cancelled at the 5-minute timeout (install, list-api, mcp-live, mcp, npx-entry, paging, sign, signed-review-head, token), and Playwright had 2 failures (auth, handoff). With other sessions running suites on this machine, `tests/token.test.mjs` alone also times out on the H16 tree before H18 (6 pass, 1 cancelled, about 120 s each way), so these are the known Windows load timeouts, not H18; CI is the check that counts.
+
+### H18 review, round 2 (2026-11-30): Claude Fable 5.2, read-only, on 1066d58
+
+No high or medium finding. It confirmed the round 1 fixes, X1's 417 lines, and that the merge of main kept every heading of both sides with no markers. Four low findings, all fixed with tests:
+
+- *(low, fixed)* Blanking block comments first let a `/*` inside a string or a line comment swallow a real import after it. Strings, template literals and both comment forms are now read in one left-to-right scan, and only comments are blanked.
+- *(low, fixed)* `require('.')` in `src/lib/`, or `require('..')` one folder down, resolved to `src/lib` without a slash and was a false finding.
+- *(low, fixed)* A moved entry took the smallest free pinned entry with its name whatever its own count, so two moved `run.py` files passed or failed by order. It now takes the smallest free limit that fits it.
+- *(low, fixed)* Round 1's record said it confirmed 70 lengths on every branch; it confirmed 69, without P1g.
+
+### H18 review, round 3 (2026-12-01): Codex, read-only, on fa5f05b
+
+Codex's limit had reset, so round 3 ran on Codex. Two medium, five low, no high. It confirmed the 70 entries, the 517-to-455 drop, and that bash passes the quoted glob unchanged to node on all three CI systems.
+
+- *(medium)* A `/*` inside a regex literal opened a "comment" and hid a real import after it. *(medium)* An import written inside an ordinary string was a false finding. Two rounds of fixes to comment blanking had each left a new edge, so the scanner is replaced instead of patched again: `src/lib/` modules use static declarations only, which start a line and are read there (comments, strings and regex literals are never scanned), and a dynamic `import()` or `require()` in `src/lib/` is itself a finding. Tested with the reviewer's cases.
+- *(low, fixed)* Quoted import names (`{ 'a-b' as a }`) and a query or fragment in a specifier are handled; the UTF-16 offset point no longer applies, since nothing is blanked.
+- *(low, fixed)* The CI glob test now matches the `run` step itself, and a new test runs node with the quoted glob on flat, nested and doubly nested files and gets all three.
+- *(low, fixed)* The handoff said 69 files; it says 70.
+- *(noted)* E8: merged with this branch, C17, T1b and P1g have no structure finding, and X1's one long file is in the baseline. W2 and W3 already conflict with main in `src/secrets.mjs`, so their merged trees cannot be checked until that is resolved; the size they must keep is recorded under E8.
+
+### H18 review, round 4 (2026-12-01): Codex, read-only, on a52c423
+
+Three medium, two low, no high. It confirmed the 70 entries, the 517-to-455 drop and the CI glob again.
+
+- *(medium, two findings)* The line-start rule for `src/lib/` still missed valid imports (a line break or a comment between `from` and the specifier, or between `import` and `(`) and still raised false findings (an import line inside a block comment or template literal, `'Call require() here'`, a method named `import`). Four rounds have shown that a pattern scanner cannot read JavaScript imports reliably, and `src/lib/` does not exist yet. So the rule is removed from H18 rather than patched a fourth time, and moved to Backlog card H18b: with H20, a test loads every `src/lib/` module under a `node:module` resolve hook and fails on any import that resolves outside `src/lib/`, so it sees exactly what Node loads. E4 is withdrawn; the size rule, the baseline and the runner are unchanged.
+- *(medium, fixed)* An unknown `run-tests.mjs` mode was put into the error message with `JSON.stringify`, which keeps format and bidi characters. It now goes through `terminalLabel`; tested with U+202E.
+- *(low, fixed)* `./%2e%2e/` specifiers: no longer applies, since the import rule is gone.
+- *(low, fixed)* Main moved on; it is merged again, keeping both checkpoints in docs/handoff.md.
+
+### H18 review, round 5 (2026-12-01): Codex, read-only, on 986d95c
+
+One medium, three low, no high. It confirmed that the import rule, its enforcement and its tests are gone, that the eval, board and handoff all defer it to H18b, and that the quoted glob picks every file the flat one did (71 at this commit).
+
+- *(medium, fixed)* The eval said every baseline limit is the longest length seen; `scripts/check.mjs` starts at its new 455, with 517 kept in the pinned fixture. The wording now says so.
+- *(low, fixed)* A lone CR did not end a line, so a CR-only file of 401 lines passed. CRLF, LF and lone CR all count now; tested.
+- *(low, fixed)* Options passed through `run-tests.mjs` to `node --test` went out verbatim, so node's error could echo a raw bidi character. An option holding a control or format character is refused with an escaped message; tested.
+- *(low, fixed)* Two moved files sharing a name (`run.py`, `report.py`) could trade limits. A shared name is no longer matched by name: moving one of those files updates the pinned fixture in the same commit, where review sees it. No test file shares a name, so H19 and H22 moves are unaffected.
+
+### H18 review, round 6 (2026-12-01): Codex, read-only, on 78d71ef
+
+One medium, three low, no high. It found no defect in the size rule, the line count or the claiming, and confirmed the import rule is fully gone and deferred to H18b.
+
+- *(medium, fixed)* An option passed through `run-tests.mjs` without its value (`--test-name-pattern` alone) took the first test file as its value, so that file was skipped and the run passed. `--` now separates the options from the files, so node refuses the option; a test runs it and expects a non-zero exit.
+- *(low, fixed)* E8 now lists all six branches and what was checked on each.
+- *(low, fixed)* The handoff and E7 now say that moving a file with a shared name (`run.py`, `report.py`) also updates the pinned fixture.
+- *(low, fixed)* The board row said slow and browser tests are out of "the default run"; it now names `npm run test:unit` as the command that leaves slow tests out (`npm test` still runs Playwright, and CI runs everything).
+
+### H18 review, round 7 (2026-12-01): Codex, read-only — last round, on commit 1b2887d
+
+No high or medium finding. It confirmed the 70 entries in the baseline and the pinned fixture, the 517-to-455 drop, that the import rule is gone and deferred to H18b in the eval, board and handoff, that the quoted glob keeps all 71 files of the old flat glob, and the round 5 and 6 fixes. It found no always-passing assertion and no section 6 regression.
+
+- *(low, to Backlog card H18b)* On Linux and macOS, `run-tests.mjs` turns a literal backslash in a test file name into `/`; it should split on `path.sep`. No test file name holds a backslash.
+
+Rounds: 7 (rounds 1 and 2 on Fable while Codex was rate-limited, 3 to 7 on Codex). After this round only this entry and the board changed.
+
+## H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
+
+What is tested: a person who wants to use Context Ledger finds install, first run, the CLI, MCP, the console and privacy without reading process or research files, and every link in the repository still resolves after the move. Synthetic data: none (docs only); the suites run on their usual synthetic fixtures.
+
+Expected results:
+
+1. `docs/README.md` is a map of every Markdown file under `docs/` and of `README.md`, `BENCHMARKS.md`, `AGENTS.md` and `runtime/README.md`: a "For users" half grouped as tutorials, how-to guides, reference and explanation (Diátaxis), and a "For contributors and agents" half. `node scripts/doc-links.mjs` fails when a tracked `docs/**/*.md` that is not a stub is missing from the map.
+2. The user pages live in `docs/user/{tutorials,how-to,reference,explanation}/`. Files are moved with `git mv` in a commit that only renames, so `git log --follow` on each new path reaches its first commit; the stub at each old path is added in a later commit and links to the new path.
+3. `README.md` is user-first and short (at most 150 lines, against 257 before): what the ledger is, Install, a first run, Connect an agent over MCP, Negotiation room, privacy, and links to the map and to `AGENTS.md`. The sections it no longer holds keep every sentence, in a user page. `node scripts/doc-links.mjs --readme-from origin/main` fails when a non-blank line taken out of `README.md` is not a whole line of a page under `docs/user/` or of `docs/README.md` (link targets ignored, since they change with the folder). Headings are left out, because a moved section gets a page title, and the script lists the four lines reworded on purpose by a fingerprint of the whole line, each with its reason. The README keeps an anchor for each section that moved, and each stub an anchor for each section of its page, so old bookmarks still land.
+4. `node scripts/doc-links.mjs` (new, standard library only) reports 0 broken links over all tracked Markdown files: each relative link names a file that exists, and each `#fragment` into a Markdown file names one of its headings. Existence is checked against `git ls-files`, so the case of a name and untracked files count as they do on GitHub. Fragments must match an anchor exactly (headings as GitHub numbers repeats, and explicit `<a id>` or `name` anchors), and the map check counts only inline links. `README.md`, `docs/README.md` and `docs/user/` must not link a stub. Findings are printed through `terminalLine` (AGENTS.md section 6). Its one allowed exception is the `docs/strategy/` link in AGENTS.md, which says "when they exist". `node scripts/doc-links.mjs --self-test` runs its unit cases (in the script, because `tests/` belongs to H19 now).
+5. Nothing that code or tests read moves: `docs/signed-handoff.md` (read by `tests/sign.test.mjs`, named by `src/sign.mjs`), `docs/integrations/*.md` (read by `tests/integrations*.test.mjs`), `docs/brand/` (served by `src/static-files.mjs`, packed by `package.json`), `docs/features.json`, the board, evals, handoff and `docs/architecture.md`. The README keeps the sections tests read: `## Install`, `## Connect an agent over MCP` with its TOML block, and `## Negotiation room`. `node scripts/check.mjs`, `npm run -s test:graph` and `node --test tests/*.test.mjs` pass as on `main`.
+
+Clarifications:
+- Q: The card says "after H17"; H17 has not started. Wait? → A: (recommended, owner away) do the user half now, since it touches none of the files H17 restructures, and leave the `docs/contributing/` move of the board, evals and handoff for after H17, as the card's "not in the same PR as H17" asks. The map lists those files where they are today.
+- Q: Move `docs/signed-handoff.md` and `docs/integrations/` too, with stubs? → A: (recommended) no. Tests read their full text at those paths, and `tests/` belongs to H19 now. They are listed in the map under how-to; the H23 board row lists moving them once H19 has landed as work left on this card.
+- Q: Where do research, competitive and design notes go (`latent-read.md`, `m2b-transfer.md`, `watchdog-*.md`, `competitive-*.md`, `mapper-hub.md`)? → A: (recommended) they stay in `docs/` and are listed in the contributor half; `src/` and `runtime/` cite several of them by path.
+- Q: Wire `scripts/doc-links.mjs` into CI now? → A: (recommended) no: `package.json` and `scripts/check.mjs` belong to H18. The H23 board row lists adding it to CI after H18 lands as work left on this card.
+
+### Results for H23 (2026-11-30)
+
+- Check 1 and 4: `node scripts/doc-links.mjs` → `49 Markdown files, 0 findings`.
+- Check 3: `node scripts/doc-links.mjs --readme-from origin/main` → `49 Markdown files, 0 findings`. README.md is 85 lines (257 before).
+- Check 2: the commit "move user pages into docs/user" changes four files, all renames at 100%; `git log --follow docs/user/how-to/share-a-graph.md` reaches the R1 commits that wrote `docs/parcels.md`.
+- `node scripts/doc-links.mjs --self-test` → `12 cases pass`.
+- Check 5, on the branch after merging `main` at fb9781a (Windows, with the CPU at 100% from about 130 node processes of other sessions): `node scripts/check.mjs` → `check: 408 files, no findings`; `npm run -s test:graph` → 9 of 9. `node --test tests/*.test.mjs` (run before that merge, on the same docs) → 959 tests, 939 pass, 14 skipped, 6 fail. The 6 are time-bounded tests in `handoff-bench`, `secrets`, `token` and `paging`, none of which reads a doc. Run alone, `secrets` and `token` pass and `handoff-bench` still times out under that load. The tests that read the README and docs (`launch-docs`, `integrations`, `integrations-t3`, `brand`, `check`, `console`) pass; `sign` timed out under the same load. The clean run is CI on PR #141. Playwright and the Python runtime suite were not run locally (docs and one standalone script only).
+
+### Review of H23
+
+Codex was at its usage limit (until 2026-12-01 00:21), so round 1 was an independent Claude Sonnet 5.5 subagent, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Round 2 was Codex, once the limit had reset.
+
+Round 1 (commit 28c60fc), no high findings:
+- Medium: checks 1 and 3 of the eval were promised as script checks, but no script or test in the diff ran them. Fixed: `scripts/doc-links.mjs` now runs both (the map check always, the README check with `--readme-from`), and its unit cases run with `--self-test`.
+- Low: `docs/user/explanation/for-judges.md` linked the stub `docs/demo.md`. Fixed, and the link check now fails when the README, the map or a user page links a stub (self-test case "check").
+- Low: the board row did not say that only half of H23 is delivered, and the clarifications named Backlog cards that were not added. Fixed in the H23 row, which lists what is left. This PR may not add other board cards (H17 restructures the board), so the follow-ups are in the row and in `docs/handoff.md`.
+- Low, `scripts/doc-links.mjs`: reference-style links and `<targets with spaces>` were not checked; case and untracked files passed on Windows; parentheses in a target, setext headings, emphasis and HTML in headings, percent-encoded fragments, `//host` and `/root` links, HTML comments and indented code were read wrongly. All fixed, with a self-test case each except multi-line inline code spans, which still go unblanked (no doc in the repository has one).
+- Nit and FYI, no change: the README's Privacy and MCP summaries were checked accurate; the "Moved from the README" line on each new page will read oddly over time; the renames-only commit alone leaves old links broken until the stub commit, which is fine because the PR merges whole.
+
+Repeat check: no earlier review in this file reports a broken link or a missing doc check, so none of these is a repeat.
+
+Round 2, Codex (`codex exec --sandbox read-only`, on 28c60fc plus the uncommitted round 1 fixes), no high findings:
+- Medium: check 5 had no recorded suite results. Fixed in "Results for H23", after merging the newer `main`.
+- Medium: the README's privacy summary dropped a condition: the token keeps other users out only while the database's folder is private. Fixed in the README.
+- Medium, `scripts/doc-links.mjs`: anchors were built with inline code removed (`# Run \`npm ci\`` gave `#run`), and repeats were numbered by base slug, so headings `A`, `A-1`, `A` lost `#a-2`. Fixed: inline code text is kept and repeats take the next free number, as GitHub does (self-test case "repeats, setext, inline code, ids").
+- Medium: the README check matched substrings, so `Keep this.` passed when the page said `Do not Keep this.`, and its prefix exceptions could hide more text on the same line. Fixed: whole lines only, and the exceptions are fingerprints of whole lines (case "lost lines"). The stricter check then found the README's `Evaluate` code block missing from every page; it is now in the map's contributor half.
+- Medium: the map check counted an unused reference definition as a link and missed a root-absolute `/docs/a.md`. Fixed: inline links only, resolved like every other link (case "unmapped").
+- Medium (AGENTS.md section 6): findings printed paths and text through `JSON.stringify`, which leaves bidi and format characters raw. Fixed: every finding line goes through `terminalLine` from `src/text.mjs`.
+- Low: old bookmarks such as `docs/parcels.md#send-through-a-relay` or `README.md#approving-nodes` landed on a page without that anchor. Fixed: the README lists each moved section under its old anchor, and each stub lists the sections of its page under their old anchors.
+- Low: the eval named Backlog cards for the follow-ups, while the board row keeps them on H23. Fixed: the eval now points at the H23 row.
+- Low: `[x](a(b(c)).md)` was skipped, `[id]: <a b.md>` read as `a`, a footnote `[^1]:` read as a link, `doc.md?raw=1` read as the file name, a fence inside a block quote was not blanked, a same-line triple-backtick span opened a fence, and fragments were lowercased before matching explicit anchors. All fixed, each with a self-test case ("link forms", "check"). Multi-line inline code spans are still not blanked; no doc here has one.
+
+Repeat check: the escaping finding is a **repeat**. The review of cycle 1 ("Graph and search JSON passed DEL, C1 controls, bidi/format characters and U+2028/9 to the terminal raw, because `JSON.stringify` only escapes below U+0020") found the same misuse of the same API. AGENTS.md section 4 step 5 asks for a `scripts/check.mjs` rule. That file belongs to card H18, which is open, so this PR does not add the rule. The rule that fits: in `scripts/` and `src/`, a `process.stdout.write` or `console.log` whose argument contains `JSON.stringify(` and no `terminalJson`, `terminalLine` or `terminalLabel` is a finding. It is handed to H18 through the coordinating session and listed as work left in the H23 board row. The other round 2 findings are not repeats.
+## T1d — Mapper library in the runtime (defined 2026-11-30, before the code)
+
+Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/library.py`, PR #111) to the runtime. Design: `docs/mapper-hub.md` section 5. This card and its tests download no model and no mapper. The pull command is for the user to run.
+
+### What is built
+
+- **Ruslan's rule 1, safetensors only** (`latent_hub/safetensors_file.py`, standard library). The runtime turns a library file into tensors only through a parser of the safetensors format written here. The parser expects:
+  - an 8-byte header length;
+  - a JSON header with no repeated keys;
+  - tensors whose offsets cover the data exactly, with no gap or overlap;
+  - metadata made only of strings.
+
+  A pickle, a `torch.save` archive or anything else is refused by name, even when its SHA-256 matches the manifest. Nothing in `latent_hub` calls `torch.load`, `pickle` or `numpy.load`. Tensors are made with `torch.frombuffer` from the checked bytes, so the `safetensors` package is not needed.
+- **Ruslan's rule 2, our own checksums** (`latent_hub/registry.py`). The runtime and the pull command use one manifest only: `runtime/latent_hub/manifest.json`, shipped inside the `latent_hub` package.
+  - Neither takes a manifest path, address or option.
+  - The server that hosts the files is asked only for the files themselves, never for a manifest or a checksum file. Pull follows https redirects (never to anything else); whatever a redirect returns is only candidate bytes for that part, checked against the shipped manifest and the header, and never a checksum (round 11).
+  - The loader reads no checksum from a file's own header.
+  - Until parts are published, the package ships no manifest. The runtime (with `LATENT_HUB` set) and the pull command both stop with a sentence saying so.
+- **File header** (T1a's Codex finding 12). Each file's safetensors metadata holds exactly `format` (`context-ledger-mapper`), `hub` (the hub id), `role` and `build` (the build key), plus an optional `config`. The loader refuses a file whose values differ from the manifest's part and hub, and a file with other keys.
+- **Hardened library folder** (`latent_hub/store.py` for reads, `latent_hub/download.py` for downloads; T1a's Codex finding 2). The file functions move here from `library.py`.
+  - The folder is refused when it is a symbolic link, a junction (any reparse point on Windows) or not a folder.
+  - A stored part is refused when it is a link or a junction, is not a regular file, or has more than one hard link.
+  - A part is also refused when the file opened is not the file `lstat` checked.
+  - On POSIX a part is opened with `O_NOFOLLOW`, and the folder is created private to the user.
+- **Build keys from the loaded models** (`latent_hub/buildkey.py`, standard library). A model's key is computed from the files `from_pretrained` loads from the local Hugging Face cache (`HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`):
+  - the revision, from `refs/main`;
+  - the SHA-256 of every weights file and tokenizer file;
+  - the shape, from `config.json`;
+  - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
+  - the cache type, `bf16`.
+
+  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9), or a `tokenizer_config.json` with any explicit file setting (`*_file`, `*_files`), which transformers opens as given (rounds 12 and 13), or any file the loader opens held under another case (round 13), or a `fast_tokenizer_files` field at all, or an `additional_chat_templates` folder (round 14).
+- **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
+  - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
+  - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
+  - A pair the library refuses is registered as a refusal. `POST /latent/transfer` then answers 501 with the library's own sentence, which names the model and the reason, instead of the generic one.
+  - `GET /latent/mappers` lists the routes and the refusals.
+- **The receipt.** A hub route's receipt gains `hub`, `hubLibrary`, `routeKind`, `encoderSha256` and `decoderSha256` (null where the pivot stands). The ledger's `cleanTransferReceipt` checks their form and keeps them, so they reach the `latent_transfer` tool's result.
+- **The pull command** (`python -m latent_hub pull`, run from `runtime/`). It takes:
+  - the models, with `--model` (repeated);
+  - the https base address the files are served from, with `--from`;
+  - the folder, with `--folder` (default `LATENT_HUB`).
+
+  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails before it is moved into place leaves nothing behind, except a `.fetch-` staging file it can no longer confirm as its own or cannot remove, which is left for the user to delete. One that fails the read-back after it was moved into place is reported and its entry is left for the user to remove. A part already in the folder is reported and left alone.
+
+### Threat model (added after review round 4, refined after rounds 5 and 6)
+
+The library folder can be changed by more than the user's own runtime: a sync tool, another account that shares the folder, or a program running as the user. Some of these cannot edit the package or the code, so no guarantee here assumes they can. This card makes two kinds of guarantee, and they differ in strength.
+
+**Integrity of what loads.** This guarantee holds against anyone who can change the folder. From round 12 (the stop rule's refinement) a race that needs another same-user process to change files while the load runs is a non-blocking T1f item, pending Ruslan's confirmation of that narrowing.
+- Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
+- A change in the folder can make a load fail. It never makes other bytes load.
+- The server is asked only for bytes. It never decides what is valid.
+- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9). It is resolved with every link followed in order, read once, and only those bytes are parsed; nothing opens the path again (round 10). Since round 14, `LATENT_MAPPER` and `LATENT_HUB` set together are refused on every system before the checkpoint is opened: rounds 9 to 14 each found a new way (links, `..`, case, races, hard links, a bind mount) for a library file to pose as the direct checkpoint.
+
+**What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
+- Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists. Where neither is available, pull refuses before it downloads.
+- A part that is already there, valid or not, and any file that appears meanwhile are reported and left alone.
+- The command removes only its own staging file, after checking that it is still that file.
+- On POSIX, staging, publication, the read-back after publication, and cleanup all go through one open handle on the checked folder.
+- On Windows the standard library has no handle-relative calls. The folder's identity is checked again before staging, before publication and before cleanup, and a folder that changed is left untouched.
+- Left open: the moment between such a Windows check and the call that follows it, and on POSIX the moment between checking that the staging name still holds this download and removing that name. A writer that swaps an entry in at exactly that moment can have it removed. Neither gap lets a writer choose the bytes the runtime accepts.
+- A failure after publication (the read-back fails) leaves the published entry in place and says so: it is no longer only the download's own file.
+- Cleanup recognises its staging file by identity. On POSIX the staging file stays open until cleanup, so a replacement cannot reuse its inode; NTFS file IDs change on reuse. On a file system that reports no identity, nothing is removed.
+- Left open: publication is by name, so an entry swapped in at the staging name just before the link or rename is what gets published. The check right after publication reports it and leaves it. Every later load checks it independently against the manifest and header, so a tampered entry is refused and a byte-identical one is accepted (rounds 8 and 9).
+- A pull reports success only if the published part passes every load check in the same folder.
+
+### What is tested and the expected result
+
+The tests are in `runtime/tests/latent_hub/` and use the standard library only; torch checks skip without torch. They use safetensors files they write themselves, a fake opener in place of a server, and synthetic Hugging Face cache folders.
+
+- E1 (rule 1).
+  - A pickle file and a `torch.save`-style zip whose size and SHA-256 are in the manifest are refused at load, with a sentence naming the format.
+  - These are also refused: a truncated header, a header length past the end of the file, repeated JSON keys, overlapping or gapped offsets, a shape that does not match its bytes, an unknown dtype, and metadata that is not strings.
+  - A source scan finds no `torch.load`, `pickle` or `numpy.load` in `latent_hub`.
+  - With torch, a loaded file gives tensors equal to what was written.
+- E2 (rule 2).
+  - The pull command's parser has no option that takes a manifest.
+  - A fake server serves other bytes, plus a `manifest.json` and a `.sha256` file that agree with those bytes. The download is refused, and the server's log shows only the part's own address was requested.
+  - A `manifest.json` placed in the library folder is ignored: registration still uses the shipped manifest.
+  - `registry.shipped()` reads only the file in the package folder. Without that file, the runtime and the pull command stop with the fixed sentence.
+- E3 (header). A file is refused, even when its checksum is in the manifest, if its `hub`, `role` or `build` differs from the manifest, if it lacks one of them, or if it has an extra key.
+- E4 (folder).
+  - Load and pull refuse the folder when it is a symbolic link (where the OS lets the test make one) or a junction (Windows, `mklink /J`, no admin needed).
+  - A part that is a symbolic link, or that has a second hard link, is refused.
+  - A part swapped between `lstat` and open is refused.
+- E5 (build keys).
+  - A synthetic cache gives the same key as `library.build_key` on the same values.
+  - Changing one weights byte, one tokenizer byte, the revision or the quantisation changes the key.
+  - A model missing from the cache gives no key.
+- E6 (registry and receipt). Set-up: a synthetic library and two loaded builds.
+  - The offered route is registered. The transfer's receipt carries the hub id, the kind and both SHA-256s.
+  - The other direction, which nobody measured, answers 501 with the library's sentence naming the model.
+  - A stored part that fails any check at startup leaves its route refused, not served.
+  - `tests/latent-transfer.test.mjs`: the ledger keeps the five fields when they are well formed and turns malformed ones to null.
+- E7 (pull).
+  - Without `--yes`, nothing is downloaded.
+  - With `--yes`, the parts of the named models are fetched and stored under their SHA-256.
+  - A part that matches its checksum but fails the header check is never moved into place, and no temporary file is left (changed after review round 2: it was checked after publication and then deleted).
+- E8. Every earlier test passes, including `runtime/tests/test_latent_hub.py` against the moved file functions.
+
+Clarifications (Ruslan was not asked; the recommended answer was taken for each):
+- Q: Which package is "the package" the manifest ships in? → A: The `latent_hub` Python package in the repository (`runtime/latent_hub/manifest.json`). The runtime is not in the npm package, so the checkout's git history covers the manifest.
+- Q: Ship a manifest now, for L5's mappers? → A: No, for three reasons:
+  - their files are `torch.save` checkpoints;
+  - they are not hosted anywhere;
+  - the Qwen2.5-3B licence question (mapper-hub.md section 6) is open.
+
+  The package ships no manifest until a card publishes parts in safetensors.
+- Q: Does this card run a hub route on the models? → A: No. Running the parts on loaded models is T1b's runner (GPU). Here a verified route is registered with a runner factory. Without one, the route answers 501, saying its parts are verified and the runner is not built yet. The receipt tests use a fake runner.
+- Q: Where do the files come from? → A: The user gives the https base address with `--from`. No host is built in, because none has been decided. The host is untrusted either way.
+- Q: Check every folder above the library folder for links too? → A: No. Some links on those paths were not made by the user, such as `/var` on macOS or Windows short names in CI. Only the library folder and its files are checked.
+
+### T1d review, round 1 (2026-11-30, a fresh Claude security-reviewer subagent, read-only, of aa27ea9)
+
+The brief asked for Codex, but Codex had hit its usage limit (it resets 2026-12-01 00:21), so an independent Claude subagent did this round from the same brief: the eval, the diff and the walkthrough, with no chat history. A Codex round on the final diff follows (round 2).
+
+Verdict: no high or medium finding. Both of Ruslan's rules hold in the code. None of the findings repeats one from an earlier review in this file.
+
+Fixed, each with a regression test in `runtime/tests/latent_hub/`:
+
+1. *(low)* The test that ignores a hostile `manifest.json` in the folder passed a library argument, so it never reached `registry.shipped()`. It now runs the production path, with `shipped_path` pointed at a package manifest, and keeps the control that shows the hostile manifest would have served the route.
+2. *(low)* `GET /latent/mappers` listing refusals, and the call from `server.main`, were not tested through the server. A test now drives `LatentServer` (routes, refusals and a transfer receipt), and another checks that `main` calls the registration.
+3. *(low)* The source scan missed `from pickle import`, `torch.jit.load`, `marshal`, `dill`, `shelve`, `joblib` and `cloudpickle`. It now bans all of them.
+4. *(low)* A header nested about 100k deep raised `RecursionError`, not a refusal. It is now a refusal; the test nests 200k deep.
+5. *(low)* Each ordered pair re-read and re-hashed its parts, so a part was held once per route, and `tensors` copied each tensor twice. Parts are now read once per startup and shared, and the extra copy is gone. The test has three models: two parts that serve two routes each are read once.
+6. *(low)* A library folder under OneDrive or Dropbox (any reparse point) was refused with a message about links only. It is still refused, which is the safe choice, and the message now names cloud-sync placeholders.
+7. *(low)* `pull` expanded `~` in the folder and the runtime did not. `check_folder` now expands it for both; there is a test.
+
+Not fixed here, and why:
+
+8. *(low)* `buildkey` takes `bf16` for the weights and the cache. That is what the transformers path the runtime runs today uses. T1b's runner must give the real dtypes, for example an FP8 cache, before a route is served. This is added to the T1b card.
+
+FYI, logged: the key comes from the snapshot `refs/main` names, which is the snapshot `from_pretrained` loads by default (T1b should bind it to the loaded revision); a folder swapped between the folder check and the open cannot pass rule 2, because the bytes are checked against the manifest; the download has a per-read timeout and no overall deadline, and it does not block redirects to private addresses, which is acceptable for a command the user runs; zero-size tensors with large shapes are accepted and harmless. Nit: the ledger's hub-name pattern allows `_`, which is looser than Python's and never drops a valid value.
+
+### T1d review, round 2 (2026-12-01, Codex, read-only, of 925bfbc)
+
+Verdict: request changes. There were 7 medium and 4 low findings and no high one. Codex confirmed that the production paths load only safetensors and take checksums only from the package manifest. None of the findings repeats one from an earlier review in this file.
+
+The regression tests are in `runtime/tests/latent_hub/test_review2.py`, unless another file is named.
+
+1. *(medium)* Reads were not bound to the folder that was checked. Fixed in `store.py`:
+   - On POSIX the folder is now opened once with `O_NOFOLLOW`, and its parts are stat-ed, opened and moved relative to that handle.
+   - On every system the folder's identity is checked again after the part is opened, so a folder swapped for a link or for another folder is refused.
+   - Parts are opened with `O_NONBLOCK`, so a FIFO cannot block the open.
+
+   Tests: the folder is swapped for a junction (Windows) or a symbolic link (POSIX) at the moment the part is opened, and the read is refused. The FIFO case runs on POSIX.
+2. *(medium)* A download was published before its format was checked, and cleanup acted by name. Fixed:
+   - The temporary file is read back through its own handle, hashed again, and checked as safetensors with the right header before anything is moved into place.
+   - The move is anchored to the folder, and the file in place afterwards must be the checked one.
+   - Cleanup removes the temporary file only while it is still this download's file.
+
+   Tests: a file with a bad header is never published and leaves nothing behind. A temporary file another writer replaced is refused and not deleted.
+3. *(medium)* Two part records could share one digest, and the part cache then skipped the second record's header check. A manifest now refuses a shared SHA-256 (`library.py`): one file is one part, and its header names one role and build. There is a test.
+4. *(medium)* A build key could describe a different snapshot from the one loaded, and some loaded files were not in the key. Fixed in `buildkey.py`:
+   - The key now covers every top-level file the loader may read: shard indexes, `config.json`, `generation_config.json`, chat templates and all tokenizer files. Documentation, licences and weights in skipped formats are left out.
+   - `pin_of` returns the snapshot folder that was hashed. `runner_factory(route, parts, pins)` gets both ends' pins and must load from those folders, never by model id.
+
+   Tests in `test_buildkey.py`: each such file changes the key, a moved `refs/main` leaves the pin on the hashed snapshot, and the factory receives the pins.
+5. *(medium)* A `dtype` given as a list or an object raised `TypeError`, which crashed startup. `dtype` is now type-checked, and any other exception a malformed file could raise becomes a refusal. Tests: through the parser, and through registration, where the route is refused and the runtime does not crash.
+6. *(medium)* Shapes and memory were unbounded. Fixed:
+   - Rank is capped at 8 and each dimension at 2^40.
+   - The element count stops growing once it passes the data size.
+   - Without a runner, no part bytes are kept.
+   - With a runner, the parts held together are capped (8 GiB by default), and a route that would pass the cap is refused by name.
+
+   There are tests for each.
+7. *(medium)* `LATENT_MAPPER` could silently replace a hub route, or hide a hub refusal. A pair now has one source. `MapperRegistry.register(..., exclusive=True)`, used by both sources, refuses a pair that already has a route or a refusal, and so does `refuse` for a pair that has a route. The runtime then stops with a sentence that names both settings. Tests: both orders, and a route as well as a refusal.
+8. *(low)* A cache file that vanished while it was hashed crashed startup. It now leaves that model without a key, so the model is refused by name. Test in `test_buildkey.py`.
+9. *(low)* argparse echoed rejected arguments without escaping them. Its messages now pass through `visible()`. There is a test with an ESC character.
+10. *(low)* A malformed address raised `ValueError` (an unmatched IPv6 bracket), and an invalid port passed the check. Both are now refusals, made before any download. There is a test.
+11. *(low)* The startup test only searched the source text. It now runs `server.main()` with a fake server, the real environment handling and a package manifest, and checks the routes and refusals on the server's registry.
+
+FYI, logged: design section 5's canary after the first load is not run here. It belongs to the runner (T1b) and is added to card T1e.
+
+### T1d review, round 3 (2026-12-01, Codex, read-only, of ac217f8)
+
+Verdict: request changes, with 5 medium and 6 low findings and no high one. Codex checked that both of Ruslan's rules hold on the production path, and that the round-2 tests tell the fixed behaviour from the old one. None of the findings repeats a finding from an earlier review: each one narrows a round-2 fix. Regression tests are in `runtime/tests/latent_hub/test_review3.py`. Every `latent_hub` test was also run on Linux (WSL, Python 3.12) as well as on Windows.
+
+1. *(medium)* The POSIX directory-handle path never ran, because CPython lists `os.rename` in `supports_dir_fd`, not `os.replace`. The check now uses `os.rename` (both are `renameat`). A POSIX-only test checks that a part is opened by its bare name relative to the folder's handle. On Windows, which has no relative calls, reads are bound by the folder-identity checks instead.
+2. *(medium)* Changes in the folder after publication were not caught. After a part is moved into place, the pull now reads it back with every load check. Changed bytes or an added hard link fail the pull, and the file is left alone because it is no longer this download's. Tests cover both cases.
+
+   Not fixed, and why: another program running as the same user can always change the folder after any check. No handle-based protection gets around that on Windows, and refusing to publish there would make pull unusable. The guarantee this card relies on is the load: every load reads a part once, checks it against the shipped manifest and the format, and uses only those bytes. `store.py` now says so. A change between uses makes a load fail, and it never makes other bytes load.
+3. *(medium)* A snapshot path did not bind the runner to the bytes that were hashed. Changes:
+   - A shard index that names a shard not among the hashed top-level files (nested or missing) now leaves the model without a key.
+   - `buildkey.verify_pin` recomputes the key from the pinned folder. A runner calls it right before loading and must not load when it is false.
+   - Tests cover a nested shard, a missing shard, and content replaced under the same revision.
+
+   Making the loader read exactly the bytes that were hashed belongs to the runner. Card T1e now says so.
+4. *(medium)* A shape could pass the parser yet overflow torch's strides, and `[2, 0]` was refused. The element count is now exact. The product of the non-zero dimensions, which is the largest stride, must fit a signed 64-bit integer. The round-2 shape cases failed for unrelated reasons, so they move to `test_review3.Shapes`. Each case now has a valid payload and varies one condition, next to a control that passes.
+5. *(medium)* A refused route could keep its first part charged to the byte limit. A route's new parts are now checked against the limit first, loaded provisionally, and charged only once the route is registered. Test: a route with a missing decoder, then a valid route that fits only if the first route holds nothing.
+6. *(low)* Same-model pairs were skipped, though the eval said every ordered pair. The eval now says every ordered pair of two different models: a model handing off to itself needs no mapper. That pair gets the runtime's usual "no mapper" answer.
+7. *(low)* Section 5 of `docs/mapper-hub.md` placed the manifest in the npm package and described a canary that T1d does not run. Both now match this card: the manifest is in the `latent_hub` package, and the canary belongs to the runner (T1e).
+8. *(low)* A `refs/main` with extra bytes, or a `config.json` nested too deeply, could slip through or crash. Both now leave the model without a key, and there are tests for each.
+9. *(low)* A response that broke off (`IncompleteRead`) escaped as a traceback. It is now a refusal for that part. The pull goes on to the other parts and leaves no temporary file. There is a test.
+10. *(low)* argparse kept a line break from a rejected argument, so user text could start a new line. The whole message is now escaped, line breaks included, and a test covers a forged `error:` line.
+11. *(low)* The precedence test searched the source text. It now runs `transfer.register_from_env` with a fake torch and a fake pair, after a hub route and after a hub refusal. Startup stops both times, and the hub's decision stays.
+
+FYI, logged: a FIFO swapped in at the very moment of the open is not tested. The `O_NONBLOCK` flag, and the refusal of a FIFO that is already there, are tested.
+
+### T1d review, round 4 (2026-12-01, Codex, read-only, of 9a73429)
+
+Verdict: request changes, with 4 medium and 7 low findings and no high one. Codex again checked that both of Ruslan's rules hold on the production path, and that each round-3 test tells the fixed behaviour from the old one. It also ran the shape test against the parent commit. Regression tests are in `runtime/tests/latent_hub/test_review4.py`. Every runtime test passes on Windows and on Linux (WSL).
+
+1. *(medium, repeat of round 2 item 2 and round 3 item 2)* Publication and cleanup could act on a replacement entry. On POSIX, staging is now created relative to the folder's handle (`O_CREAT|O_EXCL|O_NOFOLLOW`, private), and publication, the read-back and cleanup go through the same handle. On Windows they go by path, with the folder's identity checked around each step. Cleanup removes only the staging file this download created, after checking its identity. The tests from rounds 2 and 3 cover a replaced staging file and changes after publication.
+
+   This is a repeat. AGENTS.md section 4 asks for a `scripts/check.mjs` rule or an API change, or a reason why neither is practical. No text pattern can detect a race between two programs. The API change made here is the narrowest available: one staging, publish and cleanup path, all bound to the folder handle where the OS has one. The remaining window needs another program running as the same user. Such a program can already rewrite the shipped manifest and the code, so the eval now states this threat model, and the load-time guarantee against it holds. Windows has no handle-relative rename in the standard library. A `ctypes` route through `SetFileInformationByHandle` would add native code for a case the threat model leaves out.
+2. *(medium)* A link or a hard link that appeared while a part was read went unseen. After the read, the opened file's link count, and what now stands under the name, are checked again. A change there refuses the bytes. Tests: a hard link made during the read (all systems), and the name replaced by a symbolic link during the read (POSIX; on Windows an open file cannot be renamed).
+3. *(medium)* A shard index that was not an object crashed startup, and one without `weight_map` passed as empty. An index must now be an object with a non-empty `weight_map`. Otherwise the model has no key and is refused by name. There are tests through `pin_of` and through startup registration.
+4. *(medium)* A FIFO at `refs/main` or `config.json` could block startup on POSIX. Every cache file is now read through one function, which opens without blocking and reads only a regular file. Hugging Face's links to its blob files are still followed. There is a POSIX test for each file.
+5. *(low)* A ref with surrounding spaces passed, because of `strip()`. A ref must now be exactly 40 hex digits plus at most one line ending. The tests are split, and include cases the parent commit accepted.
+6. *(low)* Memory peaked with two full copies of a part. The pull drops its staged bytes before the read-back, and registration without a runner drops each part's bytes as soon as the part is checked. No test was added: a check needs either a part near the 1 GiB limit, or a memory probe that differs between systems. The test that no bytes are kept without a runner (round 2) still holds.
+7. *(low)* Ordinary filesystem errors escaped as tracebacks. A folder beneath a file, a folder that cannot be made, and a read error after the open are now refusals. Tests: pull preflight, and a refused route at startup.
+8. *(low)* A conflicting `LATENT_MAPPER` loaded its models before the conflict check. The check now runs right after the checkpoint's metadata is read. The test fails if the pair constructor is called at all.
+9. *(low)* `NaN` and `Infinity` passed in a part's config. They are now refused. There is a test.
+10. *(low)* The receipt test never kept a non-null decoder digest. It now covers a split route with two different digests and a pivot route with a null one.
+11. *(low)* The eval and the design said a file that fails is deleted. Both now say exactly what happens: a failed download leaves nothing behind, and a part already in the folder is reported and left alone. A test covers a part already in the folder that matches its checksum but fails the header check.
+
+### T1d review, round 5 (2026-12-01, Codex, read-only, of e56d262)
+
+Verdict: request changes. There were 3 medium and 4 low findings and no high one. Codex checked that both of Ruslan's rules hold, that the round-4 tests distinguish their fixes, and that the threat model is reasonable for byte integrity. It found the model too broad about who can change the folder, so the eval's threat model now separates the integrity of what loads (which holds against anyone) from what pull writes and removes (best effort). The download half of `store.py` moved to `latent_hub/download.py`, which keeps both files under H18's 400-line budget. Regression tests are in `runtime/tests/latent_hub/test_review5.py`. Every runtime test passes on Windows and on Linux (WSL).
+
+1. *(medium)* Pull replaced a part that was already in the folder whenever that part failed verification. It also replaced an entry that appeared during the download.
+   - An entry already there is no longer treated as missing. If it fails a check, pull reports it and leaves it alone, and the user removes it to download it again.
+   - Publication can no longer replace anything: it uses a hard link relative to the folder's handle on POSIX, and `rename` on Windows. Both fail if the name exists.
+   - Tests: a part with a wrong digest and one with a hard link, both preserved without contacting the server, and a file that appears during the download, which is kept while the staging file is removed. T1a's test, which expected an automatic replacement, moves to `test_review5.py`. It now expects a refusal, then a download once the file is removed, and `runtime/tests/test_latent_hub.py` stays under its H18 baseline.
+2. *(medium)* The read-back after publication resolved the folder by name again, and Windows staging and cleanup did not check the folder.
+   - The read-back now runs while the folder's handle is still open, and it requires the folder's original identity (`read_verified(..., expect=...)`).
+   - On Windows, staging and cleanup check the folder's identity first, and a folder that changed is left untouched.
+   - Test: the folder is replaced right after publication by a junction (Windows) or a symbolic link (POSIX) to a folder holding an identical valid part. The pull fails.
+3. *(medium)* The build key could miss the checkpoint the loader picks.
+   - Weights are now chosen in transformers' order: safetensors index, `model.safetensors`, `.bin` index, `pytorch_model.bin`. An index must name only top-level shards and never itself.
+   - Every other weights-like file, such as an adapter, is hashed into the key, never skipped.
+   - A snapshot with no known checkpoint has no key.
+   - Tests: `.bin` weights next to an adapter, an index that names itself, and an unknown layout.
+4. *(low)* A failed inspection of an opened part escaped as `OSError`, and a failure while staging could leave its file behind.
+   - Both are now refusals, and staging removes what it made until it hands the file over.
+   - Tests cover each case.
+5. *(low)* A shipped manifest that is nested too deep, or cannot be read, raised a traceback. Both are now the fixed `LibraryError`, which the runtime and pull report as a sentence. There is a test through each entry point.
+6. *(low)* A number that overflows to infinity (`1e999`) passed in a config. Non-finite numbers are now refused.
+7. *(low)* Several round-4 tests did not tell the fix from the parent commit.
+   - Added: tests for the folder boundaries (item 2), the lifetime of the part bytes in pull and in registration, and preservation of a part with a bad digest.
+   - The FIFO test now runs with a deadline in a daemon thread, so a missing `O_NONBLOCK` fails it instead of hanging it.
+   - The decoder-digest receipt test stays: it guards behaviour the parent commit already had.
+
+### T1d review, round 6 (2026-12-01, Codex, read-only, of 38b558f)
+
+Verdict: request changes. There were 3 medium and 5 low findings and no high one. Codex confirmed that both of Ruslan's rules hold on the production path and that the threat model's split between the integrity of what loads and best-effort writes is sound. Regression tests are in `runtime/tests/latent_hub/test_review6.py`. Every runtime test passes on Windows (859, 195 skipped) and on Linux in WSL (859, 186 skipped).
+
+1. *(medium, repeat of round 4 item 1, itself a repeat of rounds 2 and 3)* On POSIX, publication removed the staging name unconditionally after the hard link, so an entry swapped in under that name could be deleted. The error cleanup in staging did the same.
+   - Publication no longer removes anything. The staging name is removed only by `_discard`, after checking that it still holds this download, and staging's own error path uses the same check.
+   - The remaining gap between that check and the removal is now stated in the threat model.
+   - Repeat rule (AGENTS.md section 4): the API changed so the mistake cannot be written. `_unlink`, the only helper that removed a name without an identity check, is gone, and the one remaining removal (`_discard`) takes the identity it must match. No `scripts/check.mjs` rule can tell a checked removal from an unchecked one reliably.
+   - Test: an entry put under the staging name right after publication survives the pull.
+2. *(medium)* The POSIX fallback without directory-relative links checked for the target and then renamed, which could replace an entry created in between. A POSIX system without those calls also reached the plain rename meant for Windows.
+   - Publication now has exactly two forms: a hard link relative to the folder's handle, or `rename` on Windows (which refuses an existing name). Without either, pull refuses before it downloads anything, and `_publish` refuses again if the capabilities are missing.
+   - Tests: no safe primitive is a refusal with nothing written or downloaded, and losing the primitive after staging still publishes nothing.
+3. *(medium)* The checkpoint order put the shard index before the single file. Transformers 4.57, loading from a snapshot folder, picks the single file first in each format: `model.safetensors`, its index, `pytorch_model.bin`, its index. A snapshot with a usable `model.safetensors` and a stale index got no key. The order now matches, and a stale index beside the chosen file is hashed as another input.
+   - Tests: a single file beside a stale index, in both formats, gets a key that follows the file; safetensors wins over a `.bin` index. The round 3 to 5 index tests now remove `model.safetensors` first, so they still test the index path.
+4. *(low)* The read-back opened a second folder handle, and the round-5 swap test could pass without the identity check. The read-back now opens the part through the download's own handle (`read_verified(..., anchor=...)`). New tests: a plain replacement folder holding an identical valid part fails the pull on every system, and a folder swapped before staging or before cleanup is left untouched.
+5. *(low)* The eval and the design said a failed download leaves nothing behind. That holds before publication. After publication a failed read-back leaves the entry, and the docs now say so. Test: both outcomes.
+6. *(low)* `fetch` could publish bytes without the safetensors and header checks if a caller left out the validator. It is now the private `_fetch`, and `pull_part` is documented as the checked entry point. Runtime loads refuse such bytes in any case.
+7. *(low)* The part-inspection test failed every `os.fstat`, so it could stop at the folder. It now fails only the part's descriptor and checks that it did.
+8. *(low)* The direct-mapper startup error printed the checkpoint path and the exception verbatim. Both are now escaped with `ascii()`. Test: a path with ESC, a line break and a bidi override prints as printable ASCII.
+
+### T1d review, round 7 (2026-12-01, Codex, read-only, of 42a35ab)
+
+Verdict: request changes. There were 2 medium and 3 low findings and no high one. Codex confirmed that both of Ruslan's rules hold on the production path and that the threat model's split is sound. Regression tests are in `runtime/tests/latent_hub/test_review7.py`. Every runtime test passes on Windows. Linux runs in CI; WSL could not start on this machine during this round.
+
+1. *(medium, repeat of round 5 item 3)* The build key could miss weights the loader resolves from elsewhere: an adapter whose `adapter_config.json` names a base model (PEFT), or a config with `transformers_weights`. A snapshot with either now has no key, so its routes are refused by name. Repeat rule: the API changed so a partial key cannot be produced. `_describe_folder` refuses any layout listed in `INDIRECT_FILES` or `INDIRECT_KEYS` rather than hashing what it can see, and a new indirect layout is one entry in those lists. No `scripts/check.mjs` rule can know which layouts transformers resolves. Test: both layouts give no key.
+2. *(medium, repeat of round 6 item 1)* Cleanup compared a stored device and inode after the staging file was closed, so on POSIX a replacement could reuse the inode and be deleted. On POSIX the staging file now stays open until cleanup has checked and removed it, so its inode cannot be reused meanwhile. On Windows it must be closed to be renamed; NTFS file IDs carry a sequence number that changes on reuse. The threat model says so. Repeat rule: no `scripts/check.mjs` rule can see a file's lifetime across calls; the fix is in the one place that stages and cleans up (`_stage` and `fetch`), and the test below fails if the file is closed early. Test: the staging file is open when cleanup checks it (POSIX), and closed before the rename (Windows).
+3. *(low)* A staging file whose `fstat` fails is left behind. That is the conservative choice and stays. The eval and the design now say that such a file, or one cleanup cannot remove, is left for the user to delete. Test: the pull fails, one `.fetch-` file remains and no part is published.
+4. *(low)* A failure inside `_publish` after the link or rename succeeded was reported as "it was not kept". It is now reported as moved into place but not checked, and the entry is left. Test: the first inspection of the target after publication fails.
+5. *(low)* Several round-6 tests did not tell the fix from the parent. Added: a replacement injected right after `os.link` (POSIX) or `os.rename` (Windows), a replacement during a staging failure (POSIX), a check that the read-back does not open the folder again (POSIX), and an escaping test that finds the escaped path in both places.
+
+### T1d review, round 8 (2026-12-01, Codex, read-only, of 3dcf2fa)
+
+Verdict: request changes. There were 2 medium and 4 low findings and no high one. Both of Ruslan's rules hold on the production path. Regression tests are in `runtime/tests/latent_hub/test_review8.py`. Every runtime test passes on Windows; Linux runs in CI.
+
+1. *(medium, repeat of round 7 item 1)* A config with `configuration_files` makes transformers pick a versioned config, whose shape or quantisation can differ from `config.json`'s, so the key could describe settings the loader does not use. `configuration_files` is now in `INDIRECT_KEYS`, so such a snapshot has no key. Repeat rule: the same API (round 7) takes the new layout as one more entry; no `scripts/check.mjs` rule can know transformers' resolution rules. Tests: each indirect layout alone gives no key, and a versioned config that disagrees gives no key.
+2. *(medium)* On POSIX publication links the staging file by name, so an entry swapped in at that name just before `os.link` (or before `rename` on Windows) is what gets published. The check right after publication sees a different file, reports it and leaves the entry, and every load refuses it, so the integrity of what loads holds. This residual race is now stated in the threat model, and a later pull reports the entry until the user removes it. Binding publication to the open descriptor would need `linkat` with `AT_EMPTY_PATH` or `/proc/self/fd`, which the standard library does not offer portably. Test: the swap fails the pull, leaves the entry, and `load_part` refuses it.
+3. *(low)* Cleanup trusted file identities on any file system. A staging file whose identity is unavailable (`st_ino` 0) is now never removed, and the threat model limits the reuse guarantee to file systems that report identities. Test: no identity means no removal.
+4. *(low)* On Windows a close that failed while flushing could skip cleanup and hide the first error. The close is now suppressed in cleanup, which always runs. Test: a failing download followed by a failing close keeps the first error and leaves no staging file.
+5. *(low)* The pull command's docstring said a file that fails is deleted. It now matches the eval.
+6. *(low)* Some round-7 tests did not tell the fix from the parent. Added: independent cases for each indirect layout, the staging file closed at the rename call (Windows), the descriptor still open when a staging failure cleans up (POSIX), and the platform outcome of a replacement right after publication.
+
+### T1d stop rule (from round 9; coordinator, 2026-12-01)
+
+T1d goes to Ruslan's own review whatever the rounds find, so from round 9 only these block:
+- any high finding;
+- a medium that weakens one of Ruslan's two rules (safetensors only; checksums only from the shipped registry), lets a wrong or tampered file load, or breaks the header or build-key check.
+
+Other mediums go to the Backlog card T1f, each with its example. T1e stays as it is. Lows go to T1f as well.
+
+**Refinement from round 12 (coordinator, 2026-12-01).** Rounds 9 to 11 kept finding races on the direct `LATENT_MAPPER` path while the file opens. From round 12:
+- **Not blocking:** a finding that needs another process, running as the same user, to change files while the load runs. It goes to T1f with its example input and a note that it is outside the refined threat model.
+- **Still blocking:** anything a static file layout or a malicious download can trigger alone.
+
+This narrows the threat model above, which so far claimed the integrity of what loads against anyone who can change the folder, including a program running as the user. Against a static layout and a malicious server or download the guarantee is unchanged. Against a concurrent same-user process, the defences already in place (rounds 4 to 11: one read of the checked bytes, identity checks, the anchored open on POSIX) stay, but a race they miss is not a blocker. Ruslan confirms or rejects this narrowing in his review.
+
+Findings per round (high / medium / low):
+
+| Round | Reviewer | Commit | High | Medium | Low |
+|---|---|---|---|---|---|
+| 1 | Claude subagent | aa27ea9 | 0 | 0 | 8 |
+| 2 | Codex | 925bfbc | 0 | 7 | 4 |
+| 3 | Codex | ac217f8 | 0 | 5 | 6 |
+| 4 | Codex | 9a73429 | 0 | 4 | 7 |
+| 5 | Codex | e56d262 | 0 | 3 | 4 |
+| 6 | Codex | 38b558f | 0 | 3 | 5 |
+| 7 | Codex | 42a35ab | 0 | 2 | 3 |
+| 8 | Codex | 3dcf2fa | 0 | 2 | 4 |
+| 9 | Codex | a601074 | 0 | 2 (both block, fixed) | 3 |
+| 10 | Codex | 958b226 | 0 | 3 (2 block, fixed; 1 to T1f) | 2 (1 to T1f) |
+| 11 | Codex | 00ee55a | 0 | 2 (both block, fixed) | 3 (2 to T1f) |
+| 12 | Codex | fd0427e | 0 | 3 (all static, block, fixed) | 2 (1 to T1f) |
+| 13 | Codex | e077bc1 | 0 | 3 (all static, block, fixed) | 1 (fixed) |
+| 14 | Codex | 2674532 | 0 | 4 (3 block, fixed; 1 to T1f) | 4 (1 to T1f) |
+| 15 | Codex | 3dea8ff | 0 | 1 (to T1e; Ruslan to confirm) | 4 (to T1f) |
+
+### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
+
+Verdict: request changes. There were 2 medium and 3 low findings and no high one. Both mediums block under the stop rule, and both are fixed. Regression tests are in `runtime/tests/latent_hub/test_review9.py`. Every runtime test passes on Windows; Linux runs in CI.
+
+1. *(medium, blocks: breaks the build-key check; repeat of round 8 item 1)* The checkpoint was chosen by exact name, but transformers probes the canonical paths, which a case-insensitive volume (Windows) resolves to a name in another case. A snapshot with `MODEL.SAFETENSORS.INDEX.JSON` and `pytorch_model.bin` was keyed as a `.bin` build while the loader would pick the index and its (possibly nested) shards. A snapshot holding any checkpoint name in another case now has no key. Repeat rule: the API refuses what it cannot mirror (as in rounds 7 and 8), in the one function that picks the checkpoint; no `scripts/check.mjs` rule can see file-system case behaviour. Test: two aliases each give no key.
+2. *(medium, blocks: bypasses both rules)* `LATENT_MAPPER` pointed into the `LATENT_HUB` folder would have passed a library file to `torch.load`, without the shipped digest or the safetensors header check. The direct-mapper startup now refuses a checkpoint that resolves inside the library folder (links, `..` and case followed) before anything reads it. Test: four spellings of a path inside the folder are refused with `torch.load` never called; a path elsewhere is read.
+3. *(low)* The round-8 zero-identity test passed with the guard removed. It now gives both observations of the staging file no identity, fails early, and checks that nothing named `.fetch-` is unlinked.
+4. *(low)* The threat model said every load refuses an entry swapped in before publication. A load verifies such an entry independently against the manifest and header: a tampered one is refused, and a byte-identical one is accepted. The wording now says so.
+5. *(low)* With no manifest shipped, `LATENT_HUB` without `LATENT_HUB_MODELS` gave the model-list error first. The manifest is now checked first, as the eval says. Test: the fixed sentence comes first.
+
+### T1d review, round 10 (2026-12-01, Codex, read-only, of 958b226)
+
+Verdict: request changes. There were 3 medium and 2 low findings and no high one. Two mediums block under the stop rule, and both are fixed. The third medium and one low go to the Backlog card T1f; the other low is fixed. Regression tests are in `runtime/tests/latent_hub/test_review10.py`. Every runtime test passes on Windows; Linux runs in CI, and the link test runs there (this Windows account cannot make symbolic links).
+
+1. *(medium, blocks: bypasses both rules; repeat of round 9 item 2)* The library check folded `..` with `abspath` before following links, then `torch.load` opened the original spelling. On POSIX, `link/../mapper.pt` with `link` pointing to `lib/sub` was checked outside the library and opened inside it. The path is now resolved with `realpath` alone, which follows each link before the `..` after it, and the folder is also matched by identity (so case and short names cannot hide it). Repeat rule: the API changed so the mistake cannot be written. `read_checkpoint` is the only reader of the direct checkpoint: it checks, opens the resolved path once and returns bytes, and nothing else gets the path. No `scripts/check.mjs` rule can tell a checked path from an unchecked one. Test: a link into the library followed by `..` is refused with nothing read (POSIX, in CI).
+2. *(medium, blocks: bypasses both rules; repeat of round 9 item 2)* The checkpoint was checked once and opened twice: by `torch.load` at startup, and again by `TransferPair` after the models loaded. Now `read_checkpoint` reads it once from the resolved path (`O_NOFOLLOW` where the OS has it), checks again after the read that the path still resolves to the same place outside the library, `torch.load` parses those bytes, and `TransferPair` receives the loaded state instead of the path. Tests: the pair gets the state and `torch.load` gets bytes, not a path; a path that resolves into the library after the read is refused.
+3. *(medium, does not block: no owner rule, load or check is weakened)* On a file system that reports no file identity (`st_ino` 0), the identity comparisons in reads and publication can treat two different objects as the same. Differing bytes still fail SHA-256, so only folder and entry binding is weakened. To T1f.
+4. *(low)* Windows `lstat` resolves some reparse tags (provider placeholders) before `_linked` sees them; the eval's "any reparse point" is stronger than the code guarantees. To T1f.
+5. *(low)* The missing-manifest test checked only a prefix. It now points the shipped path at a missing file and checks the whole sentence. Test: the fixed sentence with its prefix.
+
+### T1d review, round 11 (2026-12-01, Codex, read-only, of 00ee55a)
+
+Verdict: request changes. There were 2 medium and 3 low findings and no high one. Both mediums block under the stop rule, and both are fixed. One low is fixed in the eval text, and two go to T1f. Regression tests are in `runtime/tests/latent_hub/test_review11.py`. Every runtime test passes on Windows; the POSIX tests run in CI (WSL could not start on this machine). CI on 00ee55a also showed that the round-10 link test does not apply on Windows, where `..` is folded before a link is followed, so the path never reaches the library; it is now skipped there.
+
+1. *(medium, blocks: bypasses both rules; repeat of round 10 items 1 and 2)* `read_checkpoint` checked the path before and after reading, but a change that lasted only while the file was opened could hand it a library file with both checks passing. On POSIX the checkpoint is now opened one component at a time, each relative to the folder before it with `O_NOFOLLOW`, and each folder on the way is compared with the library folder by identity, so what is checked is what is opened. Where the OS has no such calls (Windows), `LATENT_MAPPER` and `LATENT_HUB` set together are refused before anything is read. Repeat rule: the API changed (rounds 10 and 11) so the only way to the direct checkpoint's bytes is `read_checkpoint`, which can no longer look a path up twice; no `scripts/check.mjs` rule can see path lookups across calls. Tests: a link on the way that both path observations miss is never followed; the library folder on the way is refused by identity; every component after the root is opened relative and without following links (all POSIX); both settings together are refused on Windows.
+2. *(medium, blocks: bypasses both rules)* A checkpoint outside the library could have a second hard link inside it. With `LATENT_HUB` set, a checkpoint with more than one link is now refused. Tests: an outside checkpoint with a library alias is refused (POSIX); without a library, a hard-linked checkpoint still loads.
+3. *(low)* Pull follows https redirects, so the server can make it request another https address. The eval now says so: the response is still only candidate bytes for that part, checked against the shipped manifest and the header, and never a checksum. A test of a redirect goes to T1f.
+4. *(low)* The read-once test used a fake `TransferPair`, so reverting only the constructor change would pass it. To T1f (a torch-gated test of the real constructor with model loading stubbed).
+5. *(low)* The missing-manifest test takes its expected sentence from the code. To T1f (an independent expected string at both the startup and pull boundaries).
+
+### T1d review, round 12 (2026-12-01, Codex, read-only, of fd0427e; first round under the refined stop rule)
+
+Verdict: request changes. There were 3 medium and 2 low findings and no high one. None of the three mediums needs a concurrent process: each comes from a static layout or a malicious file, so all three block under the refined rule, and all three are fixed. One low is fixed and one goes to T1f. Regression tests are in `runtime/tests/latent_hub/test_review12.py`. Every runtime test passes on Windows; CI on fc61a32 was green for the runtime on Ubuntu and Windows, so the round-11 POSIX tests pass there.
+
+1. *(medium, blocks: static layout; bypasses both rules; repeat of rounds 9 to 11, path resolution)* The store reads `LATENT_HUB` with `abspath` (folding `..` first), while the direct guard resolved it with `realpath`. With `LATENT_HUB=/work/link/../lib` and `link` pointing elsewhere, the guard compared against another folder, and a single-link checkpoint in the real library reached `torch.load`. The guard now reads the setting exactly as the store does (`_library`), so both look at the one folder the hub loads from. Repeat rule: the API changed: `_library` is the only way the direct guard reads the setting, and it is documented as the store's reading; no `scripts/check.mjs` rule can tell two path readings apart. Test: a static link and `..` in the library setting, with `torch.load` never reached (POSIX, in CI).
+2. *(medium, blocks: static layout; breaks the build-key check; repeat of rounds 7 to 9, inputs the loader reads)* `tokenizer_config.json` can name a `tokenizer_file` (or another `*_file`) outside the snapshot, and transformers opens it, so two layouts with the same snapshot bytes could tokenize differently under one key. A snapshot whose tokenizer config names a file that is not one of its own top-level files now has no key. Repeat rule: the same refuse-what-cannot-be-mirrored API as rounds 7 to 9. Tests: an absolute path, `..`, a missing name and a non-string give no key; `null` and a top-level name keep it; `vocab_file` is checked too.
+3. *(medium, blocks: malicious file; weakens the safetensors rule and the header check)* Python's JSON decoder accepts an escaped lone surrogate, which the reference safetensors decoder refuses. The header and the config inside it must now be valid Unicode throughout (`strict_text`). Tests: surrogates in the config, anywhere in the header, and a manifest-matching part refused before publication and at load.
+4. *(low)* A server that sends a byte just before each socket timeout can keep a pull waiting; the size and digest checks still refuse other bytes. To T1f (a whole-download deadline).
+5. *(low)* The Windows test of both settings together did not prove the refusal comes before reading. It now checks that the checkpoint is never opened.
+
+### T1d review, round 13 (2026-12-01, Codex, read-only, of e077bc1)
+
+Verdict: request changes. There were 3 medium and 1 low finding and no high one. All three mediums come from a static layout, so they block under the refined rule, and all three are fixed; the low is fixed too. Codex found no path from a malicious download alone to an accepted mapper with another digest, and no route through the hub to `torch.load`. Regression tests are in `runtime/tests/latent_hub/test_review13.py`. Every runtime test passes on Windows; CI on e077bc1 was green for the runtime on Ubuntu and Windows, so the round-12 POSIX test passes there.
+
+1. *(medium, blocks: static layout; breaks the build-key check; repeat of round 12 item 2)* Round 12 accepted `"tokenizer_file": "tokenizer.json"` because that name is in the snapshot, but transformers opens the setting as given, relative to the process's working folder. Any explicit, non-null file setting in `tokenizer_config.json` now gives no key.
+2. *(medium, blocks: static layout; breaks the build-key check; repeat of round 9 item 1)* `TOKENIZER_CONFIG.JSON` was hashed but not checked, while a case-insensitive volume opens it as `tokenizer_config.json`. The case-alias refusal now covers every name the loader opens by its canonical spelling (`LOADER_NAMES`: checkpoints, configs, chat templates and tokenizer files), not only checkpoints.
+3. *(medium, blocks: static layout; breaks the build-key check)* `fast_tokenizer_files` can select a nested tokenizer file the key never hashes. Settings ending in `_files` are refused like those ending in `_file`.
+4. *(low)* `LATENT_MAPPER=/` raised `IndexError`. The root folder is now refused as not a checkpoint file.
+
+Repeat rule (items 1 and 2): the API refuses what it cannot mirror, in one place each (`_tokenizer_files_inside` and the `LOADER_NAMES` check in `_split`), as in rounds 7 to 12, and a new loader input is one entry there. No `scripts/check.mjs` rule can know which files transformers opens. Tests: each explicit file setting (relative name, nested `fast_tokenizer_files`, an empty list, `vocab_file`) gives no key, null settings keep it, case aliases of three loader files give no key, and `/` is a clean refusal (POSIX).
+
+### T1d review, round 14 (2026-12-01, Codex, read-only, of 2674532)
+
+Verdict: request changes. There were 4 medium and 4 low findings and no high one. Three mediums come from a static layout or a static part and block; all three are fixed. The fourth medium is availability only and goes to T1f. Three lows are fixed and one goes to T1f. Codex again found no way for a malicious download alone to change the expected digest or reach `torch.load`. Regression tests are in `runtime/tests/latent_hub/test_review14.py` and the rewritten `test_review11.py`. Every runtime test passes on Windows; CI on 2674532 was green for the runtime on Ubuntu and Windows.
+
+1. *(medium, blocks: static layout; breaks the build-key check; repeat of round 13, inputs the loader reads)* transformers 4.57 reads `additional_chat_templates/*.jinja` from the snapshot, which the top-level key never hashed. A snapshot with that folder (in any case) now has no key (`NESTED_INPUTS`). Test: a nested default template, in two spellings.
+2. *(medium, blocks: static layout; bypasses both rules; repeat of rounds 9 to 12, direct checkpoint separation)* A Linux bind mount can make a library file appear outside the library with one link, so the anchored walk and the hard-link check both pass. Rounds 9 to 14 each found a new way for a library file to pose as the direct checkpoint (links, `..`, case, races, hard links, mounts). `LATENT_MAPPER` and `LATENT_HUB` set together are now refused on every system before the checkpoint is opened, as Windows already did, and the anchored-open code is removed. A path that points into the library keeps its own message. Repeat rule: the API changed so the case cannot arise: with a library configured there is no direct checkpoint to separate. Tests: both settings together are refused before anything is opened, including for an outside checkpoint with a library alias; without a library a checkpoint still loads.
+3. *(medium, blocks: static part; weakens rule 1 and the header check)* Python reads `-0` as the integer 0, while the reference safetensors decoder refuses it for offsets and dimensions. The outer header now admits only unsigned integers: signed, fractional and exponent forms are refused. Tests: `-0`, `1.0`, `0e0` and `1E0` refused; a manifest-matching part with `-0` refused before publication and at load.
+4. *(medium, does not block: availability only)* A part is read whole (up to the manifest's 1 GiB) before parsing; on a small host `MemoryError` aborts startup instead of refusing the route. To T1f.
+5. *(low)* `fast_tokenizer_files: null` kept a key, but transformers iterates the field when present. Any `*_files` field now gives no key, null or not. Test.
+6. *(low)* The round-13 `vocab_file` case passed against the parent, because the fixture had no `vocab.json`. The new test adds it and checks the baseline keeps its key first.
+7. *(low)* A refusal for a bad or missing part named the library and the part file but not the two models. It now names `sender -> receiver`. Test.
+8. *(low)* A staging file whose identity cannot be checked is left behind without telling the user what to remove. To T1f.
+
+### T1d review, round 15 (2026-12-01, Codex, read-only, of 3dea8ff; the last round, on the final code)
+
+Verdict: request changes, for 1 medium; 4 low findings; no high one. Codex checked every round-14 fix against its parent, found no way for a malicious download alone to choose the expected digest or reach `torch.load`, and agreed with the refined threat model. CI on 3dea8ff is green for the runtime on Ubuntu and Windows. No code changed after this round; the edits after it only record the outcome and the follow-up cards.
+
+1. *(medium; static snapshot; breaks the build-key guarantee; moved to T1e, not fixed here)* A checkpoint that omits a learned parameter (for example `k_proj.weight`) gets a stable key, but transformers initialises the missing parameter at load time, so two loads under one key can give different caches. No key computed from file bytes can see this: it shows only when the model is loaded, in transformers' `missing_keys`. T1d loads no model and serves no route (a verified route answers 501 until T1b's runner exists), so nothing can run under such a key in T1d. The requirement is now on T1e: the runner loads with loading information and refuses, before serving, any model with missing or unexpected parameters (tied weights allowed), with a test on a tiny incomplete checkpoint. **This is a judgement call for Ruslan's review**: whether the build-key guarantee may rely on the runner's strict load, as recorded here, or must block T1d.
+2. *(low)* E2's hostile-server fixture differs in size, so it stops at the size check before SHA-256. To T1f.
+3. *(low)* With both settings set, a runtime without torch can fail on an optional import before printing the refusal (nothing is opened). To T1f.
+4. *(low)* A second pull prints the same line for a part already present as for a new download. To T1f.
+5. *(low)* On POSIX, `abspath` folds `..` in the library setting before a link is followed, so pull can use another folder than the path traverses to. To T1f.
+
+## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
+
+Card D4b. The D4 scorer (`demo/roaster.mjs`) reads a generated page as text. D4's Codex review round 12 left three findings open under the stop rule (see "Stop rule" in the D4 section): four synthetic pages the scorer misreads. None occurs in the 25 saved sites. Rounds 3 to 11 found more of the same kind and fixed them all in D4.
+
+### D4b: what is tested and the expected result
+
+Each case is a synthetic page, made up for this eval. Tests are in `tests/roaster-d4b.test.mjs`. Each item's fix cases fail on `main` and pass after the fix. The cases next to them, which must keep their reading, pass on both.
+
+1. **A bracketed fee.** "Bean Club: $5 (one-time signup fee), then $18 per month." meets "Bean Club, $18 a month". On `main` it fails: the bracket keeps "one-time" from being read as the $5's own words, so the words land on the $18. Still failing after the fix: "$18 (one-time signup fee)", where the bracket follows the $18 itself.
+2. **A dash that starts a note.** "We close at 3pm — last orders at 2:45." meets "Closes at 15:00". On `main` it fails: any dash after the time reads as the start of a range. After the fix, a dash after the time is still a range start, as before, with one exception. It reads as a note when the words just before the time say it is a closing time ("close at 3pm", "closes at 3pm", "closing at 3pm") and what follows the dash is plainly a note. A range before the time does not count ("7am–3pm — closed Tuesdays" reads as on `main`), because a side event's range looks the same ("Happy hours 3pm–5pm — espresso half price"). A note is a word that cannot end a range ("— last orders", "— closed Tuesdays", "— kitchen shuts at 2:30") or a number that is a count ("— 15 minutes earlier", "- 2 for 1", "- 10% off"). Day names, months, spelled hours and end words ("– late", "– Fri 9", "– half past nine", "– until …") keep the range reading. So do times. "3pm – 9pm", "Hours: 3pm - evenings 9pm" and "7am–11am — 3pm–9pm" still do not close at 3pm.
+3. **Another day's closure before Tuesday's hours.** "Closed Monday, Tuesday 7am–3pm." does not meet "Closed on Tuesdays". On `main` it passes. After the fix, Tuesday is open when another day's closure and a comma or semicolon come before it and Tuesday has its own opening hours. Opening hours means one of: a range that starts at a time of day ("7am–3pm", "noon–3", "from 8am to 3pm"), "open(s)", or a day range with a time ("Tuesday–Friday 7am–3pm"). The hours must end the clause, or be followed by a comma and another day with hours of its own ("…, Wednesday 8am–2pm"). Any other words after them keep `main`'s reading, and so does a semicolon. Still closed: "Closed Monday, Tuesday" with nothing after it (a list of closed days); a date ("Tuesday 15 March", "Tuesday 15-16 March", "Tuesday 15.03"); a single time ("from 8am for a private event"); "Closed Tuesday 7am–3pm for a private event", where no other day comes first; and "Closed Monday and Tuesday 7am–3pm", where "and" may share "Closed" with the hours.
+4. **"Tuesday, closed."** meets "Closed on Tuesdays". On `main` it fails, because a comma between the day and "closed" was always rejected. That rule exists for "Tuesday 7am–3pm, closed Monday". After the fix, the comma is accepted when three things hold. Only day names, "and" and "&" stand between Tuesday and the comma. No "open" comes earlier in the clause. And "closed" ends the clause, alone or followed by a bracket or a spaced-dash note that has no digits and no exception word. The exception words are "except", "but", "open", "from", "until" and "only"; a time of day ("noon", "morning", "evening"); and "reopen", "resume" or "back" unless another day follows. So "(private evening event)" keeps `main`'s reading, while "Monday and Tuesday, closed.", "Hours: Tuesday, closed" and "Tuesday, closed (private event)" count. These do not: "Tuesday 7am–3pm, closed Monday", "Tuesday, Monday closed", "Open Wednesday and Tuesday, closed", "Tuesday, closed on holidays", "Tuesday, closed, except 8am to noon" and "Tuesday; closed".
+5. **Saved sites.** All 25 saved sites (the 23 in the D4 round tables and the 2 single-run checks, kept outside Git) rescore with the same requirement counts, misses, stale items, ruled-out items and mentions as before the change. Only these aggregate results are committed, no page text.
+6. **Size.** `demo/roaster.mjs` was 458 lines, over the 400-line budget that H18 is adding. Its page-reading half moves, unchanged, to `demo/page-text.mjs`, and `roaster.mjs` re-exports what it used to export. The 25 sites rescore byte-identical after the move alone.
+
+Clarifications:
+- Q: Should D4b build the lasting fix the card mentions, scoring the rendered page in a headless browser? → A: No (recommended; owner away). It needs Playwright at run time inside the demo, which is a new runtime dependency and needs an ADR. The cases here are fixed in the text heuristics, the same way as in rounds 3 to 11. The rendered-page scorer stays a separate idea for the board.
+- Q: Do findings from D4b's own review follow the D4 stop rule? → A: At first no (recommended): every high or medium finding was fixed with a regression test, per AGENTS.md section 4. From round 5, yes, as agreed with the coordinating session (see the stop rule under "D4b: independent review").
+- Q: Should "Closed Monday, Tuesday" (no times) count as a Tuesday closure? → A: Yes (recommended). Read as a list, it closes both days.
+
+### D4b: results (2026-12-01)
+
+- The four round-12 cases (items 1 to 4) are met. The first four test groups failed on `origin/main` before the fix, and each review round's cases failed on the commit before that round's fix. After the design change, `tests/roaster-d4b.test.mjs` is arranged by eval item: each group checks the item's cases and the inputs that must keep `main`'s reading.
+- **Saved sites (item 5).** All 25 saved sites rescore byte-identical (requirement counts, misses, stale, ruled-out and mentions) against the scores from `main`: after the move alone, and again after every fix commit. Total requirements met: 301 across the 25 sites, unchanged. Codex round 4 also rescored the 25 sites on its own and got the same result.
+- **Size (item 6).** `demo/roaster.mjs` is 385 lines (it was 458). `demo/page-text.mjs` is 134. The moved code matches `main` apart from three added `export` keywords; Sonnet round 2 and Codex rounds 3 to 5 confirmed this.
+
+### D4b: independent review
+
+Codex hit its usage limit on 2026-11-30, so rounds 1 and 2 were run by a Sonnet subagent. That is a different model from the implementer (Claude Opus). Rounds 3 to 5 were run by Codex. Each round got the eval, the diff and the PR walkthrough, and each reviewed both the spec and the code.
+
+- **Round 1 (Sonnet, of bf825ab).** Two medium findings, both regressions. (1) "Open Wednesday and Tuesday, Monday closed" read as a Tuesday closure. (2) A dash before "midnight", "late" or "close" read as a note. Four lows: "Tuesday noon–3" was not Tuesday's own hours; "Closed Tuesday 24 December" and "Closed Tuesday 7am–3pm for a private event" read as open; "Tuesday, closed on holidays" counted; "Tuesday, Monday closed" counted. All six were fixed with tests in 335e3ed.
+- **Round 2 (Sonnet, of 335e3ed).** Two medium findings. (1) A regression: odd range separators ("3pm -- 6pm", "3pm - six") read as notes. (2) Range words had no word boundary, so "— closed Tuesdays" and "— Saturdays until 4" read as ranges. Lows: digits that are not times ("- 15 minutes", "- 10% off"); bare hours, "opens", day ranges; the clause guard was untested and stricter than the spec; brackets and dashes after "closed". All were fixed with tests in 8a835fb, and eval items 2 to 4 were reworded to the rules as built. Not fixed: "– lunch", "– the end of service" (Low), and "$5 (one-time fee, then $18 per month)", where the $18 sits inside the bracket (Optional). Both went to D4c.
+- **Round 3 (Codex, of e9184c9).** Seven medium findings and one low. Regressions: "$5 (intro fee) one-time $18" counted as monthly; "- Fri. 9pm" and "- Saturday at 9pm" were not range ends; "March 15 - 3pm - 9pm" ended a range at the date; "Tuesday 15.03" read as a time; "Open Wed., Tuesday, closed" lost its "open". Other medium findings: an amount inside a fee bracket; notes that start with a number ("- 2 free samples"); "closed [staff training]". The low was three branches without direct assertions. All were fixed with tests in 257dd7d.
+- **Round 4 (Codex, of d0328b3).** Eight medium findings and two lows. Regressions: an ISO date before "- 3pm - 9pm"; "Tuesday 15-16 March"; "- [9pm]"; "Open Wed. and Tuesday, closed". Other findings fixed: a full stop inside a fee bracket; "- until further notice"; "Closed Monday and Tuesday 7am-3pm"; "Tuesday; closed" (the eval allows a comma only). All were fixed with tests in f7b4849. Not fixed (not regressions, went to D4c): a day list longer than the 20-character window before "closed", and "closed&mdash;reopen" with no spaces.
+- **Stop rule (agreed with the coordinating session, 2026-12-01).** Rounds 1 to 4 found 2, 2, 7 and 8 medium cases. Every round built new synthetic inputs of the same kind, as D4's rounds 3 to 12 did, and none changed a saved-site score. So from round 5, the same rule as D4 applies. A finding blocks the merge only if it (a) is a regression against the `origin/main` scorer, (b) breaks an existing test, or (c) changes a saved-site score. Other edge cases go to Backlog card D4c. This replaces the second clarification above, which said D4b's review would not use a stop rule.
+- **Round 5 (Codex, of f7b4849).** It labelled each finding as a regression or not. Two regressions, both fixed with tests: "Hours: 7am–11am — 3pm–9pm" read 3pm as a closing time; "Tuesday 15–16 of March" read as Tuesday's hours. Five findings were not regressions and went to D4c under the stop rule: nested brackets in a fee; "Friday 7am – Saturday 3pm — Sunday …"; "— late orders at the side window"; a three-day list before "closed"; "closed—staff training" with no spaces.
+- **Round 6 (Codex, of 996055b).** Five medium regressions against `main`. (1) Split shifts: "7am-11am - 3pm -- 9pm", "… 3pm to 9pm", "… 3pm - [9pm]" and "… 3pm - Sat 2am" read 3pm as a closing time. (2) Range ends: "3pm - 21.00", "3pm - 9 p.m", "3pm - Fri 9" and "3pm - 9 at night" read as notes; this also hit the stale 17:00 check. (3) Dates: "Tuesday 15-16th of March", "15-16 (March)" and "15-16/03" read as Tuesday's hours. (4) "Closed Monday and Tuesday from 8am for a private event" read as open. (5) "Tuesday, closed, except 8am to noon" read as a closure. Three lows were not regressions and went to D4c.
+- **Design change after round 6.** Each round fixed the last round's inputs and loosened something else, so the last fix changes the approach instead. Each check now keeps `main`'s reading and changes it only on narrow patterns, the ones items 2 to 4 now describe. A dash is a note only when the lead already makes the time a closing time. Tuesday's own hours must be a range starting at a time of day. After "closed", only an end of clause, a bracket or a spaced dash may follow. The rules for "until", bare hours, an end-of-range override and the "and" join are gone. Their inputs read as they do on `main`, and the ones that are still wrong are on D4c. All five round 6 regressions are tests, as are the inputs from earlier rounds that are still met. `tests/roaster-d4b.test.mjs` is now arranged by eval item.
+- **Differential sweep (implementer, after the design change).** 2,672 generated inputs were scored by `main` and by this branch: closing-time leads, dashes and note words; "Closed Monday, Tuesday …" with 27 kinds of follow-on; and "Tuesday, closed" with 7 leads and 17 endings. 684 differ, and all 684 were read by hand. Closing time (513): every one is a time after "7am – " or "close at", now read as the closing time it is. Tuesday (171): 144 are "Tuesday, closed" forms, now closures. 27 are "Closed Monday, / ; Tuesday" with opening hours, now open. One kind first looked ambiguous: "Closed Monday and Tuesday 7am–3pm" may mean a closure during those hours. The "and" join was removed, so those inputs read as on `main`. No difference was a regression.
+- **Round 7 (Codex, of 9f4a502).** Three medium regressions, all fixed with tests. (1) "Hours: 7am-11am - 3pm - sundown" (and "- after dark") read 3pm as a closing time, which also hit the stale 17:00 check. A time right after another range's end no longer counts as a closing lead, and "sundown" and "after" are range words. (2) "Closed Monday, and Tuesday 7am-3pm for staff training" and "Closed Monday, Tuesday 7am-3pm (closed for staff training)" read Tuesday as open. Tuesday's own hours now count only in a plain comma list with no "and", and only when the rest of the clause does not say "closed". (3) "Tuesday, closed ( except 8am to noon)", "(reopens at noon)" and "(staff training) but open from noon" counted as closures. Any "except", "but", "open(s)", "from", "until" or "reopens at" later in the clause now blocks the closure. One low was not a regression and went to D4c: "Closed Monday, Tuesday through Wednesday from 8am to 3pm". After the fixes, the sweep gives the same 684 differences as before.
+- **Round 8 (Codex, of 2ddffc6).** Four medium regressions, all fixed with tests. Codex also rescored the 25 saved sites on its own: identical, 301 requirements met in each version. (1) "Hours: 7am to 11am - 3pm - closing at 9pm" (and "until"): a range that ends with "to" or "until" now counts as ending at its time. (2) "Closed Tuesday, Tuesday 7am-3pm for staff training": the list must name Tuesday only once. (3) "Closed Monday, Tuesday 7am-3pm (no service)" and "(not open to the public)": "no", "not" or "n't" later in the clause now keeps the closure. (4) "Open Weds. and Tuesday, closed": "Weds." no longer ends the clause. Two lows were not regressions and went to D4c: "Closed Monday and Friday, Tuesday from 8am to 3pm", and "Tuesday, closed (staff arriving from out of town)". The sweep is unchanged.
+- **Round 9 (Codex, of 3097f0f).** Five medium regressions. (1) "Hours: 7am-11:30am - 3pm - closing at 9pm": the closing-lead check matched "30am" inside "11:30am". (2) and (3) "Closed Monday, Tuesday 7 a.m. to 3 p.m. (closed for staff training)" and "… 7am-3pm (staff training only; customers turned away)": the blocklist of closure words missed both. (4) "Open from 8 a.m. Tuesday, closed.": "a.m." ended the clause. (5) "Tuesday, closed... except from 8am to noon." and "Tuesday, closed (8am-12pm only).": the exception check missed both. All five are fixed with tests. The two Tuesday exceptions changed from blocklists to allowlists, so a phrase nobody listed keeps `main`'s reading. Tuesday's own hours count only when they end the clause or lead into another day's. After "Tuesday, closed", only an end of clause, a bracket with no digits, or a spaced-dash note with no digits may follow, and neither may hold an exception word. One low was not a regression and went to D4c: "Hours: 7am until 3pm - last orders at 2:45". After the fixes, the sweep has 678 differences from `main`. Six "Closed Monday, Tuesday 9am-noon only" and "… open late" inputs now read as on `main`. The rest are as before: 513 closing times, 144 "Tuesday, closed" closures and 21 open Tuesdays.
+- **Round 10 (Codex, of 787ab32).** Six medium regressions, all fixed with tests. Codex rescored the 25 saved sites again: byte-identical, 301 requirements met. (1) "Bean Club: $5 (deposit. Monthly membership price: ) $18.": a bracket that holds monthly wording is now left in place. (2) "Hours: 7am to about 11am - 3pm - …": an approximating word ("about", "around", "roughly") may stand between "to" and the first range's end. (3) "Closed Monday, Tuesday 7am-3pm, Wednesday all day for staff training": the next day must have hours of its own. (4) "Closed Monday, Tuesday 7am-3pm; both days for maintenance": a semicolon no longer ends the hours' clause. (5) "Open Wednesday at 8 am. and Tuesday, closed": "am." no longer ends the clause. (6) "Tuesday, closed (service resumes at noon)": a note that reopens, resumes or comes back (unless it names another day), or that names a time of day, limits the closure. A low about the eval's wording is fixed: only each item's fix cases fail on `main`, and the cases next to them pass on both. The sweep is unchanged at 678.
+- **Convergence rule (agreed with the coordinating session, 2026-12-01, after round 10).** Rounds 6 to 10 kept finding 3 to 6 regressions each, and some inputs were contrived ("$5 (deposit. Monthly membership price: ) $18"). After round 11, a finding blocks the merge only if (a) a second reviewer who is not Codex judges it plausible on a real café page that a builder agent wrote, or (b) it changes a saved-site score or breaks a test. Everything else goes to D4c with its example input. Medium findings per round so far: 2, 2, 7, 8, 7 (2 were regressions), 5, 3, 4, 5 and 6 in rounds 1 to 10. Every regression among them was fixed with a test.
+- **Round 11 (Sonnet, of cb85921; Codex had hit its usage limit).** One regression, judged plausible: "Open 7am–3pm daily. Happy hour 3pm–5pm — espresso half price." raised the stale 17:00 check, because "3pm–" read as a closing lead. Fixed with tests: a range is a closing lead only in a sentence about opening hours ("open", "opening", "hours"). Two wording lows were fixed in items 3 and 4 below the eval: the exception list after "closed" is wider than the six words named there, and Tuesday's hours may lead only into another day that has hours, after a comma. One low went to D4c: month prefixes in the range words make "— market day", "— decaf" and "— mayo" read as range ends. Sonnet's own sweeps covered 45,360 closing-time inputs, 16,716 Tuesday inputs and 17,856 Bean Club inputs, old against new. Every difference ran in the intended direction, except finding 1. Its 27 mutants of `roaster.mjs` were all killed by the two test files.
+- **Round 12 (Sonnet, of 36ab097; a fresh reviewer).** One regression, judged plausible by that reviewer, who is not Codex, under the convergence rule. Round 11's fix was incomplete: "Happy hours 3pm–5pm — espresso half price", "Open mic Tuesdays 3pm–5pm — sign up", "Open house 1pm to 3pm — free samples" and "Open daily 7am–3pm, with happy hour 3pm–5pm — …" still read a side event's range end as a closing time. The "hours" sentence test matched them too. Fixed by removing the range branch: only "close at", "closes at" or "closing at" right before the time allows the note reading. Inputs that only a range used to cover ("Open 7am–3pm - kitchen shuts at 2:30", "Hours: Mon–Fri 7am–3pm — closed Tuesday") read as on `main` again and are on D4c. All 15 round 12 inputs are tests. Round 12 also showed that round 11's "every difference in the intended direction" claim was wrong for these shapes. Two nits: round 12 found no Bean Club or Tuesday regression, and the doubled sentence in item 4 is fixed. After the fix, the sweep has 336 differences from `main`: 171 closing times, all after "close at", 144 "Tuesday, closed" closures and 21 open Tuesdays. All 336 are intended.
+- **Round 13 (Sonnet, of 0324df3; a fresh reviewer).** No blocking finding: nothing was both a regression and plausible, and nothing changed a test or a saved-site score. It scored about 280 hand-written café inputs with both versions. Every difference ran in the intended direction: Bean Club 43, closing time 49 (including the stale 17:00 check), Tuesday 90. Two lows. (1) "We close at 3pm – til 9 on Fridays" reads 3pm as a closing time. Contrived, and not a regression against a correct `main` answer, so it went to D4c. (2) A test gap: nothing caught the "Tuesday named once" check. Fixed with tests "Closed Tuesday, Tuesday 7am–3pm." and "Closed Tuesdays, Tuesday 7am–3pm", which now catch that mutant. Three FYIs: "Kitchen closes at 3pm — bar until 5pm" reads as the café's closing time, as the same line without the dash already does on `main`; two stale 17:00 hits that `main` missed are correct; "evening" is singular in the range words.
+
+Repeats (AGENTS.md section 4, step 5): the findings repeat one pattern, a text heuristic misreading a synthetic page. D4's record already explains why no `scripts/check.mjs` rule can catch that: the mistake is in what a regular expression means, not in how the code is written. The API change that would prevent it is the rendered-page scorer from the first clarification, which needs a runtime dependency and an ADR. It is noted on D4c.
+
+**Outcome.** The last round, 13, reviewed 0324df3 under the convergence rule and found no blocking finding. The only change after it adds the two tests for its low finding 2; no scorer code changed. Rounds and medium findings: 1 to 10 as counted above, then 1 (round 11), 1 (round 12) and 0 (round 13). The two Sonnet rounds 1 and 2, and the Sonnet rounds 11 to 13 run while Codex was at its usage limit, were each a fresh agent given the eval, the diff and the review entry.
+
+## H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
+
+Why: H20 split large source files and left one-line re-exports so callers and open branches kept working. H21 removes them once nothing needs them, so each name has one home.
+
+What H20 left (from the H20 session, checked on main): one line, `src/store.mjs` line 21, `export { maxLineBytes, maxMessageBytes } from './store/transcript.mjs'`. Its only importer on main is `tests/import-file.test.mjs` line 8. H20b and H20c moved private CLI functions only and left no re-exports.
+
+Change: `tests/import-file.test.mjs` imports `maxMessageBytes` from `src/store/transcript.mjs`; the re-export and its comment leave `src/store.mjs`; H20a's export test now pins store.mjs's exports without the two limits.
+
+Clarifications:
+- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: eight of the nine have the import. Seven carry the same unchanged line 8 of `tests/import-file.test.mjs` that main has and touch neither test file, so merging main takes the new import without a conflict. The eighth is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line (its fix is the same import with `../../src/`), and also moved `tests/store-transcript-split.test.mjs` to `tests/store/`; the scan test finds the repository root from `package.json`, so it works there unchanged. Its session is told. Recommended default taken: remove now rather than wait, as the coordinator offered.
+- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, a static import of those names from store.mjs is a SyntaxError at load, which every test run catches. A dynamic `const { maxMessageBytes } = await import('./store.mjs')` would instead give `undefined`, so a new test scans `src/`, `tests/` and `scripts/` for both forms. A general rule belongs with the next re-export, if H20 leaves one.
+- Q: Floorplan or other docs? → A: None mention these names (checked with grep).
+
+Acceptance (synthetic data only):
+- E1. `src/store.mjs` exports exactly ConflictError, InputError, isProjectSlug, isProvider, openStore and projectSlugRule; the limits are still 64 MiB in `src/store/transcript.mjs`.
+- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs, statically or by destructuring a dynamic import; the scan finds each form in examples, and passes on imports from `store/transcript.mjs` and on other names from store.mjs.
+- E3. `tests/import-file.test.mjs` passes with the new import, and every other test passes.
+
+### H21 review, round 1 (2026-12-01): Claude Fable 5.2, read-only, on 99379ad
+
+Codex was at its usage limit until 06:32, so round 1 ran on a read-only Fable 5.2 reviewer, a different model from the one that wrote H21. One medium, three low, no high. It confirmed that `src/store.mjs` line 21 was the only re-export H20 left in `src/`, that `tests/import-file.test.mjs` was its only importer on main, and E1 and E2.
+
+- *(medium, fixed)* H19 also moves `tests/store-transcript-split.test.mjs` into `tests/store/`, where the scan's `new URL('../')` would point at `tests/` and fail with ENOENT. The scan now finds the repository root by walking up to `package.json`; run from a copy in a subfolder, it found the root.
+- *(low, fixed)* Eight of the nine open branches have the import, not nine.
+- *(low, fixed)* A dynamic `await import('./store.mjs')` destructuring the limits would give `undefined` silently; the scan now looks for that form too, with positive and negative examples. The test file leaves itself out of its own scan, since it holds the examples.
+- *(low, fixed)* `readdirSync` is imported statically.
+
+### H21 review, round 2 (2026-12-01): Claude Fable 5.2, read-only — last round, on commit ab1b977
+
+No high or medium finding. It confirmed the round 1 fix (`repoRoot` resolves from `tests/` and `tests/store/`, and stops at the filesystem root), that the self-exclusion is needed and works, and that the eval matches the facts.
+
+- *(low, recorded in the handoff)* H19's merge of main will likely conflict in the scan test's import lines, since H21 adds `node:` imports next to the two lines H19 rewrites to `../../src/`. The handoff says how to resolve it.
+- *(low, noted, no code change)* The scan does not catch namespace access (`store.maxLineBytes`), `(await import(...)).maxMessageBytes` or a `.then` destructuring; E2 claims only the two forms it covers, and no such use exists.
+
+Rounds: 2 (both on Fable while Codex was rate-limited). After this round only this entry, the handoff and the board changed.
+
+## H19 — Tests in folders that mirror the source (defined 2026-11-30, before any move)
+
+What changes: the 69 Node test files and 4 shared helper modules that sat directly in `tests/` move into folders by area. Built on H18 (`claude/h18-structure-guards`), which makes CI and `npm run test:node` find `tests/**/*.test.mjs`. Outside `tests/` this card changes only two things, both because a path moved, as the coordinator agreed: the `test:graph` line in `package.json`, and the keys of moved files in `scripts/file-size-baseline.json` (H18's size baseline; the line counts stay). A third edit came from the move itself: `docs/brand/brand.md` links to the brand test, and `tests/docs/brand.test.mjs` checks that link, so the link follows the file. Nothing in `src/`, the workflows or the rest of `scripts/` changes. Playwright's `tests/e2e/` and `tests/fixtures/` stay where they are.
+
+The areas, chosen to match H20's target source tree (`src/cli`, `src/server`, `src/mcp`, `src/store`, `src/security`, `src/latent`) and, for code outside `src/`, the repository folder the test covers:
+
+| Folder | What it tests |
+| --- | --- |
+| `tests/helpers/` | Shared helpers, not tests: `ledger-auth.mjs`, `mcp-client.mjs`, `merge-pages.mjs`, `mcp-snapshot.mjs` |
+| `tests/store/` | The store, imports, migrations, projects, rooms, reviews and scope |
+| `tests/graph/` | `src/graph.mjs`, diff, grounding, citations and parcels |
+| `tests/cli/` | CLI commands, install, welcome and the published package |
+| `tests/server/` | HTTP routes, the list API, the relay and the swarm |
+| `tests/mcp/` | The MCP adapter, paging and the integration docs |
+| `tests/security/` | Secrets, signing and tokens |
+| `tests/latent/` | `src/latent.mjs` and the latent rules |
+| `tests/integration/` | Tests that drive the server, store and MCP adapter together (delete, graph restart) |
+| `tests/scripts/` | `scripts/check.mjs`, `scripts/project-context.mjs`, `scripts/drive.mjs` |
+| `tests/docs/` | AGENTS.md, the brand files and the launch docs |
+| `tests/console/` | `public/console/` |
+| `tests/demo/` | `demo/` |
+| `tests/evals/` | `evals/` |
+
+How: one commit per folder that is a pure `git mv` with no edits to the moved files, so git records each file as a rename (the same commit renames that folder's keys in `scripts/file-size-baseline.json`, and the graph commit also changes `test:graph`, so check.mjs and the script never see a half-moved state); then one commit that only rewrites relative paths inside the moved files (`../src/` becomes `../../src/`, `./mcp-client.mjs` becomes `../helpers/mcp-client.mjs`, `./fixtures/` becomes `../fixtures/`), made by a script that changes only string literals that pointed at a real file before the move. Data strings such as `'./show.mjs'` inside a fixture are left alone.
+
+Clarifications:
+- Q: The card says one area per PR. One PR or fourteen? → A: One PR, with one pure-rename commit per area. Fourteen PRs would each need a CI run, a review and a merge while H18, H20, H22 and H23 move other files at the same time, and the per-area commits keep the renames just as well with merge commits. (Recommended option taken; the owner was away.)
+- Q: The card says to merge duplicate helpers into `tests/helpers/` (temporary store, synthetic transcripts, HTTP client). Do that here? → A: No. Only the four helper modules that already exist move. Merging the copies inside test files edits dozens of tests that open branches also touch, so it goes to a Backlog card (H19b), where it can be done one helper at a time.
+- Q: The card asks for pure `git mv` commits and also for the same counts after each move. Both, per commit? → A: Not possible: a pure rename commit cannot carry the path fixes, so the tests in the intermediate commits do not run (for example `test:graph` at the graph move fails on `../src/graph.mjs`). The counts are compared once, before the first move and after the path-fix commit, across the whole PR, which is what merges to main. (Recommended option taken; found by the Codex review, round 1.)
+- Q: Move `tests/e2e/`? → A: No. It is already its own folder, and `playwright.config.mjs` points at it.
+- Q: How do the moved tests run before H18 merges? → A: They don't need to: this branch merges H18's branch, and its PR opens only after H18 merges, so CI runs the quoted glob `"tests/**/*.test.mjs"`. (Coordinator's decision, 2026-11-30.)
+- Q: Rename slow files to `*.slow.test.mjs` (H18's marker)? → A: No. File names stay as they are, so this PR is only moves; marking slow files is left to a later card.
+
+Acceptance:
+
+- E1. Same counts. `node --test --test-timeout=300000` over every Node test file, before the move (`tests/*.test.mjs`) and after (`tests/**/*.test.mjs`), reports the same tests, pass, fail, skipped, todo and cancelled numbers, and the same set of test names. `npm run -s test:graph` reports the same numbers before and after.
+- E2. Nothing left behind. After the move, `tests/` holds no file directly except H18's `tests/structure-guards.test.mjs` (H18's file, added after this card was written; a later card can move it to `tests/scripts/`), only folders; every file the old `tests/*.test.mjs` matched is matched by `tests/**/*.test.mjs`.
+- E3. Renames kept. `git log --follow` on a moved file reaches its commits from before the move, and `git diff -M --stat origin/main` shows each move as a rename.
+- E4. `node scripts/check.mjs` passes. Comments and docs that name an old test path (for example `tests/latent-rules.test.mjs` in `rules/`, `src/` and BENCHMARKS.md) are listed for the owners of those files rather than edited here, since other cards own them. None is read by code; all are comments or prose: BENCHMARKS.md:24 (`tests/handoff-bench.test.mjs`), docs/architecture.md:199 (`tests/sqlite-fts5-probe.test.mjs`), docs/brand/tokens.css:5 (`tests/brand.test.mjs`), docs/signed-handoff.md:103 (`tests/sign.test.mjs`), rules/latent-conformance.json:2, rules/latent-rules.json:12, runtime/tests/test_rule_conformance.py:5 and src/latent.mjs:197 (`tests/latent-rules.test.mjs`), src/relay.mjs:4 (`tests/relay.test.mjs`), src/static-files.mjs:8 (`tests/package-files.test.mjs`). The old evals and handoff entries keep the paths they had when written.
+
+### H19 baseline, before any move (2026-11-30, at d67ad6e, main dfd20e4 plus the board claim)
+
+- `node --test --test-timeout=300000 tests/*.test.mjs`: tests 941, pass 925, fail 0, cancelled 2, skipped 14, todo 0. The two cancelled entries are whole files, `tests/paging.test.mjs` and `tests/sign.test.mjs`, which passed the 300 s file timeout on this machine while several other sessions ran their own suites.
+- Those two files again, alone, with `--test-timeout=1200000`: tests 63, pass 60, fail 0, cancelled 0, skipped 3.
+- So the whole baseline is tests 1002, pass 985, fail 0, skipped 17 (941 − 2 + 63). The test names are kept in TAP form outside the repository for the comparison.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0, skipped 0.
+
+### H19 second batch after main moved on (2026-12-01)
+
+H18 merged as 1ee83be, and main also gained H20a, H20b and K2 meanwhile. Merging main (780ae20) brought three new top-level tests, which move the same way: `cli-common-split` to `tests/cli/`, `store-transcript-split` to `tests/store/` and `project-ledger` to `tests/scripts/` (pure `git mv` in 25989ba, paths fixed in 30e3605). H20b's change to `tests/readonly-store.test.mjs` merged into `tests/store/readonly-store.test.mjs` with its paths at `../../src/`. H18's final rule also renames a moved file's entry in `tests/fixtures/file-size-pinned.json`. That rule came after the 21 moves of listed files, so their 21 pinned entries are renamed in one later commit (30e3605) rather than in each move commit. A later merge of main (after H23, H20c and the board PRs) brought one more, `cli-share-split` (H20c), moved to `tests/cli/` the same way. After the merge, `tests/` holds only H18's `structure-guards.test.mjs` and folders.
+
+Since main's tests changed, E1 compares main at 1ee83be (`tests/**/*.test.mjs`, before the moves) with this branch after them. The results are below.
+
+### Review of H19, round 1 (2026-12-01, at 2781134)
+
+Two independent reviewers, given the eval, the diff from 17d2ca3 and the walkthrough: Codex (`codex exec --sandbox read-only`) and a Claude Sonnet subagent, because Codex had hit its usage limit when the round started (the coordinator asked for both). Neither found a code defect: every moved file resolves its paths, no data string was wrongly rewritten, and the baseline key renames are complete.
+
+- Codex, medium: E1 compared different test sets, since the recursive run also finds H18's `structure-guards.test.mjs`, and recorded no after-move numbers. Fixed: the comparison now accounts for H18's tests (the new before/after pair below runs both sides on the same tree of tests), and the after numbers are recorded.
+- Codex, medium: the per-area commits do not run on their own (for example `test:graph` at the graph move fails on `../src/graph.mjs`), while the card asks for the same counts after each move. Answered in the clarifications: pure-rename commits cannot carry the path fixes, so the counts are compared across the PR.
+- Codex low, and Sonnet low: E2 did not allow for H18's top-level test, the scope statement left out the brand link, and E4 promised a list of old-path mentions without giving it. All three are fixed in the eval text (05f2955).
+- Sonnet low: no after-move evidence. Fixed below.
+- Nit (Sonnet): `scripts/file-size-baseline.json` keys are no longer in alphabetical order. Not changed: the file is H18's, and reordering it would touch every line for no behaviour. Logged here.
+- FYI (Sonnet): `tests/integration/delete.test.mjs` timed out on this loaded machine. It passes alone (12 of 12, 164 s).
+- Flaky under load, found while gathering evidence: `tests/evals/handoff-bench.test.mjs` fails one or two tests when the machine is busy (spend log not yet written). It fails the same way before the move: 3 of 12 at 17d2ca3, run alone, against 1 of 12 after. So it is not caused by the move. Tracked by the existing tests, not changed here.
+
+### H19 results: same tests before and after (2026-12-01)
+
+Both sides ran `node --test --test-concurrency=4 --test-timeout=2400000 "tests/**/*.test.mjs"` on this machine, one after the other. The long timeout is there because files were cancelled at 300 s on this loaded machine, before the move as well as after (see the first baseline).
+
+- Before: main at 1ee83be (H18 merged; tests still at the top level): tests 986, pass 971, fail 1, cancelled 0, skipped 14, todo 0. The one failure is the load-flaky handoff-bench test "failed, timed-out and cross-arm runs are logged, counted and scored 0" (see review round 1).
+- After: this branch at 6726281 (all moves, the merge of 1ee83be and the path fixes): tests 986, pass 972, fail 0, cancelled 0, skipped 14, todo 0.
+- Names: comparing every test entry's name, depth and result finds the same 986 tests on both sides. The only difference is that one flaky test, which failed before and passed after.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0 on both sides (`tests/graph.test.mjs` before, `tests/graph/graph.test.mjs` after).
+- At 96d7c8c (after the later merge of main and the `cli-share-split` move): `node scripts/check.mjs` gives "check: 428 files, no findings", and `node scripts/doc-links.mjs` gives "50 Markdown files, 0 findings". `cli-share-split` came in after the pair above. Run together with `tests/structure-guards.test.mjs`, the docs tests and the integrations tests: tests 29, pass 29 once dependencies were installed. CI runs the whole suite on the PR head.
+- E3: `git diff -M --stat origin/main` shows the 77 moved files as renames, and `git log --follow tests/store/store.test.mjs` reaches commits from long before the move.
