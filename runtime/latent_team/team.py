@@ -13,6 +13,7 @@ orchestrator) is the only agent that decodes text.
 Batches are left padded. Position ids come from the running attention mask
 (cumsum - 1), so padding inside the accumulated memory never shifts positions.
 """
+import contextlib
 import time
 from dataclasses import dataclass, field
 
@@ -130,6 +131,9 @@ class LatentTeam:
         # C13 level 2: a trained correction of soft and aligned thoughts (adapter.py). None
         # leaves every mode exactly as it was.
         self.adapter = None
+        # C17: a reader LoRA is on only while the solver reads and answers; the thinking
+        # agents write on the base weights (see _writing).
+        self.reader_lora = False
 
     def load_checkpoints(self, adapter=None, lora=None):
         """Load a thought adapter and/or LoRA weights saved by latent_team.train.
@@ -144,6 +148,10 @@ class LatentTeam:
             from .lora import load_lora
             config = dict(load_lora(self.model, lora))
             config.pop("modules", None)
+            scope = config.get("scope", "all")
+            if scope not in ("all", "reader"):
+                raise ValueError(f"unknown LoRA scope {scope!r}")
+            self.reader_lora = scope == "reader"
             loaded["lora"] = {"path": str(lora), **config}
             self.model.eval()
         if adapter:
@@ -158,6 +166,14 @@ class LatentTeam:
         return loaded
 
     # ------------------------------------------------------------------ helpers
+    def _writing(self):
+        """The context of a thinking agent's turn: a reader LoRA (C17) is off in it, so the
+        agents write on the base weights; any other LoRA stays as it is."""
+        if not self.reader_lora:
+            return contextlib.nullcontext()
+        from .lora import lora_switched
+        return lora_switched(self.model, False)
+
     def render(self, prompts, first=True):
         """Chat-format each prompt and tokenize the batch, left padded.
 
@@ -363,7 +379,7 @@ class LatentTeam:
             width = self.render(prompts, first=index == 0)[0].shape[1] if sealed else 0
             if watch is not None:
                 watch.turn_start(index, memory, mask)
-            with torch.set_grad_enabled(torch.is_grad_enabled() and index >= first_grad):
+            with torch.set_grad_enabled(torch.is_grad_enabled() and index >= first_grad), self._writing():
                 memory, mask = self.think(memory, mask, prompts, steps, mode=mode, first=index == 0, hide=hide)
             if watch is not None:
                 watch.turn_end(index, memory, mask)
@@ -423,16 +439,22 @@ class LatentTeam:
         row = self.tokenizer([text], add_special_tokens=False)["input_ids"][0]
         return row.tolist() if hasattr(row, "tolist") else list(row)
 
-    def latent_loss(self, questions, targets, steps, mode="soft", max_target_tokens=None, grad_agents=None):
+    def latent_loss(self, questions, targets, steps, mode="soft", max_target_tokens=None, grad_agents=None,
+                    agents=3, views=None, solver_questions=None, sealed=False):
         """C13 training loss: latent_mas's three subagents (same prompts, think() and turns)
         with gradients, then the solver turn and the teacher-forced target; cross-entropy on
-        the target tokens only. Run it with gradients enabled; nothing is decoded."""
+        the target tokens only. Run it with gradients enabled; nothing is decoded.
+
+        agents, views, solver_questions and sealed are latent_mas's (C17 trains the sealed
+        split-facts team); the defaults are the three-agent team of cycles 13 and 14."""
         if mode not in self.MODES:
             raise ValueError(f"Unknown thought mode: {mode}")
-        memory, mask = self.working_memory(questions, steps, mode, grad_agents)
-        prompts = [LATENT_PROMPTS["solver"].format(question=q) for q in questions]
+        memory, mask, hide = self.chain(questions, steps, mode, grad_agents=grad_agents, roles=chain_roles(agents),
+                                        views=views, sealed=sealed)
+        solver = questions if solver_questions is None else solver_questions
+        prompts = [LATENT_PROMPTS["solver"].format(question=q) for q in solver]
         ids, new_mask, labels = self.target_batch(prompts, targets, max_target_tokens)
-        out, _ = self.forward(memory, mask, ids=ids, mask=new_mask, hidden_only=True)
+        out, _ = self.forward(memory, mask, ids=ids, mask=new_mask, hidden_only=True, hide=hide)
         return target_loss(out.last_hidden_state, labels, self.model.get_output_embeddings())
 
     # ------------------------------------------------------------------ systems
