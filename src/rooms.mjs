@@ -3,7 +3,7 @@ import { diffCounts, diffGraphs } from './diff.mjs';
 import { InputError } from './errors.mjs';
 import { isPartyGraph } from './graph.mjs';
 import { nodeGrounding } from './grounding.mjs';
-import { syncedReviewsOf } from './room-sync.mjs';
+import { selfParty, syncedReviewsOf } from './room-sync.mjs';
 
 const hashPattern = /^[a-f0-9]{64}$/u;
 const choices = new Set(['confirm', 'reject']);
@@ -45,7 +45,6 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
   let selectRooms;
   // Prepared on first use: the party column comes from a migration that runs after mounting.
   let selectSameSession;
-  let selectReceived;
   let selectSynced;
   // Card R3: review events from another machine, beside the graph's own; absent when none.
   const syncedReviews = (roomId, graph) => {
@@ -108,18 +107,16 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       recorded.get(proposalId).set(party, choice);
     }
 
-    // Card R3 (ADR-24): choices pulled from another machine count only for the party whose
-    // graph this ledger received, and only while exactly one of the two was received.
-    selectReceived ??= database.prepare('SELECT 1 AS yes FROM session_excerpts WHERE session_id = ?');
+    // Card R3 (ADR-24): choices pulled from another machine count only for the other party,
+    // never for this machine's own (recorded on its first pull, or known from the parcel).
     // Per origin, its latest choice for each proposal and party (the log keeps them all).
     selectSynced ??= database.prepare(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
       WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
-        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party)
-        AND NOT EXISTS (SELECT 1 FROM room_sync_peers p WHERE p.room_id = s.room_id AND p.origin = s.origin AND p.pending = 1) ORDER BY s.origin`);
-    const receivedParties = graphs.filter(graph => selectReceived.get(graph.packet.sessionId)).map(graph => graph.packet.party);
+        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party) ORDER BY s.origin`);
+    const self = selfParty(database, id, graphs);
     const synced = new Map();
-    for (const { proposalId, party, choice } of receivedParties.length === 1 ? selectSynced.all(id) : []) {
-      if (party !== receivedParties[0]) continue;
+    for (const { proposalId, party, choice } of self === null ? [] : selectSynced.all(id)) {
+      if (party === self) continue;
       if (!synced.has(proposalId)) synced.set(proposalId, new Map());
       const seen = synced.get(proposalId);
       seen.set(party, seen.has(party) && seen.get(party) !== choice ? 'disputed' : choice);

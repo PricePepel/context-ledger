@@ -1,41 +1,55 @@
-// Card R3 (ADR-24): `ledger room push` and `ledger room pull`. Push reads the ledger on one
-// read-only connection; pull stores an update in one transaction. Files and relays work as
-// R1's share and R2's relay do. Errors are fixed sentences; output is escaped.
-import { constants, lstat, open } from 'node:fs/promises';
+// Card R3 (ADR-24): `ledger room push|pull|status|forget|renew-origin`. Push and status read
+// the ledger on one read-only connection; pull, forget and renew-origin write in one
+// transaction. Files and relays work as R1's share and R2's relay do. Errors are fixed
+// sentences; output is escaped.
+import { lstat, open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { InputError } from '../../errors.mjs';
 import { serializeParcel } from '../../parcel.mjs';
-import { maxUpdateBytes, parseRoomUpdate } from '../../room-sync.mjs';
+import { parseRoomUpdate } from '../../room-update.mjs';
 import { ledgerDatabasePath } from '../../sign.mjs';
 import { terminalLabel } from '../../text.mjs';
+import { openCurrentStore, plural, readSmallFile } from '../common.mjs';
 
-const usage = 'Usage: npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full]\n' +
-  '       npm run ledger -- room pull <update-file> | --from <code> [--replace]';
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const usage = 'Usage: npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full] [--as <party>]\n' +
+  '       npm run ledger -- room pull <update-file> | --from <code> [--as <party>]\n' +
+  '       npm run ledger -- room status <room-id>\n' +
+  '       npm run ledger -- room forget <room-id> --origin <origin>\n' +
+  '       npm run ledger -- room renew-origin';
+const hex = length => new RegExp(`^[a-f0-9]{${length}}$`, 'u');
 
 /** The command a person typed after `room`, or an Error with the usage text. */
 export function roomSyncArgs(args) {
   let parsed;
   try {
-    parsed = parseArgs({ args: args.slice(1), allowPositionals: true, strict: true,
-      options: { out: { type: 'string' }, relay: { type: 'string' }, full: { type: 'boolean' }, from: { type: 'string' }, replace: { type: 'boolean' } } });
+    parsed = parseArgs({ args: args.slice(1), allowPositionals: true, strict: true, options: {
+      out: { type: 'string' }, relay: { type: 'string' }, full: { type: 'boolean' }, from: { type: 'string' }, as: { type: 'string' }, origin: { type: 'string' },
+    } });
   } catch {
     throw new Error(usage);
   }
   const { values, positionals } = parsed;
-  if (args[0] === 'push' && positionals.length === 1 && /^[a-f0-9]{64}$/u.test(positionals[0]) && values.from === undefined && values.replace === undefined
+  const only = (...names) => Object.keys(values).every(name => names.includes(name));
+  const as = values.as;
+  if (as === '') throw new Error(usage);
+  if (args[0] === 'push' && only('out', 'relay', 'full', 'as') && positionals.length === 1 && hex(64).test(positionals[0])
     && (values.out === undefined) !== (values.relay === undefined) && (values.out ?? values.relay) !== '') {
-    return { action: 'push', roomId: positionals[0], out: values.out, relay: values.relay, full: values.full === true };
+    return { action: 'push', roomId: positionals[0], out: values.out, relay: values.relay, full: values.full === true, as };
   }
-  if (args[0] === 'pull' && values.out === undefined && values.relay === undefined && values.full === undefined) {
-    const replace = values.replace === true;
-    if (values.from && positionals.length === 0) return { action: 'pull', code: values.from, replace };
-    if (values.from === undefined && positionals.length === 1 && positionals[0] !== '') return { action: 'pull', filePath: positionals[0], replace };
+  if (args[0] === 'pull' && only('from', 'as')) {
+    if (values.from && positionals.length === 0) return { action: 'pull', code: values.from, as };
+    if (values.from === undefined && positionals.length === 1 && positionals[0] !== '') return { action: 'pull', filePath: positionals[0], as };
   }
+  if (args[0] === 'status' && only() && positionals.length === 1 && hex(64).test(positionals[0])) return { action: 'status', roomId: positionals[0] };
+  if (args[0] === 'forget' && only('origin') && positionals.length === 1 && hex(64).test(positionals[0]) && hex(32).test(values.origin ?? '')) {
+    return { action: 'forget', roomId: positionals[0], origin: values.origin };
+  }
+  if (args[0] === 'renew-origin' && only() && positionals.length === 0) return { action: 'renew-origin' };
   throw new Error(usage);
 }
 
-async function openLedger(readOnly) {
+/** The ledger opened for writing; it must already exist. */
+async function openWritable() {
   const path = ledgerDatabasePath();
   try {
     await lstat(path);
@@ -44,36 +58,43 @@ async function openLedger(readOnly) {
   }
   const { openStore } = await import('../../store.mjs');
   try {
-    return openStore(path, { readOnly });
+    return openStore(path);
   } catch (error) {
-    if (error?.code === 'LEDGER_SCHEMA' && error.message.includes('newer')) throw new Error(error.message);
-    if (error?.code === 'LEDGER_SCHEMA') throw new Error('This ledger database has an older schema. Start Context Ledger once with npm start to upgrade it, then push again.');
-    throw new Error('Cannot open the ledger database.');
+    throw new Error(error?.code === 'LEDGER_SCHEMA' ? error.message : 'Cannot open the ledger database.');
   }
 }
 
-async function readUpdateFile(path) {
+/** Runs `work` on a ledger and closes it; anything but a fixed sentence becomes `failed`. */
+async function withLedger(ledger, work, failed) {
+  try {
+    return await work(ledger);
+  } catch (error) {
+    throw error instanceof InputError ? error : new Error(failed);
+  } finally {
+    ledger.close();
+  }
+}
+
+async function writeNewFile(out, text) {
   let file;
   try {
-    file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    if (!(await file.stat()).isFile()) throw new InputError('A room update must be a regular file.');
-    const buffer = Buffer.allocUnsafe(maxUpdateBytes + 1);
-    let size = 0;
-    while (size < buffer.length) {
-      const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
-      if (bytesRead === 0) break;
-      size += bytesRead;
-    }
-    return buffer.subarray(0, size);
+    // wx: never replace a file, and never write through a link someone left at the path.
+    file = await open(out, 'wx', 0o600);
   } catch (error) {
-    if (error.code) throw new Error('Cannot read the room update file.');
-    throw error;
+    if (error.code === 'EEXIST') throw new Error('The output file already exists. Choose a new file.');
+    throw new Error('Cannot create the output file.');
+  }
+  try {
+    await file.writeFile(text);
+    await file.sync();
+  } catch {
+    throw new Error('Cannot write the output file. Delete what was written and try again.');
   } finally {
-    await file?.close();
+    await file.close();
   }
 }
 
-async function push(roomId, out, relay, full) {
+async function push({ roomId, out, relay, full, as }) {
   let client;
   let origin;
   if (relay !== undefined) {
@@ -81,33 +102,12 @@ async function push(roomId, out, relay, full) {
     origin = client.relayOrigin(relay);
     await client.checkRelay(origin);
   }
-  const store = await openLedger(true);
-  let built;
-  try {
-    built = store.buildRoomUpdate(roomId, { full });
-  } catch (error) {
-    throw error instanceof InputError ? error : new Error('Cannot build an update for this room.');
-  } finally {
-    store.close();
-  }
+  const ledger = await openCurrentStore(ledgerDatabasePath(), 'push');
+  const built = await withLedger(ledger, store => store.buildRoomUpdate(roomId, { full, as }), 'Cannot build an update for this room.');
   const text = serializeParcel(built.update);
   let secret;
   if (origin === undefined) {
-    let file;
-    try {
-      file = await open(out, 'wx', 0o600);
-    } catch (error) {
-      if (error.code === 'EEXIST') throw new Error('The output file already exists. Choose a new file.');
-      throw new Error('Cannot create the output file.');
-    }
-    try {
-      await file.writeFile(text);
-      await file.sync();
-    } catch {
-      throw new Error('Cannot write the output file. Delete what was written and try again.');
-    } finally {
-      await file.close();
-    }
+    await writeNewFile(out, text);
   } else {
     secret = client.newSecret();
     await client.sendSealed(origin, secret, client.sealParcel(secret, text));
@@ -119,7 +119,7 @@ async function push(roomId, out, relay, full) {
     console.log('It starts after what the other machine said it holds. To send everything, push with --full.');
   }
   if (more) console.log('There is more to send: push again once the other machine has pulled this update and pushed back to this one.');
-  if (withheld > 0) console.log(`${plural(withheld, 'review event')} whose label or reviewer looks like a credential ${withheld === 1 ? 'was' : 'were'} left out.`);
+  if (withheld > 0) console.log(`${plural(withheld, 'review event')} whose label or reviewer looks like a credential ${withheld === 1 ? 'goes' : 'go'} as a hash only.`);
   if (origin === undefined) {
     console.log('On the other machine, run: ledger room pull <this file>');
     return;
@@ -129,34 +129,48 @@ async function push(roomId, out, relay, full) {
   if (client.isLoopback(origin)) console.error('Note: the relay address is a loopback address, so only this machine can use this code.');
 }
 
-async function store(update, replace) {
-  const ledger = await openLedger(false);
-  try {
-    const { room, choices, reviews } = ledger.receiveRoomUpdate(update, { replace });
-    const agreed = room.proposals.filter(proposal => proposal.state === 'agreed').length;
-    const disputed = room.proposals.filter(proposal => proposal.state === 'disputed').length;
-    console.log(`Room ${room.id}: ${plural(choices, 'choice')} and ${plural(reviews, 'review event')} from another machine added.\n` +
-      `Agreed here: ${agreed} of ${plural(room.proposals.length, 'proposal')}${disputed > 0 ? `; ${disputed} disputed (the two machines recorded different choices for one party)` : ''}.`);
-  } catch (error) {
-    throw error instanceof InputError ? error : new Error('The room update was not stored.');
-  } finally {
-    ledger.close();
-  }
+async function store(update, as) {
+  const { room, choices, reviews } = await withLedger(await openWritable(), ledger => ledger.receiveRoomUpdate(update, { as }), 'The room update was not stored.');
+  const agreed = room.proposals.filter(proposal => proposal.state === 'agreed').length;
+  const disputed = room.proposals.filter(proposal => proposal.state === 'disputed').length;
+  console.log(`Room ${room.id}: ${plural(choices, 'choice')} and ${plural(reviews, 'review event')} from another machine added.\n` +
+    `Agreed here: ${agreed} of ${plural(room.proposals.length, 'proposal')}${disputed > 0 ? `; ${disputed} disputed (the two machines recorded different choices for one party)` : ''}.`);
 }
 
-async function pull(filePath, code, replace) {
-  if (code === undefined) return store(parseRoomUpdate(await readUpdateFile(filePath)), replace);
+async function pull({ filePath, code, as }) {
+  if (code === undefined) return store(parseRoomUpdate(await readSmallFile(filePath, 'Room update')), as);
   const client = await import('../../relay-client.mjs');
   const { origin, secret } = client.parseCode(code);
   const sealed = await client.fetchSealed(origin, secret);
-  await store(parseRoomUpdate(client.openParcel(secret, sealed)), replace);
+  // The relay's copy is deleted only once the update is stored, so a refused one can be tried again.
+  await store(parseRoomUpdate(client.openParcel(secret, sealed)), as);
   console.log(await client.deleteSealed(origin, secret)
     ? 'The relay says it deleted its sealed copy.'
     : 'The relay did not confirm that it deleted its sealed copy. A Context Ledger relay deletes a copy after 24 hours; a relay that is not one may keep it.');
 }
 
-/** Runs `ledger room push|pull ...`. */
+async function status({ roomId }) {
+  const found = await withLedger(await openCurrentStore(ledgerDatabasePath(), 'run room status'), ledger => ledger.roomSyncStatus(roomId), 'Cannot read the room.');
+  const lines = [`This ledger's origin: ${found.origin}`];
+  if (found.peers.length === 0) lines.push('No updates from another machine yet.');
+  for (const [index, peer] of found.peers.entries()) {
+    lines.push(`${index === 0 ? 'Heard from last' : 'Earlier'}: origin ${peer.origin}, ${plural(peer.choices, 'choice')} and ${plural(peer.reviews, 'review event')}`);
+  }
+  for (const origin of found.forgotten) lines.push(`Forgotten: origin ${origin}`);
+  console.log(lines.join('\n'));
+}
+
+/** Runs `ledger room ...`. */
 export async function roomSyncCommand(args) {
   const command = roomSyncArgs(args);
-  return command.action === 'push' ? push(command.roomId, command.out, command.relay, command.full) : pull(command.filePath, command.code, command.replace);
+  if (command.action === 'push') return push(command);
+  if (command.action === 'pull') return pull(command);
+  if (command.action === 'status') return status(command);
+  if (command.action === 'forget') {
+    const dropped = await withLedger(await openWritable(), ledger => ledger.forgetRoomOrigin(command.roomId, command.origin), 'Nothing was forgotten.');
+    console.log(`Forgot origin ${command.origin} in room ${command.roomId} (${plural(dropped, 'row')} removed). Updates from it are refused from now on.`);
+    return;
+  }
+  const id = await withLedger(await openWritable(), ledger => ledger.renewOrigin(), 'The origin was not renewed.');
+  console.log(`This ledger's new origin: ${id}\nOn the other machine, forget the old one: ledger room forget <room-id> --origin <old origin> (ledger room status shows it).`);
 }

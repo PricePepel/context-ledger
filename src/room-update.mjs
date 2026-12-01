@@ -81,7 +81,7 @@ export function checkRoomUpdate(value) {
   for (const [list, most] of [[choices, maxChoicesPerUpdate], [reviews, maxReviewsPerUpdate], [withheld, maxReviewsPerUpdate], [acks, maxAcks]]) {
     if (!Array.isArray(list) || list.length > most) throw new InputError(notUpdate);
   }
-  if (!choices.every(choiceOk)) throw new InputError(notUpdate);
+  if (reviews.length + withheld.length > maxReviewsPerUpdate || !choices.every(choiceOk)) throw new InputError(notUpdate);
   if (choices.some(entry => entry.party !== party)) throw new InputError('A room update may carry only its sender\'s own party\'s choices.');
   if (!reviews.every(reviewOk)) throw new InputError('A review event in this update does not check: its hash, decision, reviewer or label is wrong.');
   if (!withheld.every(entry => exactKeys(entry, ['seq', 'hash']) && seqOk(entry.seq) && isHash(entry.hash))) throw new InputError(notUpdate);

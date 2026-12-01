@@ -56,7 +56,8 @@ test('R3: each push starts after what the peer acknowledged; repeats and reorder
   const settled = b.dump();
   b.store.receiveRoomUpdate(viaFile(second));
   // Codex round 2: an older update after a newer one is refused, so it cannot roll anything back.
-  assert.throws(() => b.store.receiveRoomUpdate(viaFile(first)), /older than what this ledger already holds/u);
+  // An older update after a newer one adds nothing and moves no cursor.
+  b.store.receiveRoomUpdate(viaFile(first));
   assert.equal(b.dump(), settled, 'the same update twice, or an older one after it, changes nothing');
   assert.equal(state(b.store, roomId, p1).choices.ana, 'reject', 'the later choice stays');
 
@@ -98,7 +99,7 @@ test('R3: no update can confirm for the party whose graph was made here', t => {
   const before = a.dump();
   // A forged update claiming to be Ana's own choice from elsewhere.
   const forged = relink({ ...update, party: 'ana', choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) });
-  assert.throws(() => a.store.receiveRoomUpdate(viaFile(forged)), /party whose graph was made on this machine/u);
+  assert.throws(() => a.store.receiveRoomUpdate(viaFile(forged)), /speaks for this machine's own party/u);
   // Another party's choice smuggled into Ben's update.
   const smuggled = { ...update, choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) };
   assert.throws(() => viaFile(smuggled), /only its sender's own party/u);
@@ -116,8 +117,12 @@ test('R3: a room with both graphs, or neither, received does not sync', t => {
   send(a, c, ga.id);
   send(b, c, gb.id);
   c.store.openRoom({ graphIds: [ga.id, gb.id] });
-  assert.throws(() => c.store.buildRoomUpdate(roomId), /one graph made here and one received/u);
-  assert.throws(() => c.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update)), /one graph made here and one received/u);
+  assert.throws(() => c.store.buildRoomUpdate(roomId), /cannot tell which party[^]*--as/u);
+  assert.throws(() => c.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update)), /cannot tell which party[^]*--as/u);
+  assert.throws(() => c.store.buildRoomUpdate(roomId, { as: 'cy' }), /--as must name one of the two parties/u);
+  // Named, it works, and the first pull records it.
+  c.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update), { as: 'ben' });
+  assert.equal(c.store.buildRoomUpdate(roomId).update.party, 'ben');
   const d = ledger(t, 'd');
   assert.throws(() => d.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update)), /Room not found/u);
 });
@@ -255,15 +260,20 @@ test('R3: room push and pull through files and through a relay', async t => {
   const fetched = await run(['room', 'pull', '--from', code], a.env);
   assert.equal(fetched.code, 0, fetched.stderr);
   assert.match(fetched.stdout, /Agreed here: 1 of 2 proposals\.\nThe relay says it deleted its sealed copy\./u);
+  // The copy is gone: the same code finds nothing.
+  assert.match((await run(['room', 'pull', '--from', code], a.env)).stderr, /holds no parcel for this code/u);
 });
 
 test('R3: room push and pull take one source and one target', () => {
   const id = 'a'.repeat(64);
-  assert.deepEqual(roomSyncArgs(['push', id, '--out', 'x.json']), { action: 'push', roomId: id, out: 'x.json', relay: undefined, full: false });
+  assert.deepEqual(roomSyncArgs(['push', id, '--out', 'x.json']), { action: 'push', roomId: id, out: 'x.json', relay: undefined, full: false, as: undefined });
   assert.equal(roomSyncArgs(['push', id, '--relay', 'http://127.0.0.1:1', '--full']).full, true);
-  assert.deepEqual(roomSyncArgs(['pull', 'x.json']), { action: 'pull', filePath: 'x.json', replace: false });
-  assert.deepEqual(roomSyncArgs(['pull', '--from', 'code', '--replace']), { action: 'pull', code: 'code', replace: true });
-  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['push', id, '--out', 'x', '--replace'], ['push', id, '--out', 'x', '--bogus']]) {
+  assert.deepEqual(roomSyncArgs(['pull', 'x.json']), { action: 'pull', filePath: 'x.json', as: undefined });
+  assert.deepEqual(roomSyncArgs(['pull', '--from', 'code', '--as', 'ben']), { action: 'pull', code: 'code', as: 'ben' });
+  assert.deepEqual(roomSyncArgs(['status', id]), { action: 'status', roomId: id });
+  assert.deepEqual(roomSyncArgs(['forget', id, '--origin', 'b'.repeat(32)]), { action: 'forget', roomId: id, origin: 'b'.repeat(32) });
+  assert.deepEqual(roomSyncArgs(['renew-origin']), { action: 'renew-origin' });
+  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['pull', 'x', '--replace'], ['forget', id], ['forget', id, '--origin', 'B'.repeat(32)], ['renew-origin', id], ['status'], ['push', id, '--out', 'x', '--as', ''], ['push', id, '--out', 'x', '--replace'], ['push', id, '--out', 'x', '--bogus']]) {
     assert.throws(() => roomSyncArgs(args), /^Error: Usage: npm run ledger -- room push/u, JSON.stringify(args));
   }
 });

@@ -29,7 +29,8 @@ const anaTurns = [['user', 'Ana: the adapter ships on port 4317.'], ['assistant'
 
 const benTurns = [['user', 'Ben: the client calls port 4317.'], ['assistant', 'Noted: the client uses 4317.']];
 
-const tables = ['room_choices', 'room_choice_log', 'synced_room_choices', 'synced_review_events', 'room_sync_peers', 'review_events'];
+const tables = ['room_choices', 'room_choice_log', 'synced_room_choices', 'synced_review_events', 'synced_links', 'room_sync_peers', 'room_sync_self',
+  'room_sync_forgotten', 'review_events'];
 
 export function ledger(t, name) {
   const folder = mkdtempSync(join(tmpdir(), `ledger-r3-${name}-`));

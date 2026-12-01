@@ -1,7 +1,7 @@
 // Schema steps from version 8 on, kept out of src/migrate.mjs so that file stays within its
 // size budget (card H18). They run inside the transaction migrate() holds, after the steps
 // before them, and each checks the schema itself, so they are safe to repeat.
-import { roomSyncSchema } from './room-sync.mjs';
+import { roomSyncSchema } from './room-sync-schema.mjs';
 
 /** Steps 8 and later for a file at `version`. */
 export function laterSteps(database, version) {
