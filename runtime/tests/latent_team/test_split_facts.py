@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.test_latent_training import HAVE_TORCH, QUESTION, tiny_team
+from tests.latent_team.test_latent_training import HAVE_TORCH, QUESTION, tiny_team
 
 if HAVE_TORCH:
     import torch
@@ -269,7 +269,7 @@ class ReaderLoraTest(unittest.TestCase):
 
     def test_the_thinking_agents_write_on_the_base_weights_and_the_solver_reads_with_the_lora(self):
         from latent_team.split_facts import hands, question_set
-        from tests.test_agent_scale import solver_logits
+        from tests.latent_team.test_agent_scale import solver_logits
         items = question_set("test", 1)
         views = hands(items)
         base, team = tiny_team(), reader_team()
@@ -352,7 +352,7 @@ class SplitLossTest(unittest.TestCase):
 
     def test_the_default_latent_loss_is_the_three_agent_loss(self):
         from latent_team.team import LATENT_PROMPTS, target_loss
-        from tests.test_latent_training import target
+        from tests.latent_team.test_latent_training import target
         team = tiny_team()
         torch.manual_seed(0)
         new = team.latent_loss([QUESTION], [target(team)], 2)
