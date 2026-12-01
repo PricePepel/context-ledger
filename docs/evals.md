@@ -10023,3 +10023,559 @@ This card does not touch security, export or signing, so no human review is requ
 - `npx playwright test`: 74 passed, 1 skipped.
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+
+
+## K2 — Project graph in the ledger (defined 2026-11-30, before the code)
+
+K1 prints a map of this repository's board, handoff notes, eval log and architecture notes in a terminal. K2 stores that map in a running ledger as ordinary version 3 graphs, so any agent with the ledger's MCP server (Codex included) can read it with `graph_list`, `context_for` and `graph_read`. The design is ADR-23 in [the architecture](architecture.md) §19.
+
+### What is tested and the expected result
+
+Synthetic board, handoff, eval and architecture texts and a made-up repository (`orbit-labs/adapter`), written inside `tests/project-ledger.test.mjs`. One test also builds the packets from this repository's own docs, without a ledger.
+
+- **One explicit command.** `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>] [--root <folder>] [--dry-run]` is the only way in. Nothing runs it on a timer or at start-up. Like the CLI, it reaches the running ledger on `PORT` with the token file of `CONTEXT_LEDGER_DB`. `--repo` is required and must be a repository path that ADR-7b accepts. `--project` defaults to the last part of the repository, made into a slug. Bad arguments exit with status 2, print a fixed sentence and send nothing.
+- **Docs as artifacts.** Every file the map read (`docs/delivery-board.md`, the three notes files, and any per-card file such as `docs/evals/p4d.md`) is registered as a `file` artifact of the project, with the repository and its path.
+- **A digest session.** The command imports one Claude-format transcript into the project. Its first message names the repository and says what the session is. Each later message is one map entry. A card entry is its board line and cells. A section entry is its file and lines, date, heading and first words. The transcript depends only on the docs, so unchanged docs import to the same session ID.
+- **Card graphs of at most 100 nodes.** Each card becomes a node:
+  - In progress and In review cards: an `action` node, `pending`.
+  - Done cards: an `action` node, `completed`.
+  - Backlog, Ready and any other state: a `goal` node.
+  - The label is the card ID, title, state text, owner and board line, cut to 500 code points.
+  - Each node cites its own digest message, then the sections about the card and the sections that mention it (newest first), then the artifacts of the files it cites. At most 100 citations in all.
+  - Cards that are not Done go in party `docs-open`; Done cards go in `docs-done`. A group of more than 100 cards is split into `docs-open-2`, `docs-done-2` and so on, in board order.
+  - Node IDs are the lowercased card ID. A missing or repeated ID, or one longer than 64 characters, becomes `card-<line>` (`card-<file stem>-<line>` for a per-card board file), with `-2`, `-3` and so on when that is taken too.
+  - Edges are empty: "named together" is not one of the graph's edge types.
+- **Same docs, same IDs.** Running the command twice on the same docs returns the same session ID, graph IDs and artifact IDs, and stores nothing new.
+- **Over MCP.** After a run, through the real stdio adapter:
+  - `graph_list` with the project finds the graphs.
+  - `context_for` on `docs-open` lists each open card's label, citing digest lines and `file <repo>@<path>`.
+  - `context_for` with a word from a card's title (the test asks `Reset`) gives that card and not the others. G9 drops question words under three letters, so a two-character ID such as `K2` alone matches nothing.
+  - `graph_read` returns the packet.
+  - `session_read` of a cited line shows the section entry with its doc file and lines.
+- **Labels are data.** A card title holding a bidi override, a control character and an instruction-like sentence is still published. The packet and the digest have the control and format characters replaced by spaces, and the label survives otherwise unchanged as quoted data. `context_for` output has no raw control, format or bidi character.
+- **Output.** The command prints one JSON summary: project, session ID, graphs with party, ID and node count, and the number of artifacts, through `terminalJson`. `--dry-run` prints the same plan and sends nothing.
+- **Nothing changes in `src/`.** The ledger, its HTTP routes and its MCP tools stay as they are. The script uses only the existing routes `POST /api/artifacts`, `POST /api/import`, `GET /api/sessions/<id>` and `POST /api/graphs`, and is not in the published package.
+
+Clarifications (owner away; the recommended answer taken under the standing instruction, see ADR-23):
+
+- Q: Should the docs graph cite the docs directly, with a new graph shape that has a project and no session? → A: No. The ledger would need a new packet version, store paths and schema for one demo. A digest session keeps every graph rule (ADR-7a, 7b, 7c) as it is.
+- Q: One graph per card, or graphs of up to 100 cards? → A: Up to 100 cards per graph, open and done apart. `context_for` with a question already narrows to one card.
+- Q: Run automatically when the ledger starts, or when the docs change? → A: No. Imports stay explicit (AGENTS.md section 6): a person runs the command.
+- Q: Section nodes too? → A: No. Sections are cited as digest messages, so a card's briefing points at them, and the 100-node bound stays for cards.
+
+### Results (2026-11-30)
+
+`node --test tests/project-ledger.test.mjs`: 10 of 10 pass. The last test starts a real ledger, runs the command, and reads the graphs back through the stdio MCP adapter with `graph_list`, `context_for` (whole and with a question), `graph_read` and `session_read`.
+
+This repository's docs, dry run: 108 cards make two graphs, `docs-open` with 22 nodes and `docs-done` with 86. The digest has 339 messages (about 187 KB). Four doc files become artifacts. A test publishes these packets into an in-memory store, which accepts them.
+
+Local checks:
+- `node scripts/check.mjs`: no findings.
+- `npm run -s test:graph`: 9 of 9.
+- Full Node suite (`node --test tests/*.test.mjs`), on a machine shared with a dozen other sessions:
+  - `tests/handoff-bench.test.mjs` failed twice (a temporary spend file was missing).
+  - `tests/npx-entry.test.mjs` failed once ("No reply 1 within 60 s").
+  - K2 touches neither file nor the code they test. CI's result is the one to read.
+- Playwright and the Python runtime checks were not run: K2 changes no browser, server or runtime code.
+
+**Review.** Codex could not review: its usage limit was reached on 2026-11-30, until 2026-12-01 00:21. Under AGENTS.md section 4 step 4 (a different agent or model), a fresh Claude Sonnet reviewer did instead. It was given the eval, the diff and the walkthrough, and the code was written by Claude Opus.
+
+- **Round 1** (commit d14e312 plus the handoff note): no high, one medium, one low. Fixed in 3dfdaf2, with the test "K2 review round 1".
+  - Medium: the fallback node ID `card-<line>` repeated for cards at the same line of two board files (`docs/delivery-board/*.md`). It also equalled a real ID such as `Card-3`. A repeated ID makes the ledger refuse the packet after the session is stored. Now real IDs are taken first, a per-card board file adds its stem, and a taken ID gets `-2`, `-3` and so on.
+  - Low: an empty owner or state cell left a gap in the label (", owner"). Empty cells are now left out.
+- **Round 2** (3dfdaf2): no high or medium; three low. Fixed in d895346, with the tests "K2 review round 2".
+  - No test covered the citation order or the empty edges.
+  - No spawned test covered exit status 2.
+  - The eval did not say that an ID over 64 characters falls back.
+- **Round 3** (d895346, the final code): no high or medium. One low: no test for the 64-character clause. It is on Backlog card K2b.
+
+Not repeats: no earlier review in this file reported generated graph IDs colliding.
+
+## C17 — Train the latent team on split facts (defined 2026-11-29, before the code and any run)
+
+Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the Solver never sees a fact, only what the thinking agents leave in the shared memory. It asks whether trained thoughts then let the Solver answer better than random thoughts do.
+
+### Task (synthetic only)
+
+`runtime/latent_team/split_facts.py` makes the questions from a seed. No GSM8K text, no transcripts. Each question has three fact sentences and one ask, and the answer needs all three facts:
+
+| Family | Facts (one per thinking agent) | Ask | Answer |
+|---|---|---|---|
+| sum | `Ann has 14 shells.` `Ben has 27 shells.` `Cal has 9 shells.` | How many shells do Ann, Ben and Cal have together? | 14 + 27 + 9 |
+| price | `A pen costs $6.` `A cap costs $13.` `Dee buys 4 pens and one cap.` | How many dollars does Dee pay? | 4 × 6 + 13 |
+| chain | `Eve has 40 cards.` `Fay has 12 fewer cards than Eve.` `Gus has 7 more cards than Fay.` | How many cards does Gus have? | 40 − 12 + 7 |
+
+- The numbers are drawn at random for each question: 2 to 60 in sum; prices 2 to 30 and a count of 2 to 9 in price; a start of 20 to 60, a decrease of 2 to 30 (at most two below the start) and an increase of 2 to 30 in chain. So no question can be memorised. Answers do repeat across questions: 250 of seed 1's 300 answers are also an answer in seed 0's set (188 when each is matched once), and no question occurs in both.
+- **Held out:** the training questions and the test questions use disjoint lists of names and objects, and different seeds. The test set is 300 questions, 100 per family. A dev set of 150 questions comes from the training lists with a third seed. It is used only to check that training runs, never to pick a result on the test set.
+- **Who sees what:** fact k goes to thinking agent k, with the ask (C15's `deal`). The Solver sees only the ask. The team is **sealed** (C15's `team.chain(sealed=True)`): every agent's prompt is hidden from the later agents and from the Solver. So the facts can reach the Solver only through what each agent leaves visible: its latent steps and its turn-closing tokens. The keys and values of both were computed while the agent read its fact (see the review record; the design missed the closing tokens).
+
+### Setup
+
+- Model: Qwen2.5-3B-Instruct, bf16, as in C15. Three thinking agents (Planner, Critic, Refiner) and the Solver, with C15's prompts.
+- m = 8 latent steps per thinking agent, in training and in the eval. Greedy decoding, at most 256 new tokens.
+- **What trains** (the base weights stay frozen):
+  - the thought adapter of C13 (`adapter.py`), rank 64, which changes the soft thoughts the thinking agents feed back;
+  - a LoRA of rank 16 on the attention projections, switched on **only while the Solver reads and answers** (a "reader LoRA"). The thinking agents run on the frozen model. So on the writing side only the thought vectors change, and the random control below is written by exactly the same frozen weights.
+- Training target: the worked answer, for example `14 + 27 + 9 = 50.` then `The answer is 50.` and the chat template's close. Cross-entropy on the target tokens only (`team.target_loss`), with gradients flowing back through the Solver's reading of the latent memory into every latent step and into the adapter.
+- 3,000 training questions, one epoch, batch 4, one batch per optimizer step (750 steps), AdamW at 2e-4. These are fixed before the test set is run; the dev set may be used to check that the loss falls.
+- Changed before any test-set run, after a 200-question probe on the dev set: the plan said 6,000 questions and at most 64 new tokens. Training measured 2.4 s per question at a 14.6 GiB peak, so 6,000 would take about 4 hours per run, and there are two runs; 3,000 with one batch per step gives the same 750 optimizer steps as 6,000 at the code's defaults then (batch 4, two batches per step). At 64 tokens the base model was cut off before it answered on all 30 probe questions (single_full scored 0 of 30), so every system now gets 256.
+
+### Systems, all on the same 300 test questions
+
+| System | Weights | What reaches the Solver |
+|---|---|---|
+| single_full | base | the whole question (the ceiling) |
+| alone | base | the ask only (the floor) |
+| text_notes@3 | base | each thinking agent writes a note of at most 8 tokens from its fact; the Solver reads the ask and the three notes. A text hand-off with the same budget, 8 positions per agent |
+| latent_sealed | base | untrained soft thoughts (C15's system) |
+| random_sealed | base | random thoughts at the soft norm |
+| **trained_latent** | adapter + reader LoRA | trained soft thoughts |
+| **trained_random** | the same adapter + reader LoRA | random thoughts at the soft norm. The same reader, with noise for thoughts. The noise's norm still comes from the agent's own state, which has read the fact (review round 2) |
+| random_reader | a reader LoRA trained the same way but on random thoughts | random thoughts. Tells "the reader learned to read the facts out of any latent step's keys and values" apart from "the thought vectors carry them" |
+
+### What counts
+
+- **Primary test (the gate):** trained_latent against trained_random, exact McNemar on the same questions. C17 **passes** if trained_latent is right on at least 10 points more of the questions and p < 0.001.
+- Secondary, reported and not gated: trained_latent against random_reader, text_notes@3, latent_sealed and alone; each family on its own; and accuracy on the 150 dev questions.
+- A negative result is recorded as one.
+- **Not for shipping as is.** The watchdog (W1) treats a loaded thought adapter as opaque mode, for research only, and its configuration check flags one (`faults.py`). A team trained this way would fail W1's legibility and configuration checks, so shipping it would need a design decision from Ruslan. Production teams use untrained soft thoughts.
+
+Predictions, written before the run:
+- The untrained sealed systems stay at the floor, as in C15.
+- text_notes@3 is close to the ceiling, because 8 tokens hold one short fact.
+- The gate is the open question. If it passes, the reader may still learn to read facts from random_reader's keys and values, so random_reader may also rise above the floor.
+
+Clarifications (added 2026-11-30 under the AGENTS.md rule that came in with H16. The owner was away, so these are the recommended answers the design took):
+- Q: Which model? → A: Qwen2.5-3B-Instruct, as in C15, so the floor and ceiling compare with C15's split-fact results.
+- Q: Adapter only, or a LoRA too? → A: both, with the LoRA on only while the Solver reads, so the writing side changes only through the thought vectors (the card names either).
+- Q: Does a GSM8K transfer test belong here? → A: no. Synthetic only, as the card says; GSM8K split facts stay C15's.
+
+### Acceptance for the code
+
+- Standard-library unit tests (no torch): the generator is reproducible by seed; every question has three facts, one ask and the right integer answer; train and test name and object lists are disjoint; the hands follow `deal`.
+- Tiny-model tests (skip without torch):
+  - the reader LoRA is off during the thinking agents' turns and on during the Solver's, and switching it off gives the base model exactly;
+  - the training loss runs through the sealed split chain and its gradient reaches the adapter and the LoRA factors but no base weight;
+  - a short training run lowers the loss and saves a checkpoint that loads back with the same scope;
+  - the default three-agent path and `latent_loss` with its default arguments are unchanged;
+  - text_notes passes each agent's note to the Solver and caps each note at its budget;
+  - the eval runner writes every system and the McNemar comparisons.
+- The full runtime suite still passes.
+
+### Run 1 results (2026-11-29, reader LoRA, test seed 0): the gate fails
+
+The raw reports and checkpoints stay outside the repository (`~/c17/run1` in WSL). Every system answered the same 300 test questions in the same order (`combine` checks this). Qwen2.5-3B-Instruct, bf16, RTX 4090 Laptop, under the shared GPU lock.
+
+| System | Accuracy | sum / price / chain | Mean tokens | s / question |
+|---|---|---|---|---|
+| single_full (ceiling) | 1.000 | 1.00 / 1.00 / 1.00 | 166.7 | 2.07 |
+| alone (floor) | 0.000 | 0 / 0 / 0 | 64.8 | 1.15 |
+| text_notes@3 (8 tokens per note) | 0.027 | 0 / 0.08 / 0 | 182.9 | 2.42 |
+| base_latent (latent_sealed, untrained) | 0.000 | 0 / 0 / 0 | 103.5 | 2.31 |
+| base_random (random_sealed, untrained) | 0.000 | 0 / 0 / 0 | 129.6 | 2.61 |
+| **trained_latent** | **0.007** | 0 / 0 / 0.02 | 21.9 | 0.55 |
+| **trained_random** | **0.007** | 0 / 0 / 0.02 | 32.3 | 1.40 |
+| rreader_random (random_reader) | 0.013 | 0 / 0.02 / 0.02 | 21.6 | 0.57 |
+
+| Test | Only first right / only second right | Exact p | Verdict |
+|---|---|---|---|
+| **Gate:** trained_latent vs trained_random | 2 / 2 | 1.00 | **fails** (difference 0.0 points) |
+| trained_latent vs random_reader | 2 / 4 | 0.69 | |
+| trained_latent vs text_notes | 2 / 8 | 0.11 | |
+| trained_latent vs alone | 2 / 0 | 0.50 | |
+| trained_latent vs latent_sealed (base_latent) | 2 / 0 | 0.50 | |
+| base_latent vs base_random | 0 / 0 | 1.00 | |
+
+Training (750 optimizer steps each):
+
+| Run | Trainable | Loss, first 20 batches to last 20 | Dev accuracy (60) | Time | Peak GiB |
+|---|---|---|---|---|---|
+| soft: adapter + reader LoRA | 262,144 + 7,372,800 | 3.57 to 0.474 | 0.000 | 66 min | 14.58 |
+| random: reader LoRA only | 7,372,800 | 1.79 to 0.460 | 0.033 | 32 min | 7.67 |
+
+Reading:
+- **The run detected no advantage for trained thoughts over random thoughts read by the same reader.** The trained team, with its thoughts or with random ones, answers 2 of 300, no better than the Solver with the ask alone (0 of 300). The trained Solver learned the answer's form. In the raw answers (read outside the repository) all 300 have the trained form `a + b + c = s.` then `The answer is s.`, in the family the ask names, at 21.9 tokens on average. Their numbers look made up. 65 of the 900 operands are one of the question's fact numbers, against 75 of 831 operands with random thoughts.
+- **No benefit from the adapter was seen.** The loss, logged every 25 steps, stayed between 0.45 and 0.57 from step 150 to step 750 in both runs (apart from one 0.86 at step 575 in the soft run). The reader trained on random thoughts scored as well as the one trained with the adapter. This does not show that the thoughts hold no trace of a number. The gate scores whole answers, so a Solver that recovered some facts, or recovered all three and then added wrongly, would also score zero. The operand counts above have no chance baseline either; they only compare the two arms.
+- **The text hand-off was weak too** (8 of 300), so it is not a ceiling for the latent team. At 8 tokens, 547 of the 900 notes held no number at all. Many began "The team needs the…" or "The given fact…" and was cut off. A longer budget or a stricter note prompt would be a fairer text baseline. It was not run.
+- Scope: one model, one training size, m = 8, a reader LoRA of rank 16 on the attention projections.
+
+### Run 2 plan (written 2026-11-29 after run 1's negative result, before run 2)
+
+Run 1 failed the gate (results above). Both of its training runs levelled off at about the same loss, 0.45 to 0.57 from step 150, with the thinking agents frozen. So the second attempt lets the thinking agents learn to write:
+
+- **The LoRA is on in every turn** (`train --lora-scope all`): the thinking agents write with it and the Solver reads with it. The adapter still trains with soft thoughts. The random control trains the same LoRA, everywhere, on random thoughts.
+- Learning rate 5e-4 (run 1: 2e-4). Everything else as in run 1: 3,000 questions, batch 4, 750 steps, m = 8, 256 new tokens.
+- **A fresh test set:** seed 1 (run 1 used seed 0), so nothing about run 2's design was chosen on its test questions. Base systems on it: single_full and alone. text_notes and the untrained latent systems are not rerun; run 1 measured them.
+- **The gate is unchanged:** trained_latent against trained_random from one eval run, at least 10 points and p < 0.001.
+- What run 2 can and cannot show: with the LoRA in the writers, the keys and values of any latent step (random ones too) can learn to carry the facts. If that happens, trained_random and random_reader rise above alone, and the gate then measures what changing the thought mode adds, not by which route the facts arrive.
+- Known channel in both runs (Codex review, high): each thinking agent's turn-closing tokens stay visible to the Solver, and they were computed while the agent read its fact. Every arm has it, but its states depend on each arm's thoughts. So a pass would show an effect of the thought mode, not that the latent steps themselves carry the facts. "Beats alone" would not show it either.
+
+### Run 2 outcome (2026-11-30): stopped by Ruslan, no result
+
+- Stage 1 finished on 2026-11-29 on test seed 1: single_full 298 of 300 (0.993), alone 0 of 300.
+- The training stage started twice and finished neither time:
+  - The first start (2026-11-29 18:00) died with the session that launched it, and left this card's lock in place until 2026-11-30 09:08.
+  - It restarted at 09:08, detached. Ruslan asked to stop all training, and the coordinating session stopped it (SIGTERM to the run's process group). The script released the lock and its queue file itself.
+- No checkpoint was written. No trained system ran on seed 1. **Run 2 has no result**: it neither passes nor fails the gate, and nothing in it bears on whether trained thoughts carry facts.
+- Restart only on Ruslan's word, as planned above: `train --mode soft --lora-scope all --lr 5e-4` and `train --mode random --lora-scope all --lr 5e-4`, each into a new folder, then `eval --seed 1 --checkpoint <soft folder> --systems latent,random --out trained.json` and `eval --seed 1 --checkpoint <random folder> --tag rreader --systems random --out rreader.json`, and `combine` with stage 1's report. Stage 1's report is `~/c17/run2/base.json` in WSL.
+
+### C17 outcome
+
+- **The card's gate failed in the one run that finished** (run 1: 2 of 300 against 2 of 300, p = 1). On this task, a thought adapter with a reader LoRA gave trained thoughts no measurable advantage over random ones. Whether any fact got through in part is not measured.
+- Run 2's question was whether thinking agents that also learn to write could do it. It was stopped before a result, so that stays open.
+- **C16 is not unblocked.** Its choice remains between one agent and a vote of N samples.
+
+### Code review (Codex, read-only)
+
+**Round 1** (commit 96c49e5, before run 1's results were read). No leak was found in the trained_latent against trained_random comparison: one checkpoint, one eval run, the same questions and prompts. The reader LoRA is off for the whole of every thinking turn, closing tokens included. The train and test vocabularies share no word, and the default three-agent path and `latent_loss` are unchanged. Findings:
+
+1. *(high, recorded, not changed)* The turn-closing tokens of each thinking agent are a channel besides the latent steps. They were computed while the agent read its fact, they stay visible to the Solver, and their positions reveal the prompt's length. Every arm has the channel, but its states depend on each arm's thoughts (round 2). Round 2 also found that the design and the handoff said the facts could reach the Solver only through the latent steps. Both now name the closing tokens too. Hiding the closing tokens would change `team.chain`, which W1's watchdog also uses, so it is left for whoever reruns this with a result to explain.
+2. *(medium, recorded, not changed)* The random arm takes its norm from its own trajectory's soft thought, as in C13 and C15. After the first step the two arms' norms can differ. The norm is kept as it was so that C17 compares with those cycles. A positive result would need a fixed-norm control.
+3. *(medium, fixed)* `combine` could compute the gate from two reports (different checkpoints or step counts) or from a training split. It now refuses reports whose model, split, count, seed, steps or token budget differ. It takes the gate's two arms from one eval run, and it marks whether the gate is on the held-out protocol (`heldOut`). Tests: `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`, `test_combine_reports_the_gate_families_and_comparisons`.
+4. *(medium, fixed)* A non-finite last batch skipped the only flush of the window, and a finite loss with a non-finite gradient reached AdamW. The window is now flushed after the loop, and an update whose gradient norm is not finite is skipped and counted. Tests: `test_the_last_window_is_applied_when_its_last_batch_is_skipped`, `test_an_update_with_a_non_finite_gradient_is_skipped`.
+5. *(medium, fixed)* Training into a used folder could leave one run's adapter beside another run's LoRA. `train` now refuses a folder that is not empty, and `eval` loads only checkpoints that `split_facts train` wrote. Tests: `test_a_used_output_folder_is_refused`, `test_eval_refuses_a_lora_that_split_facts_did_not_train`.
+6. *(low, fixed)* The dev eval used 60 questions and 64 tokens. It now uses 150 questions and 256 tokens, as the eval says. Run 1's dev figures are from the old setting and are labelled so.
+7. *(low, fixed)* Random draws depended on the `--tag` label. They are now seeded by the system's kind. Test: `test_each_kind_runs_its_own_thought_mode_and_random_draws_do_not_depend_on_the_tag`.
+8. *(low, fixed)* Some tests would survive the regressions they guard. New tests check that the split loss is the sealed team with the ask only, and that each eval kind runs its own thought mode. The flush and the gradient check have their own tests (item 4).
+
+Not a repeat of an earlier entry: none of these is the same rule or API misuse as a finding recorded for C13 to C15.
+
+**Round 2** (commit 681f56e). It checked the spec and the code. The run 1 arithmetic reproduced: the counts out of 300, the five p-values, the gate's 0-point difference, and run 2's 298 of 300. Findings, all fixed in the next commit:
+
+1. *(high)* The design and the handoff said the facts could reach the Solver only through the latent steps, but the turn-closing tokens (round 1, item 1) are a route too. Their states depend on each arm's thoughts, so the gate measures an effect of the thought mode, not the route. The design, the run 2 plan and the handoff now say so. The code is unchanged (see round 1).
+2. *(medium)* Calling the random arm's thoughts "carrying nothing" overstated it: their norm comes from the agent's own state, which has read the fact. The systems table says so now.
+3. *(medium)* Some run 1 readings went past the recorded figures. "The adapter added nothing" and "flattened" are now the logged loss range. "Makes up the numbers" and the notes' wording are now counts from the raw answers: 65 of 900 operands against 75 of 831, and 547 of 900 notes with no number.
+4. *(medium, code)* `combine` took the gate's arms on their names alone, and `heldOut` checked only the split and the declared count. The gate now needs the eval run to have loaded a checkpoint that `split_facts train` wrote, and it reports that checkpoint's run id and scope. `heldOut` needs the test split, 300 answered questions, m = 8 and 256 tokens. `eval` with a checkpoint now refuses the base systems, which would otherwise keep their base names on trained weights. Tests: `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`, `test_held_out_means_the_whole_protocol`, `test_a_checkpoint_runs_only_the_latent_systems`.
+5. *(medium, code)* Two runs started at once into one empty folder could still mix their parts, and a soft checkpoint missing its adapter loaded as LoRA-only. `train` now claims its folder with an exclusively created file and writes a run id into every part. `eval` refuses a LoRA and an adapter from different runs, and a soft run without its adapter. Tests: `test_two_runs_cannot_claim_one_folder`, `test_a_mixed_or_partial_checkpoint_is_refused`.
+6. *(low, code)* The log could repeat a step number or show step 0 after a skipped update, and it left out the last partial window. A run with no applied update still saved a checkpoint. Log lines now follow applied updates only, the last one included, and a run with none raises before saving. Tests: `test_the_log_has_each_applied_step_once_and_the_last_one`, `test_a_run_with_no_applied_update_saves_nothing`.
+7. *(low, code)* The eval's progress line printed `--tag` raw (AGENTS.md section 6). It is now JSON with ASCII escapes. Test: `test_printed_lines_escape_what_a_tag_contains`.
+8. *(low, tests)* The gate test did not try each condition on its own. The protocol test did not try another split. The tag test compared decoded text, not the seed. The split-loss test did not check `hide` on the Solver's forward. Each now does: the gate test, `test_held_out_means_the_whole_protocol`, the tag test (it compares `torch.manual_seed` arguments), and `test_the_sealed_loss_hides_the_prompts_from_the_solver_forward`.
+9. *(low, docs)* The value ranges were incomplete and the answers do repeat across sets. The `latent_sealed` comparison was missing from the run 1 table. The 750-step equivalence did not name the original batch, and the run 2 restart line gave `eval` training flags. All four are corrected above.
+
+Repeat check: item 7 breaks the section 6 rule on terminal output. No earlier C-cycle entry reports it for the Python runtime. `scripts/check.mjs` reads JavaScript sinks only, and a Python print of a user value cannot be told from a safe one by pattern, so no check rule is added.
+
+**Round 3** (commit 8d1cae6, after main was merged in). The figures reproduced again, including the answer overlap across the two test seeds. Findings, all fixed in the next commit:
+
+1. *(medium, docs)* The reading still said the Solver "could not recover all three facts" and that training "did not make the hand-off carry facts". The gate scores whole answers. The reading and the outcome now say the run detected no advantage over random thoughts, and they note that partial recovery is not measured and that the operand counts have no chance baseline.
+2. *(medium, code)* A checkpoint trained on random thoughts could run as `trained_latent`, and `combine` accepted a report with no run id. `eval` now refuses the latent system on a checkpoint not trained with soft thoughts. Every eval run records the checkpoint's provenance: run id, scope, mode, whether an adapter loaded. The gate needs a soft run with its adapter and a run id, or the legacy mark below. Tests: `test_a_random_reader_checkpoint_cannot_run_the_trained_latent_system`, `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`.
+3. *(medium, code)* Round 2's run id check refused run 1's own checkpoints, which were written before run ids. A checkpoint with no run id in either part now loads, marked `legacy`. One with a run id in one part only is refused. Run 1's two checkpoints load as legacy (checked outside the repository). Test: `test_a_run_1_checkpoint_without_run_ids_loads_as_legacy`.
+4. *(low, docs)* The module description still said facts reach the Solver only through the latent steps, and the cycle's opening framed the thoughts as the only route. Both now name the closing tokens and the state-derived norm of random thoughts.
+5. *(low, docs)* The run 2 restart line lacked `--systems` and `--out`. It now gives both eval commands and the `combine`.
+6. *(low, code)* The last applied update could be missing from the log when the batches after it were skipped. It is logged now. Test: `test_the_last_applied_update_is_logged_when_later_batches_are_skipped`.
+7. *(low, code)* An error could print the output path raw (section 6). The message no longer includes it.
+8. *(low, tests)* The held-out test did not try a report that declares 300 questions but answers 299. It does now.
+
+Repeat check: item 7 repeats round 2's item 7 (the section 6 terminal rule, in this module). The fix removes the path from the message. As round 2 says, no `scripts/check.mjs` pattern can tell a Python message carrying user text from a safe one. The module's printed lines all go through `json.dumps` now. Round 4 found that this sentence was wrong: two `combine` errors still print a system key, which carries `--tag` (round 4, item 1).
+
+**Round 4, the last** (commit 6727558, after main's board edits were merged in). Codex hit its usage limit three times on this round, and the local Claude CLI was too old for another model. So this round was a read-only subagent on Claude Fable 5.2, a different model from the one that wrote the code (Opus 5.5). It was given the eval, the diff and AGENTS.md, not the chat history.
+
+It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and `check.mjs` (393 files, no findings). It recomputed every figure with the module's own code: the accuracies, the family splits, the six p-values, the trainable sizes, 750 steps and the seed overlap. All match. It found no duplicate question within a set and no dev question among the training ones. Every round 3 finding is fixed; it confirmed by reverting items 2, 3 and 6 that their tests then fail.
+
+**No high or medium finding.** As AGENTS.md section 4 says, the four low findings go to Backlog card C17b without a new round:
+
+1. *(low, a repeat of round 2's and round 3's item 7)* Two `combine` errors interpolate a system key read back from a report, and the key carries `--tag` raw. A tag with an escape sequence or a bidi character reaches the terminal unescaped. Under the repeat rule, the fix should be a single helper that every message with a variable goes through, plus a test. The sentence in round 3's repeat check that said otherwise is corrected above.
+2. *(low, tests)* Since round 3 refuses a random checkpoint for the latent system, the mixed-checkpoint test no longer guards the run-id comparison. Two soft runs' parts would still be refused, but no test shows it.
+3. *(low, code)* Only the gate checks provenance. `--tag base` or `--tag rreader` on the wrong checkpoint gives secondary systems misleading names.
+4. *(low, reproducibility)* `combine` needs a `provenance` field that run 1's retained reports, written before round 2, do not have. So run 1's table cannot be rebuilt by `combine` from those reports without rerunning its eval on the GPU from the legacy checkpoints. The figures above came from run 1's own `combine` at the time.
+
+It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
+
+## H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
+
+What changes: the 27 `test_*.py` files in the flat `runtime/tests/` (28 after C17 merged `test_split_facts.py` on 2026-11-30, which joins `latent_team`) move with `git mv`, names unchanged, into `runtime/tests/<package>/`, one folder per package under `runtime/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. A file goes to the package it mostly imports; the pool's HTTP service tests (`test_team_service.py`, `test_transfer_service.py`, `test_fixture_e2e.py`) go to `latent_pool`, where that service lives. The shared helpers (`helpers.py`, `grade.py`, and `chat_template_fixtures.py`, which both `latent_team` and `latent_compare` tests import) stay in `runtime/tests/`. Imports between test files and paths built from `__file__` gain the extra level. The command stays `python -m unittest discover -s tests -t .` from `runtime/`, so AGENTS.md, `runtime/README.md`, the PR template and `.github/workflows/runtime.yml` keep their wording. A short `runtime/AGENTS.md` lists the runtime-only rules and points to the root AGENTS.md for the rest.
+
+Clarifications:
+- Q: The card says "one package per PR". Seven PRs, or one? → A: One (recommended answer, taken while the owner is away; the coordinating session's brief asks for one PR). The count check is about the whole suite, and every extra PR reopens a rename conflict for the open branches that edit runtime tests (T1b; C17 #127 when this was written, merged since).
+- Q: The card says to keep GPU tests in `runtime/tests/gpu/`. Which tests move there? → A: None. No test needs CUDA today: the torch tests skip without torch, and the CUDA strings in tests are fake error messages. No empty folder is added; `runtime/AGENTS.md` says a test that needs CUDA goes to `tests/gpu/` and skips without it.
+- Q: Add a CI job filtered to `runtime/**`? → A: No. `runtime.yml` already runs the runtime tests on every push and pull request, so runtime changes are always checked; a path filter would leave that check pending on pull requests outside `runtime/` and add nothing. The workflow is unchanged.
+- Q: Rename the test files to drop the repeated package name (`latent_hub/test_latent_hub.py`)? → A: No. Unchanged names keep git's rename detection exact, so branches such as T1b merge main without hand edits.
+
+Acceptance (synthetic data only; no GPU):
+
+- E1. Same tests before and after. Before, on `origin/main` dfd20e4 (Windows, Python 3.13, no torch): `Ran 703 tests`, `OK (skipped=162)`, no failures. After the move, the same 703 tests, identified by module, class and method name, run with the same outcome each (pass or skip, and the same skip reason); the new layout tests in E2 are counted separately.
+- E2. `runtime/tests/test_layout.py` fails if a `test*.py` other than itself sits in `runtime/tests/`, if a folder under `runtime/tests/` holding Python files, at any depth, lacks `__init__.py` (discovery would skip it without a word), or if a top-level folder's name is not a package under `runtime/` (`gpu`, from the second clarification, is the one exception). Folders holding no `.py` file, such as a `__pycache__` left by a branch switch, are ignored.
+- E3. `runtime/AGENTS.md` exists, has at most 40 lines, points to the root AGENTS.md, and states: tests use the standard library only, torch is optional and its tests skip without it, the GPU lock procedure before any GPU run, synthetic data only, and only aggregate numbers in commits. A test in `test_layout.py` checks each of these.
+- E4. `node scripts/check.mjs` and `npm run -s test:graph` pass; the command in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml` still runs the whole suite.
+
+### H22 results (2026-11-30, Windows, Python 3.13, no torch)
+
+Measured from `runtime/` with `python -m unittest discover -s tests -t .`, and with a recorder that runs the same discovery and keeps every test's id (module, class, method) with its outcome and skip reason, so the two runs can be compared test by test.
+
+- E1, first baseline: `origin/main` dfd20e4 gave `Ran 703 tests`, `OK (skipped=162)`. After the move: the same 703 ids, each with the same outcome and skip reason, plus the layout tests.
+- E1, final baseline: C17 (#127, 0c1950b) merged into main during the card and added `test_split_facts.py`, which H22 moved to `tests/latent_team/`. On 0c1950b: `Ran 740 tests`, `OK (skipped=188)`. On the branch after the review fixes (merge of main fb9781a): `Ran 747 tests`, `OK (skipped=188)`. None of the 740 ids is missing, none changed its outcome or skip reason, and the 7 new ids are all in `tests.test_layout`.
+- E2: `tests.test_layout` passes on the branch (7 tests). Its temporary-tree tests break each rule in turn: a flat test file, a top-level folder and a nested folder without `__init__.py`, a folder with no runtime package, a `tests/tests` folder, and leftovers holding no `.py` file. The first version did not report the nested folder and flagged the leftovers; review round 1 caught both.
+- E3: `runtime/AGENTS.md` is 24 lines; `RuntimeAgentsTest` checks the link and each rule's phrase.
+- E4: `node scripts/check.mjs` and `npm run -s test:graph` pass (summary lines in the PR). The documented command is unchanged in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml`; one package runs with `-s tests/<package>`.
+
+### H22 review, round 1 (2026-11-30, commit 5feaa08)
+
+Codex had hit its usage limit (until 2026-12-01 00:21), so the independent review came from Claude Fable 5.2, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Two parts. It reproduced `Ran 745 tests`, `OK (skipped=188)` and the same 740 test ids. No high, one medium, five low.
+
+- *(medium)* No results were recorded under the eval, and E1 still named the pre-C17 baseline. Fixed: the results above.
+- *(low)* The handoff still gave 703 tests. Fixed: it now gives 740 plus 7 layout tests.
+- *(low)* The handoff's reason for leaving the old path in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` did not hold: no In-progress card owns either file. Fixed: the handoff now gives the real reason (the brief keeps H22 inside `runtime/`, and `tests/` belongs to H19) and asks the next owner of that test file to fix both strings.
+- *(low)* The eval and the handoff still called C17 #127 an open branch. Fixed.
+- *(low)* The layout check looked only one level down, so a nested folder without `__init__.py` was skipped silently. Fixed, with `test_nested_folders_and_lone_rules_are_reported`.
+- *(low)* Leftover folders with no Python file (a `__pycache__` after a branch switch, `.pytest_cache`) failed the suite locally. Fixed, with `test_leftovers_without_python_are_ignored`.
+- Nits, all fixed: the flat-file rule now matches discovery's `test*.py`; `tests/tests` is reported; the package rule is tested on its own; E2 states the `gpu` exception.
+- Optional, fixed: the board row listed the CI job and `tests/gpu/`, which the clarifications drop; the row now says so. FYI, not changed: the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
+
+### H22 review, round 2 (2026-12-01, commit f4fa042)
+
+The same reviewer (Claude Fable 5.2), on the final diff, two parts. It reproduced `Ran 747 tests`, `OK (skipped=188)`, 740 ids unchanged and 7 new `tests.test_layout` ids, and `check: 402 files, no findings`. It confirmed that every round 1 finding is fixed. No high, no medium, three low, so review stops here; the lows go to Backlog card H22b:
+
+- *(low)* `test_every_package_folder_holds_tests` wants a `test_*.py` directly in each top-level folder, so a package split into subfolders fails it although discovery runs those tests.
+- *(low)* A top-level dot-folder holding a `.py` file (`.ipynb_checkpoints`) is still flagged, against the docstring; discovery never imports it.
+- *(low)* The old path `runtime/tests/test_rule_conformance.py` in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` is tracked only by a handoff sentence, and H19 does not name it.
+- Nit (also in H22b): the folder check matches `test_` while the flat-file rule matches `test`.
+
+## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+
+`docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
+
+What is tested, with no transcript data:
+
+1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
+2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
+3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass, with one more passing test than before.
+
+Clarifications:
+- Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
+- Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
+
+The plan for the first wave of card H20, recorded here and in the H20a PR description: measured on `main` at dfd20e4, the longest files in `src/` are `store.mjs` (954 lines), `cli.mjs` (860), `secrets.mjs` (792), `latent.mjs` (752), `sign.mjs` (710), `token.mjs` (566), `install.mjs` (564) and `server.mjs` (468). `secrets.mjs` and `latent.mjs` are edited by the open W2 and W3 branches, and `sign.mjs`, `token.mjs` and `secrets.mjs` belong under `security/`, which needs Ruslan's review, so they wait. `server.mjs` routes read module-level state (the store, the token, the swarm), so splitting them needs a refactor PR first. The first wave is three pure moves: H20a (this one), H20b (CLI helpers) and H20c (CLI parcel commands).
+
+H20a moves the JSONL transcript parser out of `src/store.mjs` into `src/store/transcript.mjs`: the Codex context filter, agent messages, `messageAt`, line keys, the size limits, `transcriptParser`, `parseTranscript`, `parseTranscriptFile` and `titleFor`. The code moves without edits. `store.mjs` imports what it uses and re-exports `maxMessageBytes` and `maxLineBytes` by name (no `export *`), so every existing import keeps working.
+
+What is tested, with the existing synthetic fixtures:
+
+1. The same `node --test tests/*.test.mjs` result before and after: the same numbers of tests, passes, skips and failures.
+2. `npm run -s test:graph` and `node scripts/check.mjs` pass. `src/` has no raw control or format characters (the check's rule).
+3. The moved code is byte-for-byte the code removed from `store.mjs`, apart from the import lines: a script compares the removed lines with the new file's body.
+4. Every name `store.mjs` exported before is still exported, with the same value: a test imports the module and compares its export names with the list taken on `main`.
+5. `src/store/transcript.mjs` is under H18's 400-line budget and imports nothing from `store.mjs`, so there is no import cycle.
+
+Clarifications:
+- Q: H20 depends on H18, which has not merged. Wait? → A: No (recommended): the new files stay under 400 lines and nothing goes in `src/lib/`, so H18's guards pass whichever merges first. The coordinator assigned this work in parallel.
+- Q: Keep the name `isProvider` and `isProjectSlug` in the store? → A: Yes. They check request input for the server and the MCP tools, not transcript lines, so they stay where their callers import them.
+
+
+
+
+### Review of H20a (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on e354747: no defects.**
+  - The reviewer cut the four ranges from `store.mjs` at dfd20e4 and diffed them against the new file. The only differences were the new import lines, the `export` keyword on three functions, and blank lines at the seams.
+  - It found the export list of `store.mjs` unchanged against dfd20e4, no moved name still referenced in `store.mjs`, no import cycle, and 293 lines, under the budget.
+  - Nit: the cut leaves runs of two blank lines in `store.mjs` where blocks left. Kept, so the PR stays a pure move; a later refactor can tidy them.
+  - Nit: the header says "without changes" although imports and `export` keywords were added. Kept: the eval says what was added.
+  - FYI: the Windows worktree copy has mixed line endings. The index and commit are LF, so CI sees LF.
+- Repeated findings: none.
+
+## H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
+
+Moves `readSmallFile` (with its 8 MiB limit), `openCurrentStore` and `plural` from `src/cli.mjs` into `src/cli/common.mjs`, without edits apart from the relative paths of the lazy imports (`./store.mjs` becomes `../store.mjs`). `cli.mjs` imports them. They are internal to the CLI, so no re-export is needed. This lets later command modules import the helpers without importing `cli.mjs`, which runs the CLI when loaded.
+
+What is tested: the same `node --test` counts before and after; `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; `store.mjs` and `migrate.mjs` are still imported lazily inside `openCurrentStore`, so `node:sqlite` loads only when a command opens the store (a new test imports `src/cli/common.mjs` in a child process and checks that `node:sqlite` is not among the loaded built-in modules); `src/cli/common.mjs` does not import `cli.mjs`.
+
+Clarifications: none.
+
+
+### Review of H20b (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 7c0783e: no defects.** The reviewer confirmed:
+  - the move is verbatim apart from `export` and the two lazy import paths, which are still inside `openCurrentStore`;
+  - `common.mjs` does not import `cli.mjs`;
+  - `cli.mjs` keeps no stale use of the dropped names.
+- Nit: the "does not import cli.mjs" check matches only a quoted `../cli.mjs`. Kept, since the child-process load would also run the CLI if `cli.mjs` were imported.
+- Nit: the 8 MiB "exceeds" paths have no new test. Unchanged moved code, covered as before.
+- FYI: the moved comment "Read one session straight from the ledger database…" reads a little oddly above `openCurrentStore`.
+- Repeated findings: none.
+
+#### CI fix after round 1 (2026-12-01)
+
+CI failed one existing test on all three systems: `P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper` (`tests/readonly-store.test.mjs`). It reads the source of `src/cli.mjs` to check how the CLI opens the ledger, and `openCurrentStore` now lives in `src/cli/common.mjs`. So the eval's "every existing test keeps working without edits" did not hold for this source-reading test.
+
+The test now reads `src/cli.mjs` together with every module under `src/cli/`. What it asserts is unchanged: one read-only open in `openCurrentStore`, which signing and verifying use, and no `new DatabaseSync(` anywhere. It also covers H20c's `src/cli/commands/` and later CLI splits. The local suite run that was going at the time had not yet reached this test, because Windows ran out of processes when four suites ran at once; the runs are now one at a time.
+
+## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the three commands and calls them as before.
+
+Corrected after the move (2026-11-30): `relayServeCommand` was planned to move too, but stays in `cli.mjs`. `scripts/check.mjs` allows its one `listen(port, host, resolve)` beyond loopback only in `src/cli.mjs`, and changing that security rule (owned by H18, needing Ruslan's review) is not a pure move. A new test fails if the listener leaves `cli.mjs`.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `errors.mjs`, `graph.mjs` and `store.mjs` stay lazy.
+
+Clarifications: none.
+
+### Review of H20c (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on dafd7cb: 1 low.**
+  - Low: this eval and the board row still said `relay serve` moves. In the commit it stays in `cli.mjs`, because `scripts/check.mjs` allows that one listener beyond loopback only in `src/cli.mjs`, and changing that security rule is not a pure move. Fixed: the eval and the board row now give the real scope and the reason. `tests/cli-share-split.test.mjs` already fails if the listener leaves `cli.mjs`.
+  - The reviewer compared the moved hunks line by line and found only the relative import paths and the `export` keyword changed. The lazy imports stay lazy, and `cli.mjs` keeps no stale imports.
+  - Optional: the static-import check reads single-line imports only. Kept: the list is compared exactly, so a new single-line import fails it.
+  - Optional: the listener test matches the literal call. Kept, since it fails safe.
+  - Nit: the sqlite test spawns a child process (about 7 s).
+- Repeated findings: none.
+
+## H18 — Structure guards before any move (defined 2026-11-30)
+
+Order, stated plainly: the line counts on main and the open branches came first, then the guards and their tests, written alongside this section.
+
+Why: the 2026-11-30 structure research (npm/cli, fastify, the MCP servers repo, vllm, Aider) recommends small files split by command, route or feature, and leaf helper modules. Cards H19 to H21 will move tests and split source files. H18 adds the guards first and moves nothing, so every move after it is checked.
+
+What changes:
+
+- `scripts/check-structure.mjs` holds the structure rules: H16's repeated-heading check, moved here unchanged, plus a new size rule. `scripts/check.mjs` imports and re-exports them, so its size drops from 517 lines to 455.
+  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json`; 70 files. Each limit is the longest length seen, except `scripts/check.mjs`, which H18 itself shrinks and so starts at its new 455 lines; `tests/fixtures/file-size-pinned.json` keeps the historical lengths (517 for check.mjs) as the ceiling no entry may pass. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
+- `scripts/run-tests.mjs` runs the node:test files under `tests/`, subfolders included. `npm run test:unit` leaves out files named `*.slow.test.mjs`, `test:slow` runs only those, and `test:node` runs all. CI runs every file with `node --test "tests/**/*.test.mjs"` (quoted, so node expands it), and AGENTS.md and the PR template give that command.
+
+Clarifications:
+- Q: Must open branches stay green? → A: Yes (the coordinator's condition). The baseline takes the longest length of each file across main and the six open branches, including files that exist only on a branch.
+- Q: Which files count? → A: Code files only: `.mjs`, `.cjs`, `.js`, `.py`, tests included, `node_modules` excluded. Markdown, JSON and CSS do not.
+- Q: Does H18 rename the slow test files? → A: No. H19 moves test files in parallel, so a rename here would collide with it; H18 adds only the `*.slow.test.mjs` convention, and H19 marks files. Timed alone on 2026-11-30, the slowest were delete.test.mjs (37 s), import-t3 (35 s), handoff-bench (25 s) and citations (17 s).
+- Q: What happens when H19 or H20 moves a listed file? → A: Its entry moves to the new path in the same commit; the pinning test matches it by file name and still refuses a higher count.
+
+Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
+- E1. Lines are counted without a final empty line, the same with LF and CRLF.
+- E2. A new code file of 401 lines is a `file-size` finding at line 1; 400 lines passes; `.md`, `.json`, `.css` and `node_modules` files are never checked.
+- E3. A listed file passes at its recorded length and below, and fails one line above it.
+- E4. (Withdrawn in round 4: the `src/lib/` import rule moved to card H18b.)
+- E5. The runner finds test files in subfolders, skips fixtures, specs and helpers, splits slow from unit, and rejects an unknown mode.
+- E6. CI's test step uses the quoted recursive glob, and the three package scripts exist.
+- E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), one pinned entry covers one file only, so a split cannot keep the old entry and add a copy, and a file name two pinned files share (`run.py`, `report.py`) is not matched by name, so moving one of those updates the pinned fixture too.
+- E8. `node scripts/check.mjs` passes on the tree, and on each open branch merged with this branch: C17, T1b and P1g (checked, no structure finding); X1 (its one long file is in the baseline; its merge was not run); W2 and W3 (not checkable until their existing `src/secrets.mjs` conflict with main is resolved; the size they must keep is recorded below).
+- E9. Every earlier test passes, including H16's heading tests through the re-exports.
+
+
+E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and P1g have no structure finding. W3 merged with main makes src/latent.mjs 826 lines, one more than any branch alone, so its entry is 826. W2 and W3 still conflict with main in src/secrets.mjs (the conflict the coordinator recorded for W2); whoever resolves it must keep the file at 792 lines or fewer, or split it, since W2 alone has 676 and main 792.
+
+### H18 review, round 1 (2026-11-30): Claude Fable 5.2, read-only
+
+Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on this machine is too old for Fable, so round 1 ran as a read-only Fable 5.2 subagent: a different model from the one that wrote H18 (Opus 5.5). Codex runs again once it resets. Two medium, six low, no high. It confirmed 69 baseline lengths against main, C17, T1b, W2 and W3 (P1g has no remote branch, so it was not checked; the 70th, X1, was added after this round), the 517-to-455 drop, the CI glob on Windows with Node 22.14, and that H16's code moved unchanged.
+
+- *(medium)* An active branch outside the five, X1 `claude/x1-bridge-pilot`, has `evals/bridge/items2.mjs` at 417 lines and would have turned red. Fixed: it is in the baseline and the pinned list (70 files). Two old branches about 1,000 commits behind main (`vuek0/subagent-graphs`, `wizardly-pasteur`) are not covered; they would need a fresh merge of main anyway.
+- *(medium)* The pinning test let one pinned entry cover two baseline entries, so a split could keep the old entry and add a copy, and a moved `run.py` took the larger of two limits. Fixed: entries at their own path claim first, a moved entry takes the smallest unclaimed pinned entry with its file name, and each pinned entry covers one file; tested.
+- *(low, fixed)* `lib-boundary` read comments and JSDoc types, and missed `require`, template literals and a bare `..`. Comments are now blanked with offsets kept, and the three forms are found; tested.
+- *(low, fixed)* `run-tests.mjs` now says it skips `tests/fixtures/` where CI's glob does not, and exits 1 when `unit` or `all` finds no file.
+- *(low, fixed)* The baseline test is renamed to say what it checks; the tree itself is checked by `tests/check.test.mjs`.
+- *(low, fixed)* The branch is brought up to date with main (C17 #127 merged).
+- *(low, noted)* H22 moves ten listed runtime tests; whichever of H18 and H22 lands second renames those keys (agreed through the coordinator).
+
+Evidence, 2026-11-30: the full Node run had 9 files cancelled at the 5-minute timeout (install, list-api, mcp-live, mcp, npx-entry, paging, sign, signed-review-head, token), and Playwright had 2 failures (auth, handoff). With other sessions running suites on this machine, `tests/token.test.mjs` alone also times out on the H16 tree before H18 (6 pass, 1 cancelled, about 120 s each way), so these are the known Windows load timeouts, not H18; CI is the check that counts.
+
+### H18 review, round 2 (2026-11-30): Claude Fable 5.2, read-only, on 1066d58
+
+No high or medium finding. It confirmed the round 1 fixes, X1's 417 lines, and that the merge of main kept every heading of both sides with no markers. Four low findings, all fixed with tests:
+
+- *(low, fixed)* Blanking block comments first let a `/*` inside a string or a line comment swallow a real import after it. Strings, template literals and both comment forms are now read in one left-to-right scan, and only comments are blanked.
+- *(low, fixed)* `require('.')` in `src/lib/`, or `require('..')` one folder down, resolved to `src/lib` without a slash and was a false finding.
+- *(low, fixed)* A moved entry took the smallest free pinned entry with its name whatever its own count, so two moved `run.py` files passed or failed by order. It now takes the smallest free limit that fits it.
+- *(low, fixed)* Round 1's record said it confirmed 70 lengths on every branch; it confirmed 69, without P1g.
+
+### H18 review, round 3 (2026-12-01): Codex, read-only, on fa5f05b
+
+Codex's limit had reset, so round 3 ran on Codex. Two medium, five low, no high. It confirmed the 70 entries, the 517-to-455 drop, and that bash passes the quoted glob unchanged to node on all three CI systems.
+
+- *(medium)* A `/*` inside a regex literal opened a "comment" and hid a real import after it. *(medium)* An import written inside an ordinary string was a false finding. Two rounds of fixes to comment blanking had each left a new edge, so the scanner is replaced instead of patched again: `src/lib/` modules use static declarations only, which start a line and are read there (comments, strings and regex literals are never scanned), and a dynamic `import()` or `require()` in `src/lib/` is itself a finding. Tested with the reviewer's cases.
+- *(low, fixed)* Quoted import names (`{ 'a-b' as a }`) and a query or fragment in a specifier are handled; the UTF-16 offset point no longer applies, since nothing is blanked.
+- *(low, fixed)* The CI glob test now matches the `run` step itself, and a new test runs node with the quoted glob on flat, nested and doubly nested files and gets all three.
+- *(low, fixed)* The handoff said 69 files; it says 70.
+- *(noted)* E8: merged with this branch, C17, T1b and P1g have no structure finding, and X1's one long file is in the baseline. W2 and W3 already conflict with main in `src/secrets.mjs`, so their merged trees cannot be checked until that is resolved; the size they must keep is recorded under E8.
+
+### H18 review, round 4 (2026-12-01): Codex, read-only, on a52c423
+
+Three medium, two low, no high. It confirmed the 70 entries, the 517-to-455 drop and the CI glob again.
+
+- *(medium, two findings)* The line-start rule for `src/lib/` still missed valid imports (a line break or a comment between `from` and the specifier, or between `import` and `(`) and still raised false findings (an import line inside a block comment or template literal, `'Call require() here'`, a method named `import`). Four rounds have shown that a pattern scanner cannot read JavaScript imports reliably, and `src/lib/` does not exist yet. So the rule is removed from H18 rather than patched a fourth time, and moved to Backlog card H18b: with H20, a test loads every `src/lib/` module under a `node:module` resolve hook and fails on any import that resolves outside `src/lib/`, so it sees exactly what Node loads. E4 is withdrawn; the size rule, the baseline and the runner are unchanged.
+- *(medium, fixed)* An unknown `run-tests.mjs` mode was put into the error message with `JSON.stringify`, which keeps format and bidi characters. It now goes through `terminalLabel`; tested with U+202E.
+- *(low, fixed)* `./%2e%2e/` specifiers: no longer applies, since the import rule is gone.
+- *(low, fixed)* Main moved on; it is merged again, keeping both checkpoints in docs/handoff.md.
+
+### H18 review, round 5 (2026-12-01): Codex, read-only, on 986d95c
+
+One medium, three low, no high. It confirmed that the import rule, its enforcement and its tests are gone, that the eval, board and handoff all defer it to H18b, and that the quoted glob picks every file the flat one did (71 at this commit).
+
+- *(medium, fixed)* The eval said every baseline limit is the longest length seen; `scripts/check.mjs` starts at its new 455, with 517 kept in the pinned fixture. The wording now says so.
+- *(low, fixed)* A lone CR did not end a line, so a CR-only file of 401 lines passed. CRLF, LF and lone CR all count now; tested.
+- *(low, fixed)* Options passed through `run-tests.mjs` to `node --test` went out verbatim, so node's error could echo a raw bidi character. An option holding a control or format character is refused with an escaped message; tested.
+- *(low, fixed)* Two moved files sharing a name (`run.py`, `report.py`) could trade limits. A shared name is no longer matched by name: moving one of those files updates the pinned fixture in the same commit, where review sees it. No test file shares a name, so H19 and H22 moves are unaffected.
+
+### H18 review, round 6 (2026-12-01): Codex, read-only, on 78d71ef
+
+One medium, three low, no high. It found no defect in the size rule, the line count or the claiming, and confirmed the import rule is fully gone and deferred to H18b.
+
+- *(medium, fixed)* An option passed through `run-tests.mjs` without its value (`--test-name-pattern` alone) took the first test file as its value, so that file was skipped and the run passed. `--` now separates the options from the files, so node refuses the option; a test runs it and expects a non-zero exit.
+- *(low, fixed)* E8 now lists all six branches and what was checked on each.
+- *(low, fixed)* The handoff and E7 now say that moving a file with a shared name (`run.py`, `report.py`) also updates the pinned fixture.
+- *(low, fixed)* The board row said slow and browser tests are out of "the default run"; it now names `npm run test:unit` as the command that leaves slow tests out (`npm test` still runs Playwright, and CI runs everything).
+
+### H18 review, round 7 (2026-12-01): Codex, read-only — last round, on commit 1b2887d
+
+No high or medium finding. It confirmed the 70 entries in the baseline and the pinned fixture, the 517-to-455 drop, that the import rule is gone and deferred to H18b in the eval, board and handoff, that the quoted glob keeps all 71 files of the old flat glob, and the round 5 and 6 fixes. It found no always-passing assertion and no section 6 regression.
+
+- *(low, to Backlog card H18b)* On Linux and macOS, `run-tests.mjs` turns a literal backslash in a test file name into `/`; it should split on `path.sep`. No test file name holds a backslash.
+
+Rounds: 7 (rounds 1 and 2 on Fable while Codex was rate-limited, 3 to 7 on Codex). After this round only this entry and the board changed.
+
+## H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
+
+What is tested: a person who wants to use Context Ledger finds install, first run, the CLI, MCP, the console and privacy without reading process or research files, and every link in the repository still resolves after the move. Synthetic data: none (docs only); the suites run on their usual synthetic fixtures.
+
+Expected results:
+
+1. `docs/README.md` is a map of every Markdown file under `docs/` and of `README.md`, `BENCHMARKS.md`, `AGENTS.md` and `runtime/README.md`: a "For users" half grouped as tutorials, how-to guides, reference and explanation (Diátaxis), and a "For contributors and agents" half. `node scripts/doc-links.mjs` fails when a tracked `docs/**/*.md` that is not a stub is missing from the map.
+2. The user pages live in `docs/user/{tutorials,how-to,reference,explanation}/`. Files are moved with `git mv` in a commit that only renames, so `git log --follow` on each new path reaches its first commit; the stub at each old path is added in a later commit and links to the new path.
+3. `README.md` is user-first and short (at most 150 lines, against 257 before): what the ledger is, Install, a first run, Connect an agent over MCP, Negotiation room, privacy, and links to the map and to `AGENTS.md`. The sections it no longer holds keep every sentence, in a user page. `node scripts/doc-links.mjs --readme-from origin/main` fails when a non-blank line taken out of `README.md` is not a whole line of a page under `docs/user/` or of `docs/README.md` (link targets ignored, since they change with the folder). Headings are left out, because a moved section gets a page title, and the script lists the four lines reworded on purpose by a fingerprint of the whole line, each with its reason. The README keeps an anchor for each section that moved, and each stub an anchor for each section of its page, so old bookmarks still land.
+4. `node scripts/doc-links.mjs` (new, standard library only) reports 0 broken links over all tracked Markdown files: each relative link names a file that exists, and each `#fragment` into a Markdown file names one of its headings. Existence is checked against `git ls-files`, so the case of a name and untracked files count as they do on GitHub. Fragments must match an anchor exactly (headings as GitHub numbers repeats, and explicit `<a id>` or `name` anchors), and the map check counts only inline links. `README.md`, `docs/README.md` and `docs/user/` must not link a stub. Findings are printed through `terminalLine` (AGENTS.md section 6). Its one allowed exception is the `docs/strategy/` link in AGENTS.md, which says "when they exist". `node scripts/doc-links.mjs --self-test` runs its unit cases (in the script, because `tests/` belongs to H19 now).
+5. Nothing that code or tests read moves: `docs/signed-handoff.md` (read by `tests/sign.test.mjs`, named by `src/sign.mjs`), `docs/integrations/*.md` (read by `tests/integrations*.test.mjs`), `docs/brand/` (served by `src/static-files.mjs`, packed by `package.json`), `docs/features.json`, the board, evals, handoff and `docs/architecture.md`. The README keeps the sections tests read: `## Install`, `## Connect an agent over MCP` with its TOML block, and `## Negotiation room`. `node scripts/check.mjs`, `npm run -s test:graph` and `node --test tests/*.test.mjs` pass as on `main`.
+
+Clarifications:
+- Q: The card says "after H17"; H17 has not started. Wait? → A: (recommended, owner away) do the user half now, since it touches none of the files H17 restructures, and leave the `docs/contributing/` move of the board, evals and handoff for after H17, as the card's "not in the same PR as H17" asks. The map lists those files where they are today.
+- Q: Move `docs/signed-handoff.md` and `docs/integrations/` too, with stubs? → A: (recommended) no. Tests read their full text at those paths, and `tests/` belongs to H19 now. They are listed in the map under how-to; the H23 board row lists moving them once H19 has landed as work left on this card.
+- Q: Where do research, competitive and design notes go (`latent-read.md`, `m2b-transfer.md`, `watchdog-*.md`, `competitive-*.md`, `mapper-hub.md`)? → A: (recommended) they stay in `docs/` and are listed in the contributor half; `src/` and `runtime/` cite several of them by path.
+- Q: Wire `scripts/doc-links.mjs` into CI now? → A: (recommended) no: `package.json` and `scripts/check.mjs` belong to H18. The H23 board row lists adding it to CI after H18 lands as work left on this card.
+
+### Results for H23 (2026-11-30)
+
+- Check 1 and 4: `node scripts/doc-links.mjs` → `49 Markdown files, 0 findings`.
+- Check 3: `node scripts/doc-links.mjs --readme-from origin/main` → `49 Markdown files, 0 findings`. README.md is 85 lines (257 before).
+- Check 2: the commit "move user pages into docs/user" changes four files, all renames at 100%; `git log --follow docs/user/how-to/share-a-graph.md` reaches the R1 commits that wrote `docs/parcels.md`.
+- `node scripts/doc-links.mjs --self-test` → `12 cases pass`.
+- Check 5, on the branch after merging `main` at fb9781a (Windows, with the CPU at 100% from about 130 node processes of other sessions): `node scripts/check.mjs` → `check: 408 files, no findings`; `npm run -s test:graph` → 9 of 9. `node --test tests/*.test.mjs` (run before that merge, on the same docs) → 959 tests, 939 pass, 14 skipped, 6 fail. The 6 are time-bounded tests in `handoff-bench`, `secrets`, `token` and `paging`, none of which reads a doc. Run alone, `secrets` and `token` pass and `handoff-bench` still times out under that load. The tests that read the README and docs (`launch-docs`, `integrations`, `integrations-t3`, `brand`, `check`, `console`) pass; `sign` timed out under the same load. The clean run is CI on PR #141. Playwright and the Python runtime suite were not run locally (docs and one standalone script only).
+
+### Review of H23
+
+Codex was at its usage limit (until 2026-12-01 00:21), so round 1 was an independent Claude Sonnet 5.5 subagent, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Round 2 was Codex, once the limit had reset.
+
+Round 1 (commit 28c60fc), no high findings:
+- Medium: checks 1 and 3 of the eval were promised as script checks, but no script or test in the diff ran them. Fixed: `scripts/doc-links.mjs` now runs both (the map check always, the README check with `--readme-from`), and its unit cases run with `--self-test`.
+- Low: `docs/user/explanation/for-judges.md` linked the stub `docs/demo.md`. Fixed, and the link check now fails when the README, the map or a user page links a stub (self-test case "check").
+- Low: the board row did not say that only half of H23 is delivered, and the clarifications named Backlog cards that were not added. Fixed in the H23 row, which lists what is left. This PR may not add other board cards (H17 restructures the board), so the follow-ups are in the row and in `docs/handoff.md`.
+- Low, `scripts/doc-links.mjs`: reference-style links and `<targets with spaces>` were not checked; case and untracked files passed on Windows; parentheses in a target, setext headings, emphasis and HTML in headings, percent-encoded fragments, `//host` and `/root` links, HTML comments and indented code were read wrongly. All fixed, with a self-test case each except multi-line inline code spans, which still go unblanked (no doc in the repository has one).
+- Nit and FYI, no change: the README's Privacy and MCP summaries were checked accurate; the "Moved from the README" line on each new page will read oddly over time; the renames-only commit alone leaves old links broken until the stub commit, which is fine because the PR merges whole.
+
+Repeat check: no earlier review in this file reports a broken link or a missing doc check, so none of these is a repeat.
+
+Round 2, Codex (`codex exec --sandbox read-only`, on 28c60fc plus the uncommitted round 1 fixes), no high findings:
+- Medium: check 5 had no recorded suite results. Fixed in "Results for H23", after merging the newer `main`.
+- Medium: the README's privacy summary dropped a condition: the token keeps other users out only while the database's folder is private. Fixed in the README.
+- Medium, `scripts/doc-links.mjs`: anchors were built with inline code removed (`# Run \`npm ci\`` gave `#run`), and repeats were numbered by base slug, so headings `A`, `A-1`, `A` lost `#a-2`. Fixed: inline code text is kept and repeats take the next free number, as GitHub does (self-test case "repeats, setext, inline code, ids").
+- Medium: the README check matched substrings, so `Keep this.` passed when the page said `Do not Keep this.`, and its prefix exceptions could hide more text on the same line. Fixed: whole lines only, and the exceptions are fingerprints of whole lines (case "lost lines"). The stricter check then found the README's `Evaluate` code block missing from every page; it is now in the map's contributor half.
+- Medium: the map check counted an unused reference definition as a link and missed a root-absolute `/docs/a.md`. Fixed: inline links only, resolved like every other link (case "unmapped").
+- Medium (AGENTS.md section 6): findings printed paths and text through `JSON.stringify`, which leaves bidi and format characters raw. Fixed: every finding line goes through `terminalLine` from `src/text.mjs`.
+- Low: old bookmarks such as `docs/parcels.md#send-through-a-relay` or `README.md#approving-nodes` landed on a page without that anchor. Fixed: the README lists each moved section under its old anchor, and each stub lists the sections of its page under their old anchors.
+- Low: the eval named Backlog cards for the follow-ups, while the board row keeps them on H23. Fixed: the eval now points at the H23 row.
+- Low: `[x](a(b(c)).md)` was skipped, `[id]: <a b.md>` read as `a`, a footnote `[^1]:` read as a link, `doc.md?raw=1` read as the file name, a fence inside a block quote was not blanked, a same-line triple-backtick span opened a fence, and fragments were lowercased before matching explicit anchors. All fixed, each with a self-test case ("link forms", "check"). Multi-line inline code spans are still not blanked; no doc here has one.
+
+Repeat check: the escaping finding is a **repeat**. The review of cycle 1 ("Graph and search JSON passed DEL, C1 controls, bidi/format characters and U+2028/9 to the terminal raw, because `JSON.stringify` only escapes below U+0020") found the same misuse of the same API. AGENTS.md section 4 step 5 asks for a `scripts/check.mjs` rule. That file belongs to card H18, which is open, so this PR does not add the rule. The rule that fits: in `scripts/` and `src/`, a `process.stdout.write` or `console.log` whose argument contains `JSON.stringify(` and no `terminalJson`, `terminalLine` or `terminalLabel` is a finding. It is handed to H18 through the coordinating session and listed as work left in the H23 board row. The other round 2 findings are not repeats.

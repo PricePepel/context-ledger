@@ -24,13 +24,13 @@ except ImportError:
 from latent_compare import items as item_sets
 from latent_compare import models, prompting, prompts, report, run, stats, vllm_engine
 
-from .chat_template_fixtures import FAMILIES, TemplateTokenizer
+from tests.chat_template_fixtures import FAMILIES, TemplateTokenizer
 
 
 # These tests describe the harness with the one mapper it had when it was written (M2b-S,
 # Phi-3.5-mini to Qwen2.5-1.5B): their fixtures hold results for that pair only. Mappers
 # registered since (L5) are taken out of the table while this module runs and put back after;
-# tests/test_latent_pairs.py checks what L5 registered.
+# tests/latent_pairs/test_latent_pairs.py checks what L5 registered.
 _REGISTERED = {}
 
 
@@ -337,7 +337,7 @@ class ItemsTest(unittest.TestCase):
             self.assertEqual(item["group"], "no_system_role")
 
     def test_sources_hold_no_hidden_characters(self):
-        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "latent_compare")
+        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "latent_compare")
         files = glob.glob(os.path.join(folder, "*.py")) + [os.path.abspath(__file__)]
         self.assertGreater(len(files), 5)
         for name in files:
@@ -1326,7 +1326,7 @@ class ReaderTest(unittest.TestCase):
     change: one reader per kind of file. This holds the code to it."""
 
     def test_only_the_three_readers_open_a_saved_phase_file(self):
-        source = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "latent_compare", "run.py")
+        source = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "latent_compare", "run.py")
         with open(source, encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
         callers = set()
