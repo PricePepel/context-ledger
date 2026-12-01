@@ -9812,7 +9812,7 @@ Training holds the sender, the receiver and the mapper on the GPU at once, and t
 | Mistral-7B v0.3 (torch, bf16, 14 GiB of weights) with any of the five | 10 | Not expected to be trainable on 16 GiB: with the smallest partner (Qwen2.5-0.5B, 1 GiB) the two models alone take about 15 GiB before the mapper, its optimizer state and any activation. Stated from the weight sizes; the measured peak of run 1 says how much room training needs on top of the weights |
 | Qwen2.5-7B AWQ and Llama-3.1-8B AWQ (vLLM only) with any model | 26 | Out. vLLM does not hand over a KV cache, and L2 found no checkpoint of either that loads in torch on this machine (AWQ and GPTQ need packages the venv does not have; the FP8 Qwen2.5-7B decompresses to 14.2 GiB and thrashes). This card did not find one either; if one turns up it is a new card |
 
-### Decisions taken before the run (ADR-19 in `docs/architecture.md`)
+### Decisions taken before the run (ADR-22 in `docs/architecture.md`; ADR-19 until H24)
 
 - **One recipe for every pair,** half the M2b-S step counts: stage 1 8,000 steps at batch 4, stage 2 10,000 steps at batch 2, learning rates 3e-4 and 1e-5, QA share 0.7, mapper of 8 blocks, width 384, 6 heads, passages capped at 256 tokens, seed 0, bf16, alignment rule 2. The M2b-S log is the reason: stage 1 was at 0.168 normalized error after 8,000 steps and 0.161 after 15,000, and stage 2 reached its best dev F1 (0.8275 on 100 questions) at step 10,500, with every later evaluation inside the noise of 100 questions. M2b-S took 5.4 hours; half the steps is what lets a batch of pairs fit in a day.
 - **The first run retrains Phi-3.5-mini to Qwen2.5-1.5B with this recipe.** It gives the cost of one mapper (seconds per step in each stage, wall time, peak GPU memory), and it tests the recipe against the registered M2b-S checkpoint on the same items. The recipe is adequate when the lower end of the paired 95% interval of (retrained − registered) `swat` F1 is above −0.05. If it is not, the remaining pairs use the full M2b-S step counts and the batch shrinks to what fits the budget, in the order below. The retrained mapper also uses alignment rule 2 where the registered one uses rule 1 (3 of 200 SQuAD passages differ, L3), so this comparison does not separate the two changes; it bounds them together.
@@ -10318,11 +10318,25 @@ What is tested, with no transcript data:
 1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
 2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
 3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
-4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass, with one more passing test than before.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass; the only new tests are the five in `tests/adr-numbers.test.mjs`.
 
 Clarifications:
 - Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
 - Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+### Review of H24 (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 39a9060: 1 medium, 2 low.**
+  - Medium: the H15 paragraph of `docs/handoff.md` still cited ADR-10a for the Windows token write, so claim 3 ("`ADR-10a` only P1f ones") was false. Fixed (it now cites ADR-10b), with the regression test `H24 review round 1: the H15 token-write handoff cites ADR-10b`. That test fails on 39a9060.
+  - Low: a definition written without a comma after its number would escape the repeat check. Fixed: a new test fails on any bold ADR list item that is neither a definition nor one of the two known discussion items.
+  - Low: the test file exported helpers that nothing imports. Fixed.
+  - Nit: the place test pins words of the ADR titles. Kept, since a retitle should be looked at.
+  - FYI: the L5 heading in this log now reads "ADR-22 …; ADR-19 until H24", so a grep for ADR-19 also finds that one deliberate mention.
+- **Round 2, on 38d92e8 (the final diff): no defects.** All three round 1 findings are closed. The reviewer checked that every remaining ADR-10a citation is a P1f one and that the five tests pass.
+  - FYI: the H15 test matches handoff lines that mention `writeTokenFile`, so a later line about that function must cite ADR-10b too.
+- Repeated findings: none. No earlier review in this log reported a stale citation after a renumbering.
 
 ## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
 

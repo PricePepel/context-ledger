@@ -1,12 +1,12 @@
 """Which pairs get a mapper, in what order, and with what recipe. Standard library only.
 
-The decisions are recorded in docs/evals.md (L5) and docs/architecture.md (ADR-19) and were
+The decisions are recorded in docs/evals.md (L5) and docs/architecture.md (ADR-22) and were
 fixed before any run. Model keys are latent_compare's, so a trained pair's result lands in
 the cell of its table.
 """
 from latent_compare.models import MODELS, backend
 
-# Half the M2b-S step counts, everything else as M2b-S (ADR-19).
+# Half the M2b-S step counts, everything else as M2b-S (ADR-22).
 RECIPE = {"stage1_steps": 8000, "stage2_steps": 10000, "batch1": 4, "batch2": 2, "lr1": 3e-4, "lr2": 1e-5,
           "qa_share": 0.7, "dim": 384, "heads": 6, "ffn": 1536, "blocks": 8, "max_tokens": 256, "seed": 0}
 # The one retry of a pair that runs out of memory: the same number of examples per stage
