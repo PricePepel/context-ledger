@@ -3,9 +3,10 @@
 import { readFileSync } from 'node:fs';
 import { terminalLabel } from '../src/text.mjs';
 
-// Card H16: a level-2 heading in docs/evals.md names one card's section. Repeats that were
-// already there are listed in evals-duplicate-headings.json; any other repeat is a finding.
-const evalsPath = 'docs/evals.md';
+// Card H16: a level-2 heading in an evals file names one section; a repeat within the file
+// is a finding. Card H17 moved each card's evals to docs/evals/<ID>.md and removed the
+// repeats H16 had listed, so no repeat is allowed any more.
+const evalsFile = /^docs\/evals(?:\.md|\/[^/]+\.md)$/u;
 
 // Card H18: a code file stays at 400 lines or fewer, so an agent reads one small file per
 // change and parallel branches rarely edit the same one. Files that were already longer,
@@ -33,7 +34,7 @@ export function sizeFinding(path, text, allowed = knownSizes) {
     : `${count} lines, over the ${sizeBudget}-line budget; split it by command, route or feature, or if you moved a listed file, rename its entry in scripts/file-size-baseline.json (card H18)`;
 }
 
-const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
+const knownRepeats = new Map();
 // A fence closes only on a run of the same character at least as long as the one that
 // opened it, alone on its line (CommonMark), so a shorter run inside it is text (H16 round 1).
 // A fence may also open on a list item's line ("- ```md", "10. ~~~"); its closing run may
@@ -98,9 +99,9 @@ export function structureFindings(path, text) {
   const found = [];
   const size = sizeFinding(path, text);
   if (size) found.push({ index: 0, rule: 'file-size', message: size });
-  if (path === evalsPath) {
+  if (evalsFile.test(path)) {
     for (const { index, heading } of repeatedHeadings(text)) {
-      found.push({ index, rule: 'repeated-heading', message: `"${terminalLabel(heading.slice(3))}" is already a section heading in docs/evals.md; add to that section, or name this card's section differently (card H16)` });
+      found.push({ index, rule: 'repeated-heading', message: `"${terminalLabel(heading.slice(3))}" is already a section heading in this file; add to that section, or name this section differently (cards H16, H17)` });
     }
   }
   return found;

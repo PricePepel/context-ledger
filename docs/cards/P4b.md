@@ -1,0 +1,1 @@
+| P4b Secret scanner and redaction diff | Claude Code (for Ruslan) | PR #47, `ruslan/p4b-secret-scanner` | A standalone scanner (`src/secrets.mjs`) for credentials in transcript text, and `ledger redact <session-id>`, which prints what a redacted hand-off would hide; P4a wires it into signed export later | Done (merged 2026-11-19) |

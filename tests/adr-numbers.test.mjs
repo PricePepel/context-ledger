@@ -56,7 +56,8 @@ test('H24: the renumbered decisions keep their place', () => {
 });
 
 test('H24 review round 1: the H15 token-write handoff cites ADR-10b, not P1f\'s ADR-10a', () => {
-  const h15 = read('docs/handoff.md').split('\n').filter(line => line.includes('writeTokenFile'));
+  // Card H17 moved H15's checkpoint to docs/handoff/H15.md.
+  const h15 = read('docs/handoff/H15.md').split('\n').filter(line => line.includes('writeTokenFile'));
   assert.ok(h15.length > 0);
   for (const line of h15) {
     assert.doesNotMatch(line, /ADR-10a/u);
