@@ -198,9 +198,10 @@ function monthlyClub(text) {
     // The sentence before the price, from the last amount in it on: words before that amount are its.
     const pieces = blocksBefore.at(-1).split(/[.!?]\s/u).pop().split(new RegExp(amount.source, 'gu'));
     // Qualifier words right after an earlier amount are that amount's ("$5 one-time signup fee,
-    // then $18 per month").
+    // then $18 per month"), and so is a bracket right after it ("$5 (one-time fee), then $18").
     const sentenceBefore = pieces.length > 1
-      ? pieces.at(-1).replace(/^\s*(one[\s\p{Pd}]?time|up[\s\p{Pd}]?front|once)\b/u, '') : pieces[0];
+      ? pieces.at(-1).replace(/^\s*(\([^)]*\)|\[[^\]]*\])/u, '')
+        .replace(/^\s*(one[\s\p{Pd}]?time|up[\s\p{Pd}]?front|once)\b/u, '') : pieces[0];
     // A heading's "§" at the start of the next block does not hide what it says.
     const [own, rawNext = ''] = after.split('|');
     const next = rawNext.replace(/^\s*§/u, '');
@@ -226,17 +227,31 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
   const blockEnd = p.text.indexOf('|', match.index);
   const block = p.text.slice(blockStart, blockEnd < 0 ? undefined : blockEnd);
   const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 12);
-  // The start of a range ("3pm to 9pm", "open 3pm") is an opening time, not a closing one.
-  if (/^\s*(\p{Pd}|to\b|until\b|till\b|through\b)/u.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
+  // The start of a range ("3pm to 9pm", "3pm–9pm", "open 3pm") is an opening time, not a closing
+  // one. A dash followed by words starts a note ("close at 3pm — last orders at 2:45").
+  if (/^\s*(\p{Pd}\s*\d|to\b|until\b|till\b|through\b)/u.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
 });
 // Closed on Tuesdays, but not "Tuesday we are never closed", "not closed on Tuesdays", or a
 // closure on another day next to "open Tuesday" ("Closed Monday, open Tuesday", "Open Tuesday,
-// closed Monday").
+// closed Monday"). D4b: a Tuesday followed by its own times is open ("Closed Monday, Tuesday
+// 7am–3pm"); a comma between Tuesday and "closed" ends the closure only when other words or
+// times stand between them ("Tuesday 7am–3pm, closed Monday"), not day names ("Tuesday, closed",
+// "Tuesday and Wednesday, closed"), and only when Tuesday is not "open Tuesday" and "closed" is
+// not another day's ("Tuesday, closed Monday").
+const dayName = String.raw`(mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(day)?s?\b`;
+const dayList = new RegExp(String.raw`^(\s|[,;:&\p{Pd}]|and\b|${dayName})*$`, 'u');
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
-  .some(match => !/\b(never|not|no longer)\b|n't\b|\bopen/u.test(match[0]) &&
-    !(match[0].startsWith('closed') ? false : /[,;]/u.test(match[0])) &&
-    !/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, match.index - 12), match.index)));
+  .some(({ 0: found, index }) => {
+    if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;
+    if (/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))) return false;
+    const end = index + found.length;
+    if (found.startsWith('closed')) return !/^\s*:?\s*(\d|from\b)/u.test(p.text.slice(end, end + 12));
+    const between = found.replace(new RegExp(`^${day}`, 'u'), '').replace(/closed$/u, '');
+    if (!/[,;]/u.test(between)) return true;
+    return dayList.test(between) && !/\bopens?(\s+on)?\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))
+      && !new RegExp(String.raw`^\s*(on\s+)?${dayName}`, 'u').test(p.text.slice(end, end + 16));
+  });
 
 /** The client's final word: 15 requirements, each a test on the page. */
 export const requirements = [
