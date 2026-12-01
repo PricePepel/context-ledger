@@ -66,9 +66,9 @@
     "tests/store/review-events.test.mjs": 424,
     "tests/server/routes.test.mjs": 474,
     "tests/store/scope.test.mjs": 485,
-    "tests/secrets.test.mjs": 1096,
-    "tests/sign.test.mjs": 1277,
+    "tests/security/secrets.test.mjs": 1096,
+    "tests/security/sign.test.mjs": 1277,
     "tests/server/swarm.test.mjs": 553,
-    "tests/token.test.mjs": 1087
+    "tests/security/token.test.mjs": 1087
   }
 }
