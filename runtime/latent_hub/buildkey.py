@@ -28,9 +28,11 @@ KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
 SKIP_PREFIXES = ("readme", "license", "licence", "notice", "use_policy", ".git")
 SKIP_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".pdf")
-# transformers picks the checkpoint in this order (SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME, ...)
-CHECKPOINTS = (("model.safetensors.index.json", True), ("model.safetensors", False),
-               ("pytorch_model.bin.index.json", True), ("pytorch_model.bin", False))
+# transformers (4.57, loading from a snapshot folder) picks the checkpoint in this order: the
+# single file before the shard index, within each format (SAFE_WEIGHTS_NAME, SAFE_WEIGHTS_INDEX_NAME,
+# WEIGHTS_NAME, WEIGHTS_INDEX_NAME in modeling_utils._get_resolved_checkpoint_files)
+CHECKPOINTS = (("model.safetensors", False), ("model.safetensors.index.json", True),
+               ("pytorch_model.bin", False), ("pytorch_model.bin.index.json", True))
 
 
 def cache_root(env):

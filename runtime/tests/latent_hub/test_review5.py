@@ -142,6 +142,7 @@ class Inventory(Base):
 
     def test_an_index_naming_itself_gives_no_key(self):
         files = make_model(self.env["HF_HUB_CACHE"], MODEL_C, revision="c" * 40)
+        os.remove(os.path.join(files, "model.safetensors"))   # else the single file wins (round 6)
         with open(os.path.join(files, "model.safetensors.index.json"), "w", encoding="utf-8") as handle:
             json.dump({"weight_map": {"w": "model.safetensors.index.json"}}, handle)
         self.assertIsNone(buildkey.key_of(MODEL_C, self.env))

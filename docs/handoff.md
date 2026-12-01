@@ -74,6 +74,7 @@ What the next owner should know:
 - The package ships **no manifest yet**, so `LATENT_HUB` stops the runtime with a sentence saying so, and the pull command does the same. Shipping one needs parts converted to safetensors with the header above, a host for the files, and Ruslan's licence decision on Qwen2.5-3B (mapper-hub.md section 6).
 - A verified hub route answers 501 until T1b's runner exists; it plugs in as `serve.register_library(..., runner_factory=...)`.
 - Hashing the weights at startup reads every weights file once. If that is slow for large models, cache the digests by size and modification time in a later card.
+- The checkpoint order in `buildkey.CHECKPOINTS` follows transformers 4.57 loading from a snapshot folder (single file before its index, safetensors before `.bin`). If the runner pins another transformers version or passes loader options such as `use_safetensors`, check that order again. Pull publishes only by a hard link relative to the folder handle (POSIX) or by `rename` on Windows, and refuses elsewhere.
 
 ## Current checkpoint — H23 user docs apart from contributor docs, first half (2026-11-30)
 

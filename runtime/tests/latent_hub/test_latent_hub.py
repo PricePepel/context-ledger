@@ -11,7 +11,7 @@ import unittest
 
 from latent_hub import plan
 from latent_hub.library import LibraryError, MAX_PART_BYTES, Library, NotCovered, build_key, canary_passes
-from latent_hub.download import HttpsOnly, fetch, part_url
+from latent_hub.download import HttpsOnly, _fetch as fetch, part_url
 from latent_hub.store import local_name, read_verified
 
 try:

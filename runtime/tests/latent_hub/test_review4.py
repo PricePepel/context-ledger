@@ -106,6 +106,7 @@ class Indexes(Base):
         for body in ("[1, 2]", '"text"', "{}", '{"weight_map": []}', '{"weight_map": {}}'):
             with self.subTest(body=body):
                 files = make_model(cache, MODEL_C, revision="c" * 40)
+                os.remove(os.path.join(files, "model.safetensors"))   # else the single file wins (round 6)
                 with open(os.path.join(files, "model.safetensors.index.json"), "w", encoding="utf-8") as handle:
                     handle.write(body)
                 self.assertIsNone(buildkey.pin_of(MODEL_C, self.env))

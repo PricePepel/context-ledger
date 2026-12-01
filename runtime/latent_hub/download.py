@@ -5,8 +5,11 @@ A download goes to a private staging file in the checked folder, is checked comp
 it is still that private file, and only then is published under its SHA-256, without ever
 replacing an entry that is already there. What then stands in the folder is read back by
 every load check, within the same folder (handle on POSIX, identity checks on Windows).
-Only this download's own staging file is ever removed; a part already in the folder, valid
-or not, and a file changed by someone else are reported and left alone.
+Only this download's own staging file is ever removed, after checking that the name still
+holds that file; a part already in the folder, valid or not, and a file changed by someone
+else are reported and left alone. Where the OS offers no publication that cannot replace an
+entry (hard link relative to the folder's handle on POSIX, rename on Windows), pull refuses.
+The library's checked entry point is pull_part; _fetch alone checks only size and SHA-256.
 """
 import contextlib
 import hashlib
@@ -24,6 +27,10 @@ from .store import (LINKED, _anchor, _at, _folder, _identity, _linked, _same_fol
 
 # Hard-link publication (atomic, never replaces) where the OS has linkat.
 LINK_RELATIVE = os.link in os.supports_dir_fd
+# os.rename refuses an existing name on Windows only; elsewhere it would replace it.
+RENAME_REFUSES = os.name == "nt"
+NO_SAFE_PUBLISH = ("This system offers no way to move a download into place without the risk of replacing "
+                   "another file; nothing was downloaded.")
 
 
 class HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -60,7 +67,10 @@ def _stage(anchor, folder, before):
     """(file object, name, lstat) of a new private staging file inside the checked folder:
     created exclusively, never through a link, relative to the folder's handle where the OS
     has one (POSIX), else by mkstemp after checking the folder is still the checked one. Until
-    it returns, a staging file it made is its own to close and remove."""
+    it returns, a staging file it made is its own to close and remove (only while the name
+    still holds it; one it cannot even inspect is left in place)."""
+    if not (anchor is not None and LINK_RELATIVE) and not (anchor is None and RENAME_REFUSES):
+        raise LibraryError(NO_SAFE_PUBLISH)
     if anchor is None:
         _same_folder(folder, before)
         handle, path = tempfile.mkstemp(dir=folder, prefix=".fetch-")
@@ -70,30 +80,24 @@ def _stage(anchor, folder, before):
         flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         handle = os.open(name, flags, 0o600, dir_fd=anchor)
     try:
-        out = os.fdopen(handle, "w+b")
+        staged = os.fstat(handle)
     except BaseException:
         os.close(handle)
-        _unlink(anchor, folder, before, name)
         raise
     try:
-        return out, name, os.fstat(out.fileno())
+        return os.fdopen(handle, "w+b"), name, staged
     except BaseException:
-        out.close()
-        _unlink(anchor, folder, before, name)
+        os.close(handle)
+        _discard(anchor, folder, before, name, staged)
         raise
-
-
-def _unlink(anchor, folder, before, name):
-    with contextlib.suppress(OSError, LibraryError):
-        path, where = _at(anchor, folder, name)
-        if anchor is None:
-            _same_folder(folder, before)
-        os.unlink(path, **where)
 
 
 def _publish(anchor, folder, before, staging, staged, target_name):
     """Move the checked staging file into place under `target_name`, inside the checked folder,
-    and confirm that what now stands there is the file that was checked."""
+    and confirm that what now stands there is the file that was checked. The staging name is
+    removed afterwards by _discard, only if it still holds that file. Publication never
+    replaces an entry: a hard link (POSIX) and rename on Windows both fail if the name exists;
+    with neither, _stage has already refused."""
     source, where = _at(anchor, folder, staging)
     target, _ = _at(anchor, folder, target_name)
     try:
@@ -106,14 +110,11 @@ def _publish(anchor, folder, before, staging, staged, target_name):
         if anchor is not None and LINK_RELATIVE:
             # link fails if the name exists, so nothing already there is ever replaced
             os.link(source, target, src_dir_fd=anchor, dst_dir_fd=anchor, follow_symlinks=False)
-            os.unlink(source, dir_fd=anchor)
-        elif anchor is not None:
-            if _exists(target, where):
-                raise FileExistsError(target)
-            os.rename(source, target, src_dir_fd=anchor, dst_dir_fd=anchor)
-        else:
+        elif anchor is None and RENAME_REFUSES:
             _same_folder(folder, before)
             os.rename(source, target)   # on Windows rename refuses an existing name
+        else:
+            raise LibraryError(NO_SAFE_PUBLISH)
     except FileExistsError:
         raise LibraryError("Another file appeared where the part belongs while it was downloaded; "
                            "it was left alone and the download was not kept.") from None
@@ -123,17 +124,10 @@ def _publish(anchor, folder, before, staging, staged, target_name):
         raise LibraryError("Another file took the downloaded file's place; check the library folder.")
 
 
-def _exists(path, where):
-    try:
-        os.stat(path, follow_symlinks=False, **where)
-    except FileNotFoundError:
-        return False
-    return True
-
-
 def _discard(anchor, folder, before, staging, staged):
     """Remove this download's own staging file, and nothing that took its name since. On
-    Windows, a folder that is no longer the checked one is left untouched."""
+    Windows, a folder that is no longer the checked one is left untouched. Left open: an entry
+    swapped in between this check and the unlink (see the threat model in docs/evals.md)."""
     name, where = _at(anchor, folder, staging)
     try:
         if anchor is None:
@@ -168,9 +162,10 @@ def _download(part, url, out, opener, timeout):
         raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256; it was not kept.")
 
 
-def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
-    """Download one part into `folder` and keep it only when it passes every check (see the
-    module text). A part already there and correct is not downloaded again; anything else
+def _fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
+    """Download one part into `folder` and keep it only when it passes the manifest's size and
+    SHA-256 and `validate` (pull_part passes the safetensors and header checks; use that). A
+    part already there and correct is not downloaded again; anything else
     already there under the part's name is reported and left alone, never replaced. Only
     https is read, and a redirect to anything else is refused. The runtime never calls this
     on its own. Returns the path."""
@@ -212,7 +207,7 @@ def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
             # What now stands there must pass every load check, in this same folder (its handle
             # is still open), or the pull did not succeed. It is not removed: not ours any more.
             try:
-                placed = read_verified(folder, part, expect=_identity(before))
+                placed = read_verified(folder, part, expect=_identity(before), anchor=anchor)
                 if validate:
                     validate(placed)
             except LibraryError as error:
@@ -226,6 +221,7 @@ def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
 
 
 def pull_part(part, base_url, folder, hub_id, opener=https_open, timeout=60):
-    """fetch, keeping the file only when it is a safetensors file for this hub, role and build
-    (checked before it is moved into place). Returns the path."""
-    return fetch(part, base_url, folder, opener, timeout, validate=lambda data: check_bytes(data, part, hub_id))
+    """Download one part, keeping it only when it matches the shipped manifest and is a
+    safetensors file for this hub, role and build (checked before it is moved into place, and
+    read back after). The library's checked publication entry point. Returns the path."""
+    return _fetch(part, base_url, folder, opener, timeout, validate=lambda data: check_bytes(data, part, hub_id))

@@ -9,7 +9,7 @@ from unittest import mock
 
 from latent_hub import store
 from latent_hub.library import LibraryError
-from latent_hub.download import fetch, pull_part
+from latent_hub.download import _fetch as fetch, pull_part
 from latent_hub.store import check_folder, load_part, read_verified
 from tests.latent_hub.fixtures import BASE, HUB, cache_env, library, serve_parts
 

@@ -118,22 +118,23 @@ def _at(anchor, folder, name):
     return (name, {"dir_fd": anchor}) if anchor is not None else (os.path.join(folder, name), {})
 
 
-def read_verified(folder, part, expect=None):
+def read_verified(folder, part, expect=None, anchor=None):
     """The bytes of a stored part, after checking the folder, the file and its size and SHA-256
     against the manifest. A file swapped on disk after the check cannot reach the loader.
-    With `expect` (a folder identity), the folder must still be that folder."""
+    With `expect` (a folder identity), the folder must still be that folder; with `anchor` (an
+    open handle on it), the file is opened through that handle."""
     check_part(part)
     folder, before = _folder(folder)
     if expect is not None and _identity(before) != expect:
         raise LibraryError("The library folder changed while it was used; nothing from it is used.")
     try:
-        return _read(folder, before, part)
+        return _read(folder, before, part, anchor)
     except OSError:   # an inspection of an opened file failed
         raise LibraryError(f"{part['file']} could not be checked; it is not read.") from None
 
 
-def _read(folder, before, part):
-    with _anchor(folder, before) as anchor:
+def _read(folder, before, part, given=None):
+    with (contextlib.nullcontext(given) if given is not None else _anchor(folder, before)) as anchor:
         name, where = _at(anchor, folder, local_name(part))
         try:
             seen = os.stat(name, follow_symlinks=False, **where)

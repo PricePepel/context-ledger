@@ -10601,9 +10601,9 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the https base address the files are served from, with `--from`;
   - the folder, with `--folder` (default `LATENT_HUB`).
 
-  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails leaves nothing behind; a part already in the folder is reported and left alone.
+  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails before it is moved into place leaves nothing behind. One that fails the read-back after it was moved into place is reported and its entry is left for the user to remove. A part already in the folder is reported and left alone.
 
-### Threat model (added after review round 4, refined after round 5)
+### Threat model (added after review round 4, refined after rounds 5 and 6)
 
 The library folder can be changed by more than the user's own runtime: a sync tool, another account that shares the folder, or a program running as the user. Some of these cannot edit the package or the code, so no guarantee here assumes they can. This card makes two kinds of guarantee, and they differ in strength.
 
@@ -10613,12 +10613,13 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - The server is asked only for bytes. It never decides what is valid.
 
 **What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
-- Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists.
+- Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists. Where neither is available, pull refuses before it downloads.
 - A part that is already there, valid or not, and any file that appears meanwhile are reported and left alone.
 - The command removes only its own staging file, after checking that it is still that file.
 - On POSIX, staging, publication, the read-back after publication, and cleanup all go through one open handle on the checked folder.
 - On Windows the standard library has no handle-relative calls. The folder's identity is checked again before staging, before publication and before cleanup, and a folder that changed is left untouched.
-- Left open: the moment between such a Windows check and the call that follows it.
+- Left open: the moment between such a Windows check and the call that follows it, and on POSIX the moment between checking that the staging name still holds this download and removing that name. A writer that swaps an entry in at exactly that moment can have it removed. Neither gap lets a writer choose the bytes the runtime accepts.
+- A failure after publication (the read-back fails) leaves the published entry in place and says so: it is no longer only the download's own file.
 - A pull reports success only if the published part passes every load check in the same folder.
 
 ### What is tested and the expected result
@@ -10798,3 +10799,23 @@ Verdict: request changes. There were 3 medium and 4 low findings and no high one
    - Added: tests for the folder boundaries (item 2), the lifetime of the part bytes in pull and in registration, and preservation of a part with a bad digest.
    - The FIFO test now runs with a deadline in a daemon thread, so a missing `O_NONBLOCK` fails it instead of hanging it.
    - The decoder-digest receipt test stays: it guards behaviour the parent commit already had.
+
+### T1d review, round 6 (2026-12-01, Codex, read-only, of 38b558f)
+
+Verdict: request changes. There were 3 medium and 5 low findings and no high one. Codex confirmed that both of Ruslan's rules hold on the production path and that the threat model's split between the integrity of what loads and best-effort writes is sound. Regression tests are in `runtime/tests/latent_hub/test_review6.py`. Every runtime test passes on Windows (859, 195 skipped) and on Linux in WSL (859, 186 skipped).
+
+1. *(medium, repeat of round 4 item 1, itself a repeat of rounds 2 and 3)* On POSIX, publication removed the staging name unconditionally after the hard link, so an entry swapped in under that name could be deleted. The error cleanup in staging did the same.
+   - Publication no longer removes anything. The staging name is removed only by `_discard`, after checking that it still holds this download, and staging's own error path uses the same check.
+   - The remaining gap between that check and the removal is now stated in the threat model.
+   - Repeat rule (AGENTS.md section 4): the API changed so the mistake cannot be written. `_unlink`, the only helper that removed a name without an identity check, is gone, and the one remaining removal (`_discard`) takes the identity it must match. No `scripts/check.mjs` rule can tell a checked removal from an unchecked one reliably.
+   - Test: an entry put under the staging name right after publication survives the pull.
+2. *(medium)* The POSIX fallback without directory-relative links checked for the target and then renamed, which could replace an entry created in between. A POSIX system without those calls also reached the plain rename meant for Windows.
+   - Publication now has exactly two forms: a hard link relative to the folder's handle, or `rename` on Windows (which refuses an existing name). Without either, pull refuses before it downloads anything, and `_publish` refuses again if the capabilities are missing.
+   - Tests: no safe primitive is a refusal with nothing written or downloaded, and losing the primitive after staging still publishes nothing.
+3. *(medium)* The checkpoint order put the shard index before the single file. Transformers 4.57, loading from a snapshot folder, picks the single file first in each format: `model.safetensors`, its index, `pytorch_model.bin`, its index. A snapshot with a usable `model.safetensors` and a stale index got no key. The order now matches, and a stale index beside the chosen file is hashed as another input.
+   - Tests: a single file beside a stale index, in both formats, gets a key that follows the file; safetensors wins over a `.bin` index. The round 3 to 5 index tests now remove `model.safetensors` first, so they still test the index path.
+4. *(low)* The read-back opened a second folder handle, and the round-5 swap test could pass without the identity check. The read-back now opens the part through the download's own handle (`read_verified(..., anchor=...)`). New tests: a plain replacement folder holding an identical valid part fails the pull on every system, and a folder swapped before staging or before cleanup is left untouched.
+5. *(low)* The eval and the design said a failed download leaves nothing behind. That holds before publication. After publication a failed read-back leaves the entry, and the docs now say so. Test: both outcomes.
+6. *(low)* `fetch` could publish bytes without the safetensors and header checks if a caller left out the validator. It is now the private `_fetch`, and `pull_part` is documented as the checked entry point. Runtime loads refuse such bytes in any case.
+7. *(low)* The part-inspection test failed every `os.fstat`, so it could stop at the folder. It now fails only the part's descriptor and checks that it did.
+8. *(low)* The direct-mapper startup error printed the checkpoint path and the exception verbatim. Both are now escaped with `ascii()`. Test: a path with ESC, a line break and a bidi override prints as printable ASCII.

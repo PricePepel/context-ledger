@@ -125,9 +125,11 @@ class BuildIdentity(Base):
         for shard in ("sub/model-00001.safetensors", "missing.safetensors"):
             with self.subTest(shard=shard):
                 files = make_model(cache, MODEL_C, revision="c" * 40)
+                os.remove(os.path.join(files, "model.safetensors"))   # else the single file wins (round 6)
                 with open(os.path.join(files, "model.safetensors.index.json"), "w", encoding="utf-8") as handle:
                     json.dump({"weight_map": {"w": shard}}, handle)
                 self.assertIsNone(buildkey.key_of(MODEL_C, self.env))
+        files = make_model(cache, MODEL_C, revision="c" * 40)
         with open(os.path.join(files, "model.safetensors.index.json"), "w", encoding="utf-8") as handle:
             json.dump({"weight_map": {"w": "model.safetensors"}}, handle)
         self.assertIsNotNone(buildkey.key_of(MODEL_C, self.env), "a flat, hashed shard is fine")
