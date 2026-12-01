@@ -8,6 +8,18 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: K2 project graph in the ledger (2026-11-30)
+
+Branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.
+
+- **Run.** With the ledger started, `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>]`. Add `--dry-run` to see the plan without a ledger.
+- **What it stores.** The doc files become `file` artifacts of the project. A digest session is imported, one message per map entry. The cards are published as graphs: `docs-open` for cards that are not Done, `docs-done` for Done cards, split every 100 cards.
+- **Reading it.** `graph_list` with the project finds the graphs. Then `context_for` on `docs-open` gives the open work, and `session_read` of a cited line gives the section with its doc file and lines.
+- **Snapshots.** Unchanged docs give the same IDs. Changed docs give a new snapshot beside the old one, and nothing runs the command by itself.
+- **Limits.** A `context_for` question drops words under three letters (G9), so ask with title words, not a two-character ID such as K2. The digest is stored as a `claude` session, and the graphs have no edges.
+
+Next: run it on this repository after merge, and give Codex the project slug.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
