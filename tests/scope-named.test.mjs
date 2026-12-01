@@ -170,3 +170,19 @@ test('G9c review: a question that matches nothing names every current decision a
   assert.match(text, /\nscope: the question matched none of the 8 nodes; call context_for without a question for the whole graph\n$/u);
   store.close();
 });
+
+test('G9b review (moved for G9c): a rendered list with one item shown and one left out names the first and counts the second', () => {
+  const store = openStore(':memory:');
+  const session = store.importTranscript({ provider: 'claude', source: 'two.jsonl', transcript: [
+    say('The ledger stays on port 4317.'), say('The server binds to loopback only.'),
+  ].join('\n') });
+  const graph = store.publishGraph({ version: 2, sessionId: session.id, party: 'leo', edges: [], nodes: [
+    { id: 'port', kind: 'decision', label: 'The ledger stays on port 4317', evidenceLines: [1] },
+    { id: 'loopback', kind: 'decision', label: 'The server binds to loopback only', evidenceLines: [2] },
+  ] });
+  const { text } = store.getGraphContext(graph.id, { question: 'port' });
+  assert.match(text, /^current decisions: port; 1 more left out$/mu);
+  assert.ok(!text.includes('- loopback'), 'no node line for the left-out decision');
+  assert.match(text, /^left out: decision loopback: The server binds to loopback only$/mu, 'G9c names it');
+  store.close();
+});

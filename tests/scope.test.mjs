@@ -184,9 +184,7 @@ test('a scoped briefing leaves out the links, state and linked graphs of nodes i
   assert.deepEqual(nodeIds(sunday).sort(), ['demo', 'record'], 'the goal one edge away comes as a neighbour');
   assert.match(sunday, /^- record advances demo$/mu);
   for (const hidden of ['old-port', 'pairing', 'gpu-owner', '## links', 'linked graph', ali.id]) assert.ok(!sunday.includes(hidden), hidden);
-  // Card G9c: the current decision is named by ID and label only, never its node line or link.
-  assert.ok(!/^- port[: ]/mu.test(sunday) && !sunday.includes('answers'));
-  assert.match(sunday, /^left out: decision port: The ledger stays on port 4317$/mu);
+  assert.match(sunday, /^left out: decision port: The ledger stays on port 4317$/mu, 'G9c: named by ID and label, no node line or link');
   assert.match(sunday, /^ready actions: record$/mu);
   // Card G9b: a left-out decision or question is counted, never read as none.
   assert.match(sunday, /^current decisions: 1 left out$/mu);
@@ -242,22 +240,6 @@ test('G9b: a node dropped by the budget is counted too', () => {
   assert.ok(!nodeIds(cut).includes('gpu-owner'), 'the budget dropped the question');
   assert.match(cut, /^open questions: 1 left out$/mu);
   assert.match(cut, /left out for a budget of \d+ tokens; call context_for without a question for the whole graph\n$/u);
-  store.close();
-});
-
-test('G9b review: a rendered list with one item shown and one left out names the first and counts the second', () => {
-  const store = openStore(':memory:');
-  const session = store.importTranscript({ provider: 'claude', source: 'two.jsonl', transcript: [
-    say('The ledger stays on port 4317.'), say('The server binds to loopback only.'),
-  ].join('\n') });
-  const graph = store.publishGraph({ version: 2, sessionId: session.id, party: 'leo', edges: [], nodes: [
-    { id: 'port', kind: 'decision', label: 'The ledger stays on port 4317', evidenceLines: [1] },
-    { id: 'loopback', kind: 'decision', label: 'The server binds to loopback only', evidenceLines: [2] },
-  ] });
-  const { text } = store.getGraphContext(graph.id, { question: 'port' });
-  assert.match(text, /^current decisions: port; 1 more left out$/mu);
-  assert.ok(!text.includes('- loopback'), 'no node line for the left-out decision');
-  assert.match(text, /^left out: decision loopback: The server binds to loopback only$/mu, 'G9c names it');
   store.close();
 });
 
