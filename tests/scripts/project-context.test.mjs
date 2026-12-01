@@ -292,7 +292,7 @@ test('on this repository: every board row and handoff heading is found, and a br
   // Card H17: the handoff is docs/handoff.md plus one file per card in docs/handoff/.
   const handoffFiles = ['docs/handoff.md', ...readdirSync(join(root, 'docs', 'handoff')).filter(name => name.endsWith('.md')).map(name => `docs/handoff/${name}`)];
   let inFence = false;
-  const headings = handoffFiles.flatMap(path => read(path).split(/\r?\n/u).filter(line => (inFence = line.startsWith(fence) ? !inFence : inFence, !inFence && line.startsWith('## '))));
+  const headings = handoffFiles.flatMap(path => read(path).split(/\r?\n/u).map((line, index) => (inFence = line.startsWith(fence) ? !inFence : inFence, !inFence && line.startsWith('## ') ? `${path}:${index + 1}` : '')).filter(Boolean));
   const built = JSON.parse(execFileSync(process.execPath, [script, '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
   const cards = built.nodes.filter(node => node.kind === 'card');
   assert.equal(cards.length, rows.length);
@@ -300,7 +300,8 @@ test('on this repository: every board row and handoff heading is found, and a br
   for (const found of cards) {
     assert.ok(rows.includes(read(found.file).split(/\r?\n/u)[found.line - 1]), `${found.cardId} cites its own row`);
   }
-  assert.ok(headings.length > 50 && built.nodes.filter(node => handoffFiles.includes(node.file) && node.level === 2).length === headings.length);
+  assert.ok(headings.length > 50); // each heading is a node at its own file and line (H17 round 1)
+  assert.deepEqual(built.nodes.filter(node => handoffFiles.includes(node.file) && node.level === 2).map(node => `${node.file}:${node.line}`).sort(), headings.sort());
   assert.equal(built.bodies, undefined, 'the graph does not carry the section texts');
   const own = execFileSync(process.execPath, [script, 'k1'], { encoding: 'utf8' });
   assert.match(own, /^K1 Project context graph\n/u);

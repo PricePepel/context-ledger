@@ -51,6 +51,44 @@ const evalCard = heading => {
 };
 const handoffCard = heading => heading.replace(/^##\s+/u, '').split(/[\s:(),—–]+/u).map(token => byLower.get(token.toLowerCase())).find(Boolean) || cycleCard(heading);
 
+// A moved section sits one folder deeper (docs/evals/ instead of docs/), so a relative
+// link gains "../" and still points where it did; links in code fences, absolute links and
+// anchors are left alone (H17 round 1). The same function is used by the line check.
+export const fenceLine = /^ {0,3}(`{3,}|~{3,})/u;
+export function moveLinks(text) {
+  let fence = null;
+  return text.split('\n').map(line => {
+    const run = fenceLine.exec(line)?.[1];
+    if (fence) {
+      if (run && run[0] === fence[0] && run.length >= fence.length && line.trim() === run) fence = null;
+      return line;
+    }
+    if (run) {
+      fence = run;
+      return line;
+    }
+    const relative = target => !/^(?:[a-z][a-z0-9+.-]*:|#|\/)/iu.test(target);
+    return line
+      .replace(/\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/gu, (whole, target, title) => (relative(target) ? `](../${target}${title})` : whole))
+      .replace(/^(\s*\[[^\]]+\]:\s+)(\S+)/u, (whole, label, target) => (relative(target) ? `${label}../${target}` : whole));
+  }).join('\n');
+}
+
+// Two headings an old merge repeated with different text: both copies stay, and the
+// second copy's heading says so, so no evals file repeats a heading.
+const secondCopy = ' — second copy from an old merge (H17 kept both)';
+function markSecondCopies(texts) {
+  const seenHeadings = new Set();
+  return texts.map(text => {
+    const heading = text.split('\n')[0].trimEnd();
+    if (!seenHeadings.has(heading)) {
+      seenHeadings.add(heading);
+      return text;
+    }
+    return text.replace(/^[^\n]*/u, line => `${line.trimEnd()}${secondCopy}`);
+  });
+}
+
 const report = {};
 for (const [name, cardOf, title] of [['evals', evalCard, '# Evals history'], ['handoff', handoffCard, '# Handoff history']]) {
   const text = read(`docs/${name}.md`);
@@ -70,15 +108,18 @@ for (const [name, cardOf, title] of [['evals', evalCard, '# Evals history'], ['h
     if (!groups.has(card)) groups.set(card, []);
     groups.get(card).push(section.text.replace(/\n*$/u, '\n'));
   }
+  let renamed = 0;
   for (const [card, texts] of groups) {
-    const body = texts.join('\n');
+    const marked = markSecondCopies(texts);
+    renamed += marked.filter((text, index) => text !== texts[index]).length;
+    const body = moveLinks(marked.join('\n'));
     put(`docs/${name}/${card}.md`, card === 'history' ? `${title}\n\nSections from before H17 that name no card, in their original order.\n\n${body}` : body);
   }
   // Every line of a kept section is in exactly one new file, in its original order.
   const keptLines = [...seen].join('\n').split('\n').filter(line => line.trim()).length;
   const newLines = [...groups.values()].flat().join('\n').split('\n').filter(line => line.trim()).length;
   if (keptLines !== newLines) throw new Error(`${name}: ${keptLines} kept lines but ${newLines} written`);
-  report[name] = { sections: sections.length, dropped, files: groups.size, history: groups.get('history')?.length ?? 0, preambleLines: preamble.split('\n').length, keptLines };
+  report[name] = { sections: sections.length, dropped, files: groups.size, history: groups.get('history')?.length ?? 0, renamed, keptLines };
   out.set(`__preamble_${name}`, preamble.replace(/\n+$/u, ''));
 }
 report.board = { rows: rows.length };

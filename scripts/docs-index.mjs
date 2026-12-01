@@ -31,9 +31,14 @@ function markdownFiles(root, folder) {
 // Natural order for card IDs: C3 before C10, and H18 before H18b.
 const naturalKey = id => id.toLowerCase().split(/(\d+)/u).map(part => (/^\d+$/u.test(part) ? part.padStart(6, '0') : part)).join('');
 
+// A row's cells, split on pipes that no backslash escapes.
+const cellsOf = row => row.split(/(?<!\\)\|/u).slice(1, -1).map(cell => cell.trim());
+
+// The state cell is one of the five states, alone or followed by a note in brackets:
+// "Done (merged 2026-12-01, #146)". "Donezo" is not "Done" (H17 round 1).
 export function stateOf(row) {
-  const text = row.split('|').at(-2)?.trim() ?? '';
-  return states.find(state => text.startsWith(state));
+  const text = cellsOf(row).at(-1) ?? '';
+  return states.find(state => text === state || text.startsWith(`${state} (`));
 }
 
 // Every card file, with the problems that would make the board wrong.
@@ -53,8 +58,9 @@ export function readCards(root) {
     const row = lines[0];
     const rowId = row.slice(2).split(/\s/u)[0];
     if (rowId !== id) problems.push(`${path}: the row starts with ${terminalLabel(rowId)}, not ${terminalLabel(id)}`);
-    if (row.split(/(?<!\\)\|/u).length - 2 < 5) problems.push(`${path}: the row has fewer than five cells`);
-    if (!stateOf(row)) problems.push(`${path}: the state is not one of ${states.join(', ')}`);
+    const cells = cellsOf(row).length;
+    if (cells !== 5) problems.push(`${path}: the row has ${cells} cells, not five (write a pipe inside a cell as \\|)`);
+    if (!stateOf(row)) problems.push(`${path}: the state is not one of ${states.join(', ')}, alone or followed by a note in brackets`);
     const lower = id.toLowerCase();
     if (seen.has(lower)) problems.push(`${path}: the same card ID as ${seen.get(lower)}`);
     seen.set(lower, path);
@@ -91,9 +97,17 @@ export function build(root) {
   const evalsList = evals
     .sort((a, b) => (a.id === 'history') - (b.id === 'history') || naturalKey(a.id).localeCompare(naturalKey(b.id)))
     .map(file => `- [${file.id}](evals/${file.name}): ${linkText(firstHeading(file.text))}`);
+  // A card's newest checkpoint is its level-2 heading with the latest date, wherever it is
+  // in the file (H17 round 1: two old files were not newest first); with no dated heading,
+  // the first one.
+  const newestCheckpoint = text => {
+    const headings = text.split('\n').filter(line => /^## /u.test(line)).map(line => line.slice(3).trim());
+    const dated = headings.map(heading => ({ heading, date: newestDate(heading) })).filter(entry => entry.date);
+    return dated.sort((a, b) => b.date.localeCompare(a.date))[0] ?? { heading: headings[0] ?? firstHeading(text), date: '' };
+  };
   const handoffList = handoffs
     .filter(file => file.id !== 'history')
-    .map(file => ({ ...file, heading: firstHeading(file.text), date: newestDate(firstHeading(file.text)) || newestDate(file.text) }))
+    .map(file => ({ ...file, ...newestCheckpoint(file.text) }))
     .sort((a, b) => b.date.localeCompare(a.date) || naturalKey(a.id).localeCompare(naturalKey(b.id)))
     .map(file => `- ${file.date || 'undated'} [${file.id}](handoff/${file.name}): ${linkText(file.heading)}`);
   handoffList.push('- [history](handoff/history.md): checkpoints from before H17 that name no card');
@@ -107,33 +121,45 @@ export function build(root) {
   };
 }
 
-// The file with the text between its markers replaced; null when the markers are missing.
+// The file with the text between its markers replaced, or null unless the file holds
+// exactly one BEGIN line and one END line for that part, each alone on its line, in that
+// order (H17 round 1: a second pair was ignored). The generated text takes the file's own
+// line ending, and the text outside the markers is kept byte for byte.
 export function withPart(text, name, body) {
-  const begin = new RegExp(`<!-- BEGIN GENERATED: ${name}\\b[^\\n]*-->\\n`, 'u');
-  const end = `<!-- END GENERATED: ${name} -->`;
-  const start = text.search(begin);
-  const stop = text.indexOf(end);
-  if (start < 0 || stop < start) return null;
-  const opening = text.slice(start).match(begin)[0];
-  return `${text.slice(0, start)}${opening}${body}\n${text.slice(stop)}`;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/(?<=\n)/u);
+  const isBegin = line => new RegExp(`^<!-- BEGIN GENERATED: ${name}\\b[^\\n]*-->\\r?\\n?$`, 'u').test(line);
+  const isEnd = line => new RegExp(`^<!-- END GENERATED: ${name} -->\\r?\\n?$`, 'u').test(line);
+  const begins = lines.flatMap((line, index) => (isBegin(line) ? [index] : []));
+  const ends = lines.flatMap((line, index) => (isEnd(line) ? [index] : []));
+  const mentions = lines.filter(line => line.includes(`GENERATED: ${name}`)).length;
+  if (begins.length !== 1 || ends.length !== 1 || mentions !== 2 || ends[0] < begins[0]) return null;
+  const generated = body ? `${body.split('\n').join(eol)}${eol}` : '';
+  return lines.slice(0, begins[0] + 1).join('') + generated + lines.slice(ends[0]).join('');
 }
 
+// Problems first: with any, nothing is written, so a wrong card file never reaches the board.
 export function run(root, { check = false } = {}) {
   const { problems, parts } = build(root);
   const stale = [];
+  const writes = [];
   for (const [path, { name, body }] of Object.entries(parts)) {
-    const text = lf(readFileSync(join(root, path), 'utf8'));
+    const text = readFileSync(join(root, path), 'utf8');
     const next = withPart(text, name, body);
     if (next === null) {
-      problems.push(`${path}: the BEGIN and END GENERATED markers for ${name} are missing`);
+      problems.push(`${path}: needs exactly one BEGIN and one END GENERATED line for ${name}, in that order`);
       continue;
     }
     if (next !== text) {
-      if (check) stale.push(path);
-      else writeFileSync(join(root, path), next);
+      stale.push(path);
+      writes.push([path, next]);
     }
   }
-  return { problems, stale };
+  if (!check && !problems.length) {
+    for (const [path, next] of writes) writeFileSync(join(root, path), next);
+    return { problems, stale: [] };
+  }
+  return { problems, stale: check ? stale : [] };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

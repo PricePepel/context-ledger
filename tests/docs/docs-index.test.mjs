@@ -35,8 +35,9 @@ test('card H17: the board is built in state order, then natural ID order, keepin
   const root = tree({
     'docs/cards/C10.md': '| C10 Ten | A | - | S | Done |\n',
     'docs/cards/C3.md': '| C3 Three | A | - | S | Done (merged) |\n',
-    'docs/cards/H18b.md': '| H18b Bee | A | - | S | Backlog |\n',
+    'docs/cards/H18b.md': '| H18b Bee | A | - | S | In progress |\n',
     'docs/cards/H18.md': '| H18 Guards | A | PR #142 | S | In progress |\n',
+    'docs/cards/H9.md': '| H9 Nine | A | - | S | In progress |\n',
     'docs/evals/H18.md': '## H18 — Guards (defined 2026-11-30)\n\nText.\n',
     'docs/evals/history.md': '# Evals history\n\n## Cycle 1\n',
     'docs/handoff/H18.md': '## Current checkpoint — H18 guards (2026-11-30)\n\nText.\n',
@@ -46,7 +47,8 @@ test('card H17: the board is built in state order, then natural ID order, keepin
     assert.deepEqual(run(root), { problems: [], stale: [] });
     const board = readFileSync(join(root, 'docs/delivery-board.md'), 'utf8');
     const rows = board.split('\n').filter(line => /^\| [A-Z]\d/u.test(line)).map(line => line.split(' ')[1]);
-    assert.deepEqual(rows, ['H18', 'H18b', 'C3', 'C10']);
+    // H17 round 1: H9, H18 and H18b share a state, so their order is the natural ID order.
+    assert.deepEqual(rows, ['H9', 'H18', 'H18b', 'C3', 'C10']);
     assert.match(board, /^# Delivery board\n/u);
     assert.match(board, /A note under the table\.\n$/u, 'text outside the markers is kept');
     const evals = readFileSync(join(root, 'docs/evals.md'), 'utf8');
@@ -62,7 +64,8 @@ test('card H17: the board is built in state order, then natural ID order, keepin
 test('card H17: --check reports a stale part, and a conflict inside the markers is fixed by a rerun', () => {
   const root = tree({ 'docs/cards/A1.md': '| A1 One | A | - | S | Ready |\n' });
   try {
-    assert.deepEqual(run(root, { check: true }).stale.sort(), ['docs/delivery-board.md', 'docs/evals.md', 'docs/handoff.md']);
+    // With no evals files the evals index is empty, as the file already is.
+    assert.deepEqual(run(root, { check: true }).stale.sort(), ['docs/delivery-board.md', 'docs/handoff.md']);
     run(root);
     const path = join(root, 'docs/delivery-board.md');
     const conflicted = readFileSync(path, 'utf8').replace('| A1 One', '<<<<<<< ours\n| A1 One | A | - | S | Ready |\n=======\n| A1 Uno');
@@ -92,9 +95,45 @@ test('card H17: a wrong card file is reported, not built', () => {
     has(/docs\/cards\/A3\.md: the state is not one of/u);
     has(/docs\/cards\/A4\.md: holds exactly one board row/u);
     has(/docs\/cards\/notes\.md: the file name is not a card ID/u);
-    has(/docs\/cards\/A5\.md: the row has fewer than five cells/u);
+    has(/docs\/cards\/A5\.md: the row has 3 cells, not five/u);
     has(/docs\/evals\/Z9\.md: no card Z9/u);
     has(/docs\/handoff\/a1\.md: no card a1 .*case included/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('card H17 round 1: exact states and five cells only, and nothing is written while a card file is wrong', () => {
+  const root = tree({
+    'docs/cards/A1.md': '| A1 One | A | - | S | Donezo |\n',
+    'docs/cards/A2.md': '| A2 Two | A | - | S | extra | Ready |\n',
+    'docs/cards/A3.md': '| A3 Three | A | - | a \\| b | Done (merged 2026-12-01) |\n',
+  });
+  try {
+    const before = readFileSync(join(root, 'docs/delivery-board.md'), 'utf8');
+    const { problems } = run(root);
+    assert.ok(problems.some(problem => /A1\.md: the state is not one of/u.test(problem)), problems.join('\n'));
+    assert.ok(problems.some(problem => /A2\.md: the row has 6 cells, not five/u.test(problem)), problems.join('\n'));
+    assert.ok(!problems.some(problem => /A3\.md/u.test(problem)), 'an escaped pipe and a note in brackets are fine');
+    assert.equal(readFileSync(join(root, 'docs/delivery-board.md'), 'utf8'), before, 'nothing written');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('card H17 round 1: line endings are kept, a second marker pair is refused, and the newest checkpoint is found by date', () => {
+  const crlf = '# Board\r\n\r\n<!-- BEGIN GENERATED: board (x) -->\r\nold\r\n<!-- END GENERATED: board -->\r\nNote.\r\n';
+  assert.equal(withPart(crlf, 'board', 'a\nb'), '# Board\r\n\r\n<!-- BEGIN GENERATED: board (x) -->\r\na\r\nb\r\n<!-- END GENERATED: board -->\r\nNote.\r\n');
+  const twice = `${marker('board')}${marker('board')}`;
+  assert.equal(withPart(twice, 'board', 'x'), null, 'two pairs are refused');
+  assert.equal(withPart(`x <!-- BEGIN GENERATED: board -->\n${marker('board')}`, 'board', 'y'), null, 'a marker inside a line counts as a mention');
+  const root = tree({
+    'docs/cards/P3.md': '| P3 Review | A | - | S | Done |\n',
+    'docs/handoff/P3.md': '## Checkpoint — P3 (2026-11-18)\n\nOld.\n\n## Checkpoint — P3 review (2026-11-21)\n\nNewer, but second.\n',
+  });
+  try {
+    run(root);
+    assert.match(readFileSync(join(root, 'docs/handoff.md'), 'utf8'), /- 2026-11-21 \[P3\]\(handoff\/P3\.md\): Checkpoint — P3 review \(2026-11-21\)/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

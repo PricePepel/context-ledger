@@ -1,0 +1,1 @@
+| P5b Install passes the database path | Claude Code (for Ruslan) | PR #57, `claude/p5b-install-db` | `ledger install` passes `CONTEXT_LEDGER_DB` (as an absolute path) to both agents' MCP config beside `PORT`, so with P1e's token a ledger on a custom database is found | Done (merged 2026-11-20) |

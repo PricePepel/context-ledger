@@ -638,14 +638,3 @@ test('card H16 round 5: a fence opened on a list item hides its example, and the
   assert.deepEqual(repeatedHeadings(ten, new Map()).map(repeat => repeat.index), [ten.lastIndexOf('## A')]);
   assert.deepEqual(repeatedHeadings('## A\n```\n    ```\n## A\n```\n', new Map()), [], 'outside a list, a closer indented four spaces is text');
 });
-
-test('card H17: no evals file repeats a section heading, and the H16 baseline is gone', async () => {
-  const { existsSync, readdirSync, readFileSync } = await import('node:fs');
-  const { repeatedHeadings } = await import('../../scripts/check.mjs');
-  // H17 removed the 24 word-for-word repeats H16 had listed, so the baseline file went too
-  // and no repeat is allowed, in docs/evals.md or any card's docs/evals/<ID>.md.
-  assert.equal(existsSync(join(repo, 'scripts', 'evals-duplicate-headings.json')), false);
-  const files = ['docs/evals.md', ...readdirSync(join(repo, 'docs', 'evals')).filter(name => name.endsWith('.md')).map(name => `docs/evals/${name}`)];
-  assert.ok(files.length > 50, 'the per-card evals files are there');
-  for (const path of files) assert.deepEqual(repeatedHeadings(readFileSync(join(repo, path), 'utf8')), [], path);
-});

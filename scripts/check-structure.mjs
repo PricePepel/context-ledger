@@ -61,17 +61,25 @@ export function sectionHeadings(text) {
     const marker = fenceRun.exec(bare)?.[1];
     // A backtick run with a backtick after it is not a fence opener (CommonMark).
     const opens = marker && !(marker[0] === '`' && bare.slice(bare.indexOf(marker) + marker.length).includes('`'));
+    // A fence opened in a list item ends with the item: a non-blank line indented less than
+    // the item's content leaves both, and is read as ordinary text (H16 round 7, fixed by H17).
+    if (fence?.list && bare.trim() && bare.length - bare.trimStart().length < fence.indent) fence = null;
     if (comment) {
       // An HTML comment block runs to the line holding "-->": nothing in it is a heading
       // or a fence (CommonMark HTML block 2; H16 round 4).
       if (bare.includes('-->')) comment = false;
     } else if (fence) {
+      // The closing run may be indented up to three spaces past the item's content in a
+      // list, and up to three spaces at the top level, whatever the opener's own indent
+      // (H16 round 7, fixed by H17).
       const [, indent = '', close] = fenceClose.exec(bare) ?? [];
-      if (close && close[0] === fence.run[0] && close.length >= fence.run.length && indent.length <= fence.indent + 3) fence = null;
+      const room = fence.list ? fence.indent + 3 : 3;
+      if (close && close[0] === fence.run[0] && close.length >= fence.run.length && indent.length <= room) fence = null;
     } else if (/^ {0,3}<!--/u.test(bare)) {
       comment = !bare.slice(bare.indexOf('<!--') + 4).includes('-->');
     } else if (opens) {
-      fence = { run: marker, indent: bare.indexOf(marker) };
+      const at = bare.indexOf(marker);
+      fence = { run: marker, indent: at, list: /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/u.test(bare) };
     } else {
       const text = levelTwo.exec(bare)?.[1]?.replace(/[ \t]+/gu, ' ');
       // "## ###" is an empty heading: its hashes are the closing sequence.

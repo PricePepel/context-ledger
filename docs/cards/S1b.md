@@ -1,0 +1,1 @@
+| S1b Swarm page: honest speed-up and peak KV | Claude Code (for Ruslan) | PR #76, `claude/s1b-honest-speedup` | Measure a single-agent baseline before the swarm and show the speed-up against it, not against the sum of agents' own times under load; sample KV-cache use during the run and show the peak. Found in the 2026-11-22 live run (S1 in evals) | Done (merged 2026-11-23) |

@@ -47,9 +47,9 @@ Playwright uses synthetic records and a separate test database. See [the handoff
 
 ### Process
 
-- [Delivery board](delivery-board.md): who owns which card.
-- [Eval log](evals.md): each card's acceptance eval, results and review rounds.
-- [Handoff](handoff.md): the current checkpoints and what the next owner should do.
+- [Delivery board](delivery-board.md): who owns which card, built from one file per card in `cards/` by `node scripts/docs-index.mjs`.
+- [Eval log](evals.md): the index; each card's acceptance eval, results and review rounds are in `evals/<ID>.md`.
+- [Handoff](handoff.md): each card's newest checkpoint; a card's checkpoints and what the next owner should do are in `handoff/<ID>.md`.
 - [Semantic graph delivery board](graph-delivery.md): the board of the 2026-11 semantic graph wave.
 - [G6 product and eval review](reviews/g6-2026-11-17.md).
 
