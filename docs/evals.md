@@ -10044,6 +10044,20 @@ What is tested: the same `node --test` counts before and after; `test:graph` and
 
 Clarifications: none.
 
+
+### Review of H20b (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 7c0783e: no defects.** The reviewer confirmed:
+  - the move is verbatim apart from `export` and the two lazy import paths, which are still inside `openCurrentStore`;
+  - `common.mjs` does not import `cli.mjs`;
+  - `cli.mjs` keeps no stale use of the dropped names.
+- Nit: the "does not import cli.mjs" check matches only a quoted `../cli.mjs`. Kept, since the child-process load would also run the CLI if `cli.mjs` were imported.
+- Nit: the 8 MiB "exceeds" paths have no new test. Unchanged moved code, covered as before.
+- FYI: the moved comment "Read one session straight from the ledger database…" reads a little oddly above `openCurrentStore`.
+- Repeated findings: none.
+
 ## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
 
 Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand`, `relayServeCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the four commands and calls them as before.
