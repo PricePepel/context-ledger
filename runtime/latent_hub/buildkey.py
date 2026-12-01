@@ -26,6 +26,8 @@ REF = re.compile(r"([0-9a-f]{40})(?:\r?\n)?")
 LOAD_DTYPE = "bf16"    # latent_transfer.pair.load_model loads in bfloat16
 KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
+# Folders whose files the loader reads (transformers 4.57: additional chat templates).
+NESTED_INPUTS = ("additional_chat_templates",)
 # Every top-level name the loader opens by its canonical spelling. A snapshot holding one of them
 # in another case has no key: a case-insensitive volume (Windows) would open it under that name.
 LOADER_NAMES = ("model.safetensors", "model.safetensors.index.json", "pytorch_model.bin",
@@ -184,14 +186,17 @@ def _tokenizer_files_inside(files, names):
     for key, value in config.items():
         # Any explicit file setting (tokenizer_file, vocab_file, fast_tokenizer_files, ...): transformers
         # opens it as given, relative to the process or in a subfolder, never bound to these bytes.
-        if (key.endswith("_file") or key.endswith("_files")) and value is not None:
-            return False
+        if (key.endswith("_file") and value is not None) or key.endswith("_files"):
+            return False   # *_files is read even when null (transformers iterates it)
     return True
 
 
 def _describe_folder(model, revision, files, kv_dtype):
     try:
-        names = sorted(name for name in os.listdir(files) if os.path.isfile(os.path.join(files, name)))
+        listing = os.listdir(files)
+        if any(name.lower() in NESTED_INPUTS for name in listing):
+            return None   # the loader reads files inside it, which a top-level key does not cover
+        names = sorted(name for name in listing if os.path.isfile(os.path.join(files, name)))
         split = _split(files, names)
         if split is None:
             return None

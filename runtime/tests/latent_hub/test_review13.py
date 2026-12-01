@@ -30,7 +30,7 @@ class TokenizerOverrides(Direct):
 
     def test_null_settings_keep_the_key(self):
         files = make_model(self.env["HF_HUB_CACHE"], MODEL_C, revision="c" * 40)
-        self.write_tokenizer_config(files, {"tokenizer_file": None, "fast_tokenizer_files": None, "model_max_length": 8})
+        self.write_tokenizer_config(files, {"tokenizer_file": None, "model_max_length": 8})
         self.assertIsNotNone(buildkey.key_of(MODEL_C, self.env))
 
     def test_a_case_alias_of_a_loader_file_gives_no_key(self):
@@ -47,9 +47,8 @@ class TokenizerOverrides(Direct):
 class RootPath(Direct):
     """Low 4: LATENT_MAPPER=/ is a clean refusal, not a traceback."""
 
-    @unittest.skipUnless(transfer.ANCHORED, "POSIX anchored open")
     def test_the_root_folder_is_refused_cleanly(self):
-        loads, _, message = self.run_direct(os.sep)
+        loads, _, message = self.run_direct(os.sep, hub=False)   # with a hub it is refused earlier
         self.assertEqual(loads, [])
         self.assertIn("not a usable mapper checkpoint", message)
 

@@ -96,13 +96,9 @@ class TransferService:
 
 INSIDE = ("LATENT_MAPPER points into the LATENT_HUB library folder. Library files load only "
           "through the hub's checks; keep direct mapper checkpoints in a folder of their own.")
-LINKED = ("LATENT_MAPPER has more than one hard link, so it may also be a LATENT_HUB library entry; "
-          "keep direct mapper checkpoints as a file of their own.")
-NOT_ANCHORED = ("LATENT_MAPPER and LATENT_HUB cannot be set together on this system: it cannot open the "
-                "checkpoint in a way that proves it is outside the library folder. Set only one of them.")
+TOGETHER = ("LATENT_MAPPER and LATENT_HUB cannot be set together: nothing could prove that the direct "
+            "checkpoint is not a library file (a link, a hard link or a mount can make it one). Set only one of them.")
 READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-# Opening relative to a folder's descriptor (POSIX) binds the outside-library check to what is opened.
-ANCHORED = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
 
 
 def _resolved(path):
@@ -150,53 +146,19 @@ def inside_library(path, library):
 
 
 def read_checkpoint(path, library):
-    """The bytes of the direct mapper checkpoint, read once from its resolved path, after
-    checking that it is not inside the library folder. Nothing opens the path again: the
-    caller parses these bytes, so a path swapped after the check cannot be read."""
+    """The bytes of the direct mapper checkpoint, read once; nothing opens the path again, and the
+    caller parses only these bytes. With LATENT_HUB also set it is refused before anything is
+    opened (rounds 9 to 14 found a new way for a library file to pose as the direct checkpoint
+    each time: links, `..`, case, races, hard links, mounts). A path that points into the
+    library gets its own message, so the setting can be fixed."""
     if inside_library(path, library):
         raise SystemExit(INSIDE)
-    target = _resolved(path)
-    if library and not ANCHORED:
-        raise SystemExit(NOT_ANCHORED)
-    handle = _open_anchored(target, library) if library else os.open(target, READ_FLAGS)
-    with os.fdopen(handle, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
+    if library:
+        raise SystemExit(TOGETHER)
+    with os.fdopen(os.open(_resolved(path), READ_FLAGS), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise OSError("not a regular file")
-        if library and info.st_nlink != 1:   # a second name could be a library entry
-            raise SystemExit(LINKED)
-        data = stream.read()
-    if _resolved(path) != target or inside_library(target, library):
-        raise SystemExit(INSIDE)
-    return data
-
-
-def _open_anchored(target, library):
-    """A descriptor on `target` (an absolute, resolved path) opened one component at a time,
-    each relative to the folder before it and never through a link (O_NOFOLLOW), refusing if
-    any folder on the way is the library folder. What is checked is what is opened: no path
-    is looked up twice. POSIX only (ANCHORED)."""
-    try:
-        held = os.stat(_library(library))
-        library_id = (held.st_dev, held.st_ino)
-    except OSError:
-        library_id = None   # no library folder: the hub refuses to start anyway
-    parts = [p for p in target.split(os.sep) if p]
-    if not parts:
-        raise OSError("the root folder is not a checkpoint file")
-    folder = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for name in [None, *parts[:-1]]:
-            if name is not None:
-                step = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
-                os.close(folder)
-                folder = step
-            info = os.fstat(folder)
-            if library_id and (info.st_dev, info.st_ino) == library_id:
-                raise SystemExit(INSIDE)
-        return os.open(parts[-1], READ_FLAGS, dir_fd=folder)
-    finally:
-        os.close(folder)
+        return stream.read()
 
 
 def register_from_env(registry, root, env):

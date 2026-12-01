@@ -2,6 +2,7 @@
 All three need only a static layout or a malicious file, so they block under the refined stop rule."""
 import json
 import os
+import sys
 import unittest
 
 from latent_hub import buildkey, download, store
@@ -18,7 +19,7 @@ SURROGATE = chr(0xD800)
 class LibrarySettingWithALink(Direct):
     """Medium 1: the direct guard reads LATENT_HUB exactly as the store does."""
 
-    @unittest.skipUnless(transfer.ANCHORED, "Windows refuses both settings together (round 11)")
+    @unittest.skipIf(sys.platform == "win32", "needs a symbolic link and POSIX `..` after a link")
     def test_link_then_parent_in_the_library_setting(self):
         other_sub = os.path.join(self.root, "other", "sub")
         os.makedirs(other_sub)
@@ -93,27 +94,6 @@ class LoneSurrogates(Direct):
             handle.write(bad)
         with self.assertRaises(LibraryError):
             store.load_part(self.folder, part, HUB)
-
-
-class RefusedBeforeOpening(Direct):
-    """Low 5: on Windows, both settings together are refused before the checkpoint is opened."""
-
-    @unittest.skipIf(transfer.ANCHORED, "POSIX opens anchored instead")
-    def test_the_checkpoint_is_never_opened(self):
-        from unittest import mock
-        path = os.path.join(self.root, "outside.pt")
-        with open(path, "wb") as handle:
-            handle.write(b"checkpoint bytes")
-        real, opened = os.open, []
-
-        def opener(name, *args, **kwargs):
-            opened.append(name)
-            return real(name, *args, **kwargs)
-
-        with mock.patch.object(transfer.os, "open", opener):
-            loads, _, message = self.run_direct(path)
-        self.assertEqual((loads, opened), ([], []))
-        self.assertIn("cannot be set together", message)
 
 
 if __name__ == "__main__":

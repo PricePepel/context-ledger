@@ -68,12 +68,8 @@ class DirectMapperOutsideTheLibrary(Base):
         with open(path, "wb") as handle:
             handle.write(b"checkpoint bytes")
         loads, message = self.run_direct(path)
-        if sys.platform == "win32":   # no anchored open: both settings together are refused (round 11)
-            self.assertEqual(loads, [])
-            self.assertIn("cannot be set together", message)
-        else:
-            self.assertEqual(len(loads), 1)
-            self.assertIn("not a usable mapper checkpoint", message)
+        self.assertEqual(loads, [])   # both settings together are refused (round 14)
+        self.assertIn("cannot be set together", message)
 
 
 class Lows(Base):

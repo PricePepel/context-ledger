@@ -111,7 +111,8 @@ def _parse(data, name):
     if raw[:1] != b"{":
         _refuse(name, data, "its header is not a JSON object")
     try:
-        header = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeats)
+        header = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeats, parse_int=_unsigned,
+                            parse_float=_no_float, parse_constant=_no_constant)
     except (UnicodeDecodeError, ValueError, RecursionError):   # RecursionError: JSON nested too deep
         _refuse(name, data, "its header is not JSON without repeated keys")
     if not isinstance(header, dict):
@@ -174,6 +175,18 @@ def check_header(metadata, part, hub_id, name="The file"):
             config = None
         if not isinstance(config, dict) or not strict_text(config):
             raise LibraryError(f"{name} has a config that is not a JSON object of valid text; it is not loaded.")
+
+
+def _unsigned(token):
+    """An integer token of the outer header, which holds only offsets and dimensions: unsigned,
+    as the reference decoder reads them. `-0` decodes to 0 in Python but is refused there."""
+    if token.startswith("-"):
+        raise ValueError("a signed number in a safetensors header")
+    return int(token)
+
+
+def _no_float(token):
+    raise ValueError("a fractional number in a safetensors header")
 
 
 def strict_text(value):

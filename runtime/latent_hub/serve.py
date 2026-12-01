@@ -102,7 +102,8 @@ def register_library(registry, library, folder, loaded, runner_factory=None, max
                         data = None   # without a runner the bytes go now, not at the next part
                     parts[role] = checked.get(digest) or fresh[digest]
             except LibraryError as error:
-                registry.refuse(sender, receiver, f"{library.label} cannot use its {role} for this hand-off: {error}")
+                registry.refuse(sender, receiver,
+                                f"{library.label} cannot use its {role} for {sender} -> {receiver}: {error}")
                 continue
             checked.update(fresh)
             held += sum(new.values()) if runner_factory else 0

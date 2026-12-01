@@ -10640,7 +10640,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
   - the cache type, `bf16`.
 
-  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9), or a `tokenizer_config.json` with any explicit file setting (`*_file`, `*_files`), which transformers opens as given (rounds 12 and 13), or any file the loader opens held under another case (round 13).
+  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9), or a `tokenizer_config.json` with any explicit file setting (`*_file`, `*_files`), which transformers opens as given (rounds 12 and 13), or any file the loader opens held under another case (round 13), or a `fast_tokenizer_files` field at all, or an `additional_chat_templates` folder (round 14).
 - **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
   - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
   - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
@@ -10662,7 +10662,7 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
 - A change in the folder can make a load fail. It never makes other bytes load.
 - The server is asked only for bytes. It never decides what is valid.
-- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9). It is resolved with every link followed in order, read once, and only those bytes are parsed; nothing opens the path again (round 10). On POSIX it is opened component by component relative to each folder without following links, no folder on the way may be the library folder, and it may have only one hard link; on Windows, which has no such calls, the two settings together are refused (round 11).
+- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9). It is resolved with every link followed in order, read once, and only those bytes are parsed; nothing opens the path again (round 10). Since round 14, `LATENT_MAPPER` and `LATENT_HUB` set together are refused on every system before the checkpoint is opened: rounds 9 to 14 each found a new way (links, `..`, case, races, hard links, a bind mount) for a library file to pose as the direct checkpoint.
 
 **What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
 - Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists. Where neither is available, pull refuses before it downloads.
@@ -10926,6 +10926,7 @@ Findings per round (high / medium / low):
 | 11 | Codex | 00ee55a | 0 | 2 (both block, fixed) | 3 (2 to T1f) |
 | 12 | Codex | fd0427e | 0 | 3 (all static, block, fixed) | 2 (1 to T1f) |
 | 13 | Codex | e077bc1 | 0 | 3 (all static, block, fixed) | 1 (fixed) |
+| 14 | Codex | 2674532 | 0 | 4 (3 block, fixed; 1 to T1f) | 4 (1 to T1f) |
 
 ### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
 
@@ -10977,6 +10978,19 @@ Verdict: request changes. There were 3 medium and 1 low finding and no high one.
 4. *(low)* `LATENT_MAPPER=/` raised `IndexError`. The root folder is now refused as not a checkpoint file.
 
 Repeat rule (items 1 and 2): the API refuses what it cannot mirror, in one place each (`_tokenizer_files_inside` and the `LOADER_NAMES` check in `_split`), as in rounds 7 to 12, and a new loader input is one entry there. No `scripts/check.mjs` rule can know which files transformers opens. Tests: each explicit file setting (relative name, nested `fast_tokenizer_files`, an empty list, `vocab_file`) gives no key, null settings keep it, case aliases of three loader files give no key, and `/` is a clean refusal (POSIX).
+
+### T1d review, round 14 (2026-12-01, Codex, read-only, of 2674532)
+
+Verdict: request changes. There were 4 medium and 4 low findings and no high one. Three mediums come from a static layout or a static part and block; all three are fixed. The fourth medium is availability only and goes to T1f. Three lows are fixed and one goes to T1f. Codex again found no way for a malicious download alone to change the expected digest or reach `torch.load`. Regression tests are in `runtime/tests/latent_hub/test_review14.py` and the rewritten `test_review11.py`. Every runtime test passes on Windows; CI on 2674532 was green for the runtime on Ubuntu and Windows.
+
+1. *(medium, blocks: static layout; breaks the build-key check; repeat of round 13, inputs the loader reads)* transformers 4.57 reads `additional_chat_templates/*.jinja` from the snapshot, which the top-level key never hashed. A snapshot with that folder (in any case) now has no key (`NESTED_INPUTS`). Test: a nested default template, in two spellings.
+2. *(medium, blocks: static layout; bypasses both rules; repeat of rounds 9 to 12, direct checkpoint separation)* A Linux bind mount can make a library file appear outside the library with one link, so the anchored walk and the hard-link check both pass. Rounds 9 to 14 each found a new way for a library file to pose as the direct checkpoint (links, `..`, case, races, hard links, mounts). `LATENT_MAPPER` and `LATENT_HUB` set together are now refused on every system before the checkpoint is opened, as Windows already did, and the anchored-open code is removed. A path that points into the library keeps its own message. Repeat rule: the API changed so the case cannot arise: with a library configured there is no direct checkpoint to separate. Tests: both settings together are refused before anything is opened, including for an outside checkpoint with a library alias; without a library a checkpoint still loads.
+3. *(medium, blocks: static part; weakens rule 1 and the header check)* Python reads `-0` as the integer 0, while the reference safetensors decoder refuses it for offsets and dimensions. The outer header now admits only unsigned integers: signed, fractional and exponent forms are refused. Tests: `-0`, `1.0`, `0e0` and `1E0` refused; a manifest-matching part with `-0` refused before publication and at load.
+4. *(medium, does not block: availability only)* A part is read whole (up to the manifest's 1 GiB) before parsing; on a small host `MemoryError` aborts startup instead of refusing the route. To T1f.
+5. *(low)* `fast_tokenizer_files: null` kept a key, but transformers iterates the field when present. Any `*_files` field now gives no key, null or not. Test.
+6. *(low)* The round-13 `vocab_file` case passed against the parent, because the fixture had no `vocab.json`. The new test adds it and checks the baseline keeps its key first.
+7. *(low)* A refusal for a bad or missing part named the library and the part file but not the two models. It now names `sender -> receiver`. Test.
+8. *(low)* A staging file whose identity cannot be checked is left behind without telling the user what to remove. To T1f.
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 

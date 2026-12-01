@@ -71,7 +71,6 @@ class ReadOnce(Direct):
         self.assertEqual(loads[0].read(), b"checkpoint bytes")
         self.assertIs(pairs[0], state, "TransferPair got the state it would otherwise reopen the path for")
 
-    @unittest.skipIf(sys.platform == "win32", "Windows refuses both settings together (round 11)")
     def test_a_path_swapped_into_the_library_after_the_read_is_refused(self):
         from latent_pool import transfer
         path = os.path.join(self.root, "mapper.pt")
@@ -89,7 +88,7 @@ class ReadOnce(Direct):
         with mock.patch.object(transfer, "_resolved", moving):
             loads, _, message = self.run_direct(path, {"sender": MODEL_A, "receiver": MODEL_B, "id": "x"})
         self.assertEqual(loads, [])
-        self.assertIn("points into the LATENT_HUB library folder", message)
+        self.assertIn("cannot be set together", message)   # refused before any read since round 14
 
 
 class MissingManifest(Base):
