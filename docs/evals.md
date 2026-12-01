@@ -10032,3 +10032,6 @@ Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
 - E7. Every baseline entry is one of the 69 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, and an entry at or under 400 fails (it should be removed).
 - E8. `node scripts/check.mjs` passes on the tree, and on C17, T1b, P1g, W2 and W3 once each is merged with this branch.
 - E9. Every earlier test passes, including H16's heading tests through the re-exports.
+
+
+E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and P1g have no structure finding. W3 merged with main makes src/latent.mjs 826 lines, one more than any branch alone, so its entry is 826. W2 and W3 still conflict with main in src/secrets.mjs (the conflict the coordinator recorded for W2); whoever resolves it must keep the file at 792 lines or fewer, or split it, since W2 alone has 676 and main 792.

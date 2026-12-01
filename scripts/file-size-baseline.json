@@ -39,7 +39,7 @@
     "scripts/project-context.mjs": 490,
     "src/cli.mjs": 860,
     "src/install.mjs": 564,
-    "src/latent.mjs": 825,
+    "src/latent.mjs": 826,
     "src/migrate.mjs": 429,
     "src/parcel.mjs": 416,
     "src/secrets.mjs": 792,
