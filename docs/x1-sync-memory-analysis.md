@@ -1,0 +1,475 @@
+# X1 bridge: why graph sync loses, and why "read the whole memory" scored 1.00
+
+*Written 2026-11-30 by the "Deep analysis: graph sync and shared memory (X1)" session for Ruslan. Everything here is offline: synthetic data only, CPU only (Qwen2.5 models on the WSL CPU, no GPU), and no Fable, Astra, Claude CLI or Codex CLI calls. Scripts are in [x1-sync-memory-analysis/](x1-sync-memory-analysis/) and listed at the end.*
+
+## Short answers
+
+1. **Graph sync errors have three causes, and two are cheap to fix.**
+   - 92 of the 146 hybrid errors at τ=0.7 come from one name-normalisation bug: two of the 11 memories wrote roles as "the intake service", the receiver copy says "intake service", and the matcher compares names literally.
+   - The other 54 errors come from one bad embedding judgement: Qwen 1.5B rates "cache size" closer to "port number" (0.895) than "port" is to "port number" (0.87). One wrong match causes one wrong overwrite plus one duplicate.
+   - At τ=0.8 another 134 duplicates appear, all one pair: "ticket" ~ "issue id".
+   - Stripping articles and a value-aware tie-break bring the parent's test to 0.999 right. The table is in 1c.
+2. **On the parent's own test, sync beats append-all only on size, not on what a reader gets right.**
+   - The parent's receiver is a strict subset of the sender, and the sender is always newer.
+   - In that setting, "append everything" gives a reader who takes the newest record 1.00, and a naive reader 0.95. Hybrid τ=0.7 gives 0.99.
+   - Sync's real gains are sending about 30% of the graph instead of 100%, and keeping one record per fact instead of 1.76. Those gains grow with every round, because append-all piles up copies.
+3. **On a fairer two-way test, plain hybrid sync is worse than append-all for a reader.** Here the receiver also has its own facts and some newer values. Plain hybrid scores 0.88, against append-all's 0.90 (naive reader) and 0.97 (a reader that uses `history`). Sync overwrites facts only the receiver had, and lets stale sender values replace newer ones. The best fix in 1c lifts sync to 0.93, still below append-all with that reader. Sync's real advantage is size.
+4. **On the real two-writer pair, "differ" never meant "conflict".** Fable and Astra each wrote a memory of the same log. All 21 pairs whose values differ are the same fact in other words. All 12 records only Fable has, and 17 of the 37 only Astra has, are facts the other side also holds, cut into a different number of records or named differently. The one real gap is 14 dry-run reminders Fable never wrote down. Two lessons follow:
+   - τ=0.8 would turn 52 real "ticket"/"issue" records into duplicates, so keep τ near 0.7.
+   - The value rules that won the synthetic test block up to 16 of 22 real same-fact pairs. What real sync needs is one record shape for both writers and a value-equivalence check, not sharper name matching.
+5. **The memory-all 1.00 is inflated by a leak.**
+   - `WRITER_SYSTEM` names all 13 of the 13 graded question kinds, in almost the generator's own words.
+   - The memories keep every fact type the prompt names (100%) and almost none of the routine kinds it doesn't name (0–1% of latencies, load-test peaks, error counts, absences). Where one writer does keep an unnamed kind, the other doesn't.
+   - Correction to the brief: the reverse-direction misses (0.93 on two contexts) are **not** items Fable's memory left out. The memory has every blocker with the right status. Astra, reading it, also listed pending shard migrations as "things to finish before ship". That is a reasonable reading of the question that exact grading marks wrong.
+6. **Searching the memory is not worth it at this size.** The whole memory is about 3,800 tokens of records. Search reads about 1,000 of them and finds the evidence for only 68% of items. Entity blocks plus "fetch every record of this kind" raise that to 92% while reading 69% of the memory, so the saving is small.
+
+---
+
+## Part 1. Graph sync
+
+### Setup (unchanged from the parent session)
+
+- **Graphs:** 11 real X1 memories (6 by Astra, 5 by Fable), 161–194 records each.
+- **Receiver copies:** each graph gets 3 seeded "older receiver" copies. 25% of facts are dropped, 20% of the rest are stale, attributes are renamed from a hand-made synonym table, and services are renamed to their role.
+- **Scale:** 33 runs and 5,766 sender facts in all.
+- **Hybrid matcher:** entities must match exactly or through the graphs' own alias facts. Embeddings (Qwen2.5-1.5B, PromptEOL, last token) judge only attribute names.
+- **Reproduction:** I re-ran the hybrid arm from the same code and got the parent's numbers exactly (0 differences in all 33 runs, at both τ=0.7 and τ=0.8).
+
+### 1a. Every remaining hybrid error, by cause
+
+| Cause | Kind of error | τ=0.7 | τ=0.8 | Where |
+| --- | --- | --- | --- | --- |
+| **Entity link missing.** The memory wrote roles as "the intake service"; the receiver says "intake service"; `canon()` keeps "the", so the names never meet. | duplicate | 92 | 92 | Only astra-60004 (40) and fable-61003 (52), the two memories whose roles start with "the". Every case is a service renamed to its role. |
+| **Attribute false positive.** The embedding scores a different setting above τ. | wrong overwrite | 27 | 27 | "cache size ~ port number" 19, "rate limit ~ port number" 3, five decision or limit attributes ~ "code name" or "hosting cluster" |
+| **Partner taken by a wrong match** (knock-on of the row above). The true receiver record was already consumed. | duplicate | 27 | 27 | One per wrong overwrite |
+| **Attribute similarity below τ.** | duplicate | 0 | 134 | All "ticket ~ issue id" (similarity 0.7–0.8), all in Fable graphs, which use "ticket" |
+| Same entity and attribute with several records (tickets, blockers) | – | 0 | 0 | The set-valued keys never collided |
+| Value-only difference | – | 0 | 0 | |
+| Scope or status mismatch | – | 0 | 0 | **The test never changes scope or status**, so this cause cannot show up (see 1c) |
+
+Why the false positives happen:
+
+- The receiver dropped its own "cache size" record (25% of facts are dropped).
+- The sender's "cache size" then looks for the next-best partner, and the embedding rates "port number" at 0.895. That is *higher* than the true pair "port ~ port number" at 0.87.
+- The parent's tie-break gives only +0.01 for an equal value, too little to overturn the 0.025 gap.
+
+Not all duplicates are equally bad:
+
+- At τ=0.7, 108 of the 119 duplicates sit next to a receiver copy that already holds the right value. A reader sees the same value twice, which is harmless.
+- Only 11 are real conflicts, where a stale value sits next to the new one.
+
+### 1b. Append-all baseline and a reader-side metric
+
+**Baseline.** Ruslan's baseline is **append-all**: the sender sends every record, and the receiver appends them all as new, keeping its own records, stale ones included.
+
+**The metric: reader resolvability.**
+
+- For every true fact, collect all records in the synced graph that denote it, after resolving names perfectly. This is an optimistic reader on names, and it is the same for every arm.
+- Compare each record's value and status with the truth. A record that "really" holds another fact's value after a wrong overwrite counts as wrong for the fact its name denotes.
+- Three readers:
+  - **strict:** right only if every record for the fact agrees with the truth (no guessing needed);
+  - **newest:** takes the most recently synced record (ties between different values score half);
+  - **history:** drops any value that another record lists in its `history`, then guesses among the rest.
+- I also report **missing** facts (no record at all), **conflicts** (records disagree), and **records per fact** (graph growth).
+
+**The tests.**
+
+- **One-way** is the parent's test. Truth is the sender graph.
+- **Two-way** is fairer: it is what two agents writing in parallel would face.
+  - 15% of facts exist only on the receiver.
+  - For 15% of the facts that have a history, the receiver is newer and the sender holds the previous value.
+  - For 30% of closed, verified or failed items, the receiver still has the old status (open or claimed).
+  - Everything else is the parent's perturbation.
+  - Truth is the newest state of every fact.
+
+One-way (the parent's test), 33 runs:
+
+| Arm | Bookkeeping right | Duplicates | Wrong overwrites | Sent (share of whole) | Reader strict | Reader newest | Reader history | Records per fact |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| whole (replace) | 1.00 | 0 | 0 | 1.00 | 1.000 | 1.000 | 1.000 | 1.00 |
+| **append-all** | 0.24 | 0.76 | 0 | 1.00 | 0.953 | **1.000** | 0.997 | **1.76** |
+| exact | 0.57 | 0.43 | 0 | 0.66 | 0.966 | 1.000 | 0.998 | 1.43 |
+| hybrid τ=0.7 | 0.975 | 0.021 | 0.005 | 0.30 | 0.989 | 0.993 | 0.993 | 1.02 |
+| hybrid τ=0.8 | 0.951 | 0.044 | 0.005 | 0.33 | 0.989 | 0.993 | 0.993 | 1.04 |
+
+Two-way (fairer), 33 runs:
+
+| Arm | Sent | Reader strict | Reader newest | Reader history | Missing | Conflict | Wrong only | Records per fact |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| whole (replace) | 1.00 | 0.809 | 0.809 | 0.809 | 0.151 | 0 | 0.040 | 0.85 |
+| **append-all** | 1.00 | 0.902 | 0.950 | **0.972** | 0 | 0.078 | 0.019 | 1.65 |
+| exact | 0.68 | 0.912 | 0.950 | 0.961 | 0.001 | 0.058 | 0.029 | 1.37 |
+| hybrid τ=0.7, sender always wins | 0.36 | 0.879 | 0.896 | 0.893 | 0.029 | 0.021 | 0.071 | 1.01 |
+| hybrid τ=0.7, keep receiver value if newer | 0.33 | 0.903 | 0.920 | 0.917 | 0.029 | 0.021 | 0.047 | 1.01 |
+
+What this shows:
+
+- **Bookkeeping counts mislead.** Append-all has 76% "duplicates", yet a reader that takes the newest record gets every fact right in the parent's test. A duplicate only hurts when the two copies disagree and the reader can't tell which is newer.
+- **"Send the whole graph and replace" is only safe when the sender knows everything.** In the two-way test it loses 15% of facts (the receiver's own) and rolls back 4% of values. X1's memory-all handoff is a replace, so it would have the same problem with two writers.
+- **Plain hybrid sync is worse than append-all for a reader once both sides hold unique or newer facts.** Two things go wrong.
+  - Wrong overwrites now destroy facts that exist nowhere else, which shows up as 2.9% **missing**. In the two-way test, wrong overwrites rise from 0.5% to 3.8%, because more sender records have no true partner and grab a wrong one.
+  - "Sender always wins" rolls back newer receiver values (7.1% wrong-only). Keeping the receiver value when the sender's value is in its history fixes part of this.
+- **Sync still wins on size.** It sends 30–36% of the graph and keeps about 1 record per fact. Append-all resends everything and adds 0.65–0.76 records per fact on every round. Over 10 rounds that is about 7 records per fact, and a reader then pays to read all of them.
+
+### 1c. Bias in the test, a fairer split, and cheap fixes
+
+**Where the parent's test is biased.**
+
+- **τ was chosen on the same 33 runs it is scored on.** Any τ looks good on the data it was picked on.
+- **The renames come from the same hand-made synonym table the matcher must undo.** Every rename is one somebody thought of in advance. Renames nobody listed are never tested.
+- **Only attribute names and service names change.** Values, scope and status are copied word for word. So any rule that compares values looks free here. 1d shows it is not free on real data.
+- **The receiver is always an older subset of the sender.** The two-way test in 1b removes this one.
+
+**A fairer split.** I split the synonym families into two folds, so that no family is both tuned on and tested on:
+
+- **Fold A:** port, timeout, batch size, cluster, ticket, vendor, sales engineer, region, deploy freeze, deployment freeze, migrated shards.
+- **Fold B:** cache size, rate limit, worker limit, maximum concurrent workers, issue, account manager, release blocker, region decision, fix, pending shards, shards pending before release.
+
+τ is tuned on Astra's graphs with fold-A renames and tested on Fable's graphs with fold-B renames (A→F), and the other way round (F→A). The grid is 0.5 to 0.95. The "best τ in hindsight" column is the τ that would have scored best on the test set. When it equals the tuned τ, the tuning carried over.
+
+**The fixes tried.** Each one is a switch in [matcher.py](x1-sync-memory-analysis/matcher.py) or [experiment.py](x1-sync-memory-analysis/experiment.py).
+
+| Fix | What it does |
+| --- | --- |
+| strip "the" | Compare entity names without a leading "the". This is the 1a name bug. |
+| value tie-break | Among candidates above τ, prefer the one with an equal value (+0.10), with a value in the other side's history (+0.05), or with the same status (+0.01). The parent's bonus was +0.01 for an equal value only. |
+| value gate | A renamed attribute may match only a value of the same kind (number with number, list with list), and numbers must be within 10× of each other. |
+| set rule | Where one entity has several records under one key (tickets, blockers), a pair must share a value or a history value. |
+| status flex | Allow a status move (open→closed, claimed→verified or failed) to match, instead of requiring the same status. |
+| value link | Every renamed-attribute match must share a value or a history value. |
+| history policy | When the sender's value is in the receiver's `history`, keep the receiver's newer value instead of overwriting it. |
+
+**In-sample, τ=0.7 (the parent's setup, 33 runs):**
+
+| Arm | One-way right | Duplicates | Wrong overwrites | One-way reader strict | Two-way strict, sender wins | Two-way strict, history policy | Two-way sent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| hybrid | 0.975 | 0.021 | 0.005 | 0.989 | 0.879 | 0.903 | 0.328 |
+| + strip "the" | 0.991 | 0.005 | 0.005 | 0.991 | 0.879 | 0.904 | 0.318 |
+| + value tie-break | **0.999** | 0.001 | 0.001 | 0.999 | 0.884 | 0.909 | 0.314 |
+| + value gate | 0.996 | 0.003 | 0.001 | 0.996 | 0.903 | **0.928** | 0.315 |
+| + set rule | 0.999 | 0.001 | 0.001 | 0.999 | 0.884 | 0.910 | 0.314 |
+| + status flex | 0.998 | 0.001 | 0.001 | 0.998 | 0.896 | 0.921 | 0.314 |
+
+"+ value tie-break" includes strip "the". The value gate, set rule and status flex rows each add one fix on top of those two.
+
+**Fair split (tuned on one writer and one synonym fold, tested on the other):**
+
+| Split | Arm | τ tuned | Best τ in hindsight | One-way right | One-way reader strict | Two-way reader strict | Two-way reader history | Two-way sent |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A→F | hybrid | 0.60 | 0.60 | 0.983 | 0.999 | 0.909 | 0.921 | 0.358 |
+| A→F | + strip, tie-break | 0.60 | 0.60 | **0.999** | 0.999 | 0.907 | 0.918 | 0.344 |
+| A→F | + value gate | 0.85 | 0.60 | 0.995 | 0.998 | **0.931** | 0.944 | 0.348 |
+| A→F | + status flex | 0.60 | 0.60 | 0.999 | 0.999 | 0.921 | 0.921 | 0.343 |
+| A→F | append-all | – | – | 0.270 | 0.970 | 0.920 | **0.973** | 1.000 |
+| A→F | exact | – | – | 0.729 | 0.980 | 0.927 | 0.965 | 0.575 |
+| A→F | whole (replace) | – | – | 1.000 | 1.000 | 0.814 | 0.814 | 1.000 |
+| F→A | hybrid | 0.60 | 0.60 | 0.980 | 0.986 | 0.907 | 0.916 | 0.301 |
+| F→A | + strip, tie-break | 0.60 | 0.60 | **0.998** | 0.998 | 0.912 | 0.919 | 0.295 |
+| F→A | + value gate | 0.60 | 0.85 | 0.995 | 0.996 | **0.927** | 0.937 | 0.296 |
+| F→A | + status flex | 0.60 | 0.60 | 0.998 | 0.998 | 0.919 | 0.920 | 0.295 |
+| F→A | append-all | – | – | 0.239 | 0.943 | 0.898 | **0.969** | 1.000 |
+| F→A | exact | – | – | 0.706 | 0.964 | 0.907 | 0.952 | 0.550 |
+| F→A | whole (replace) | – | – | 1.000 | 1.000 | 0.806 | 0.806 | 1.000 |
+
+The two-way columns use the history policy. The set rule matched the tie-break row within 0.001 in both splits, so it is left out. The full table is in [results-first-run.json](x1-sync-memory-analysis/results-first-run.json).
+
+**Embedding quality.** I scored how well each model separates 24 true synonym pairs from look-alike pairs that are different settings ([embed_quality.py](x1-sync-memory-analysis/embed_quality.py)). No model has a clean threshold:
+
+| Embedding | AUC | True pairs above every look-alike | Hardest look-alike |
+| --- | --- | --- | --- |
+| Qwen2.5-1.5B, PromptEOL (the parent's) | 0.866 | 12 of 24 | 0.939 |
+| Qwen2.5-1.5B, mean pooling | 0.671 | 4 of 24 | 0.939 |
+| Qwen2.5-0.5B, PromptEOL | **0.908** | 5 of 24 | "rate limit ~ worker limit" 0.953 |
+
+The 3B model and granite-3.1-2B were dropped: on this CPU they took 17 and 29 minutes just to embed the attribute names. A bigger embedding is not the cheap fix. At least half the true synonyms sit inside the look-alike range for every model, so a threshold alone cannot separate them.
+
+**LLM verifier for the uncertain band.** A Qwen2.5-1.5B yes/no check on pairs with similarity between τ_low (0.5 or 0.6) and 0.9, with the values shown, is **still running on CPU**. After 80 minutes it had checked 960 of the 1,995 uncertain pairs in the first split. Its numbers, and the rule-verifier arm that runs after it, will be added here in a follow-up commit. Until then, 1d is the better guide: on real data every disputed pair was a rewording that needs a value check, not a name check.
+
+**What it means**
+
+- **Tuning carries over.** The τ tuned on one writer and one synonym fold equals the best τ in hindsight in 10 of 12 rows. Both misses are the value-gate arm.
+- **Strip "the" plus the value tie-break fix the parent's test, even on held-out renames:** 0.998–0.999 right, against 0.980–0.983 for plain hybrid.
+- **On the two-way test, no sync arm beats append-all for a reader who uses `history`.** The best sync arm (value gate) reaches 0.93 strict and 0.94 with the history reader. Append-all with the history reader gets 0.97. Sync still sends about a third of the graph and keeps one record per fact; append-all sends all of it and keeps 1.65 records per fact, growing every round.
+- **The value gate is the best fix here, and the worst on real data (1d).** It works on this test because the test never rewrites values. Real writers do.
+
+### 1d. The real two-writer pair: two memories of the same log
+
+The parent session had Astra write its own memory of context v2-61000 at 48k, the same log Fable had already written up. This is the first test where both sides are real writers, not a copy perturbed by rules. Fable's memory has 174 records and Astra's has 199. The parent's run is `realpair.py` in its graph-sync folder; the arm comparison below is [realpair_arms.py](x1-sync-memory-analysis/realpair_arms.py).
+
+**What plain hybrid sync (τ=0.7) finds, Fable → Astra:**
+
+- 141 records match with the same value.
+- 21 match with a different value.
+- 12 are only in Fable's memory, and 37 are only in Astra's.
+- The delta Fable would send is 912 of 2,760 tokens.
+
+The parent checked all 21 differing pairs against the log lines each record cites, and I re-read them. **None is a real conflict.** Every one is the same fact, worded differently:
+
+| How the wording differs | Pairs | Example (Fable / Astra) |
+| --- | --- | --- |
+| Long note against a short value | 9 | "eu-north (settled by lead; planner wanted eu-north…)" / "eu-north" |
+| Item in the attribute against item in the value | 6 | "release blocker: gavelea-migration" = "blocking" / "release blocker" = "gavelea-migration", status open |
+| Plan in the value against plan in the attribute | 2 | "cluster" = "plan to move to the Toboth cluster after the release" / "cluster after the release" = "Toboth" |
+| Prose against a JSON object | 2 | "stays on Redis, Memcached is off the table…" / {selected: Redis, ruled out: Memcached…} |
+| One combined record against one atomic record | 2 | "vendor" = "supplies the SMS relay; sales engineer: Stubrix Looreath" / "sales engineer" = "Stubrix Looreath" |
+
+The one-sided records, sorted by cause:
+
+| Cause | Only in Fable | Only in Astra | What happened |
+| --- | --- | --- | --- |
+| Same fact, missed by the matcher (entity name) | 4 | 4 | "ledger job" / "ledger", "render job" / "render" for the worker limits; "Tonol Partners audit" / "Tonol Partners" |
+| Same fact, missed by the matcher (status) | 1 | 1 | The renewal fix is "claimed" in Fable's memory and "failed" in Astra's. Both cite the same line: the test still fails. |
+| Same facts, cut differently | 7 | 10 | Shard migration: 1 record against 3 (required, migrated, pending). Outage: 1 against 2. Cluster membership: a member list per cluster against a cluster per service. Kesax audit closed: its own record against folded into the freeze note. |
+| Same fact, turned around | 0 | 2 | "SMS relay" has vendor "Putun Works" against "Putun Works" is a vendor that supplies the SMS relay |
+| Only one writer kept it | 0 | 14 | "migration script needs a dry run before Thursday", one record per service. Fable kept none. |
+| Empty record | 0 | 6 | "cluster: None" for six services |
+
+So on real data, "differ" almost never means "conflict", and "only one side" mostly means "cut differently". Exact-value sync overstates the delta and would add duplicates of a new shape: a 1-record fact next to its 3-record twin.
+
+**The 1c fixes on this pair.** I ran each arm on both memories and counted how many of the 22 hand-checked "same fact" pairs (the 21 above plus the renewal fix) each one keeps matched:
+
+| Arm | τ | Same value | Different value | Only Fable | Only Astra | Same-fact pairs kept |
+| --- | --- | --- | --- | --- | --- | --- |
+| hybrid | 0.7 | 141 | 21 | 12 | 37 | 21 of 22 |
+| hybrid | **0.8** | **89** | 21 | **64** | **89** | 21 of 22 |
+| + strip "the", value tie-break | 0.7 | 141 | 21 | 12 | 37 | 21 of 22 |
+| + status flex | 0.7 | 141 | 22 | 11 | 36 | **22 of 22** |
+| + value gate | 0.7 | 141 | 19 | 14 | 39 | 19 of 22 |
+| + set rule | 0.7 | 141 | 17 | 16 | 41 | 17 of 22 |
+| all rules | 0.7 | 141 | 16 | 17 | 42 | 16 of 22 |
+| all rules + value link | 0.7 | 141 | 6 | 27 | 52 | **6 of 22** |
+
+No arm matched a pair outside the hand-checked list with a different value, so there were no wrong overwrites to count.
+
+What this shows:
+
+- **τ=0.8 would be a disaster on real data.** Fable writes "ticket" and Astra writes "issue". Their similarity is 0.778, and they label 52 records. At τ=0.8 all 52 become duplicates. The synthetic "ticket ~ issue id" case from 1a was not an artefact. The other renames the writers used are all above 0.87 ("description" / "service description", "port" / "port for next sprint", "deploy freeze" / "deployment freeze").
+- **Strip "the" and the value tie-break are harmless here, and status flex helps.** It recovers the renewal-fix pair.
+- **The value rules that won the synthetic test lose here.** The value gate blocks the two prose-against-JSON pairs. The set rule blocks the four open blocker pairs, because Astra keeps several "release blocker" records per project and the values never repeat word for word. With the value link added on top of every other rule, only 6 of the 22 pairs survive. On synthetic data the values were copied exactly, so these rules looked free.
+- **The remaining misses need two different fixes:**
+  - a canonical record shape, so both writers cut facts the same way (one atomic fact per record, the item in the value, the status in the status field);
+  - a value-equivalence check on matched pairs whose values differ, before they count as a delta or a conflict.
+
+  Better name matching cannot fix either.
+
+---
+
+## Part 2. Why "read the whole memory" scored 1.00
+
+### 2a. The writer prompt names every graded kind (a leak)
+
+`WRITER_SYSTEM` (in `evals/bridge/memory.mjs`) was written knowing the checklist. Each graded kind maps to a phrase in it:
+
+| Graded kind (`items2.mjs`) | What the generator plants | Phrase in `WRITER_SYSTEM` |
+| --- | --- | --- |
+| latest | revisions, a rollback, a never-adopted proposal, a late recap of an old value | "the value in force now is "current" and its earlier values go in history; a rollback means the previous value; a suggestion nobody adopted is "proposed"" |
+| scoped | production vs staging values | the `scope` field: "production" or "staging" |
+| constraint | worker limits raised or not, deploy freezes tied to audits | "limits and freezes and whether they were lifted" |
+| reason | decision on one line, reason on another | "decisions with their reasons" |
+| failed | a failed patch next to one still being tried | "fixes that failed and fixes being tried" |
+| open-items | three blockers, one closed | "release blockers as open or closed" |
+| partial | shards migrated one by one | "migrated and pending parts" |
+| verified | two fixes claimed, one verified | "claimed versus verified fixes" |
+| conflict | two agents disagree, the lead settles | "disagreements and how they were settled" |
+| two-hop | component → vendor → contact | "vendors and their contacts" |
+| identifier | ticket found by its description | "ticket identifiers with what they are about" |
+| count | services moved onto and off a cluster | "cluster membership" |
+| history | the value in force at an outage | "what happened around outages" |
+| unknown (not in accuracy) | an approval code that exists only for a sibling | not named |
+
+The prompt also defuses the generator's traps, the rollback and the unadopted proposal, by telling the writer how to record them. The writer never sees the questions, but it effectively receives the question families.
+
+What the leak means:
+
+- **memory-all = 1.00** shows that, for these 13 families, the writer kept every needed fact. It does not show that a memory keeps "what the next agent needs" in general.
+- The full log also scores 1.00 at 48k tokens, so the test has no headroom at the top. A tie at the ceiling says nothing about which arm is better.
+
+### 2b. Held-out probe: what the memories keep when the prompt does not ask
+
+The log holds fact-like lines the prompt never names. I checked, for every line type, whether its key details (service plus number, or name) appear in some memory record. Settings count only once, at their final value.
+
+| Line type | Named in prompt? | Astra's memories | Fable's memories |
+| --- | --- | --- | --- |
+| Production setting changes (final values) | yes | 100% of 49 | 100% of 35 |
+| Staging settings (mostly filler) | yes (scope) | 100% of 372 | 100% of 273 |
+| Tickets filed | yes | 100% of 298 | 100% of 225 |
+| Vendor contacts | yes | 100% of 14 | 100% of 10 |
+| Benchmark p95 latency | no | 1% of 858 | 1% of 624 |
+| Memory peak in a load test | no | 0% of 912 | 1% of 638 |
+| Overnight error counts | no | 0% of 948 | 1% of 631 |
+| Who is out tomorrow | no | 0% of 56 | 0% of 40 |
+| Meeting moved to next week | no | 0% of 28 | 0% of 20 |
+| Migration script needs a dry run before Thursday | no | 29% of 98 | 0% of 70 |
+| Temporary test moves to a cluster | no (close to "cluster membership") | 0% of 151 | 81% of 113 |
+
+*This table covers 12 memories: the 11 above plus Astra's new memory of v2-61000 from the parent's real two-writer run (1d). A first version of this probe counted a line as kept when a record merely named its service; for the dry-run, cluster-test, meeting and absence rows that over-counted (it showed 100% for dry runs). The real pair in 1d exposed it: Fable's 61000 memory has no dry-run record at all. Those rows now also require a word of the line's own kind ("dry", "test", "call" or "meeting", "out").*
+
+Both writers keep what the prompt names and drop almost everything else. Where they keep an unnamed kind, they disagree: Astra kept the dry-run reminders in 2 of 7 memories and Fable in none, while Fable kept the temporary cluster tests and Astra did not. So a held-out question would fail on one writer's memory and pass on the other's, by chance. Much of the dropped material is chatter the prompt tells them to skip, but a successor could still ask about it ("what was search's p95 in the last benchmark?"). A held-out question like that would fail on memory-all and pass on the full log. That is exactly the gap the 1.00 hides.
+
+A completeness check that needs no gold answers:
+
+- Every record cites its log lines in `source`. A log line that carries a number, an ID or a company name, and that no record cites, is a candidate for a second writer pass.
+- On these 11 memories, **every** uncited line of that kind is one of the filler or chatter types. No graded fact went uncited.
+- The check works, but it would hand the writer about 500 lines per context (73% of fact-like lines). It needs a filter, or a cheap "is this worth keeping?" pass, before going back to the writer.
+
+### 2c. The two reverse-direction misses were the reader, not the memory
+
+The brief says Fable's memory left an open item out. It did not:
+
+- **v2-61003.** The gold answer is `stioplend-migration, dioseark-certificate`. Fable's memory has both as open blockers and `rozais-migration` as closed. Astra answered with both blockers plus "Migrate gabair shards 1 and 6" and "Migrate veleatrairk shards 1, 5, and 6".
+- **v2-61004.** The pattern is the same: both open blockers are right, and two shard items were added.
+
+The question asks "What still has to be finished before {project} can ship? List every item." The log says the shards "must be migrated before the release", so the reader's answer is defensible. Exact set grading counts it wrong. Fable's memory also stores blockers as attribute "release blocker: X", value "blocking", which puts blockers and other must-do items on an equal footing. The fix belongs in the question wording (or a lexical-twin check), not in the memory.
+
+### 2d. Search over the memory, replayed offline
+
+The reader's own saved queries were replayed against the saved memories across 10 rows, with no model calls. "Evidence recall" is the share of items whose answer is in the retrieved records. It is measured only for value, reason and list items, plus count items (where it means all records naming the cluster were returned). Yes/no items are left out.
+
+| Search variant | Evidence recall | Share of memory read | About how many tokens read |
+| --- | --- | --- | --- |
+| BM25 top-40 (as run) | 0.68 | 23% | 1,020 |
+| BM25 top-80 | 0.83 | 46% | 1,870 |
+| Queries expanded with the memory's own aliases, top-40 | 0.64 | 23% | 970 |
+| Top-40 + entity blocks (all records of each top hit's entity, plus one hop) | 0.87 | 53% | 2,100 |
+| + fetch every record of the best-matching attribute | 0.93 | 69% | 2,710 |
+| Whole memory | 1.00 | 100% | 3,760 |
+
+- **Identifier items fail by vocabulary.** The checklist names the bug in other words ("the double-charge issue"), while the record holds the log's words ("renewal customers got billed twice"). BM25 finds 0 of 10. Only meaning-based search, or a paraphrase stored on each record, can fix this.
+- **Count and two-hop items fail on top-k cuts.** Entity blocks fix two-hop (10/10) and most counts (7/10).
+- **Alias expansion does not help here.** The reader already wrote queries with the code names it saw in the index.
+- **The whole memory costs about 3,800 tokens**, so search saves at most about 2,700 tokens per read. At 170 records, read the whole memory. Search only matters once a memory is several times larger than a reader should take whole. The 120k test below would show when that happens.
+
+### 2e. A fairer memory test (X1 v3)
+
+1. **Writer prompt A/B.** Run (a) the current prompt and (b) a generic prompt: "record every fact a successor might need: settings, decisions, people, dates, numbers, identifiers, open work". Report both.
+2. **Held-out question kinds,** written after the prompts are frozen and never named in either prompt:
+   - a number from routine work (p95 latency, memory peak);
+   - who is away or who owns something;
+   - a date or deadline ("dry run before Thursday");
+   - which of two events came first;
+   - which approaches were rejected;
+   - three "unknown" items instead of one.
+
+   Report named and held-out kinds separately.
+3. **120k-token logs**, where the full-log arm stops being at the ceiling, plus more decoys for each family.
+4. **A memory updated as the work happens.** The writer sees the log in 10 chunks of about 12k tokens. For each chunk it gets its current memory and emits ADD, UPDATE, SUPERSEDE or NOOP records. This tests updates and de-duplication inside one writer, which is the same problem as the graph sync.
+5. **A write-stage score, free and offline.** The generator knows every fact, so before any reader runs, compute:
+   - fact recall against the generator's gold fact list;
+   - the stale-value rate;
+   - the wrong-status rate;
+   - the duplicate rate.
+
+   Reader calls are then only needed for the final accuracy.
+6. **Question wording.** Fix the open-items ambiguity: say "release blockers", or accept the shard items.
+
+**Cost estimate (CLI list prices, not run).** Unit prices from the X1 rows are about $8 per million input tokens and about $39 per million output tokens for both models. Astra counts a 48k log as about 56k tokens; Fable counts it as about 80k.
+
+| Step (per context, 120k log) | Astra | Fable |
+| --- | --- | --- |
+| One-shot memory build | ≈ $1.6 | ≈ $2.9 |
+| Incremental build (10 chunks) | ≈ $2.1 | ≈ $3.5 |
+| Reader, whole memory | ≈ $0.12 | ≈ $0.12 |
+| Reader, full log (baseline) | ≈ $1.15 | ≈ $1.7 |
+
+- **Pilot:** 3 contexts per direction, two writer prompts one-shot, plus one incremental build. That is 9 builds per direction, readers for each, and full-log baselines: **about $55 for both directions** (Astra-writes about $22, Fable-writes about $33). Nothing runs without your yes.
+- **Smallest useful step:** 1 context per direction for about $15.
+- The offline write-stage score (point 5) costs nothing and can run on all 11 existing memories now.
+
+### 2f. Concrete ways to make the memory better
+
+**Writer prompt**
+
+- Keep the category list, but make it open-ended: "...and anything else a successor would ask about: numbers from routine work, dates, owners, absences".
+- Tell the writer to cite every line it used, and to emit a `skipped` summary line, for example "skipped: 742 benchmark lines (p95 per service, latest kept)". The keep-latest-per-key rule is cheap: one record per service and metric.
+
+**Record schema**
+
+Add the following fields:
+
+- `valid_from`: the log line or time when the value took effect. This gives "value at the outage" for free and orders conflicting values without guessing.
+- `kind`: setting, decision, blocker, ticket, contact, membership, metric, person, or date.
+- `aliases`: the role name for code names.
+- `about`: a short paraphrase of what the record means, which is meaning-based search for free.
+- Never overwrite: a change becomes a new record with `supersedes` pointing at the old one. This is what Zep/Graphiti, Mem0's newest prompt and Wikidata all do.
+
+**Completeness checks**
+
+- The uncited-lines check from 2b, run after a cheap filter.
+- A coverage check per entity: every service in the alias table has its settings, and every opened blocker has a status.
+- On the test set, fact recall against the generator's gold list.
+
+**Search, if it is ever needed**
+
+- Route list and count questions to "fetch all records of this kind or entity", not top-k.
+- Add entity blocks (pull every record of a hit's entity, plus one hop).
+- Index the `about` paraphrase, so identifier questions work.
+- Use hybrid BM25 plus embeddings with rank fusion.
+- Below about 15k tokens of memory, skip search and send it all.
+
+---
+
+## Part 3. What the research says, and ranked recommendations
+
+The deep-research pass (about 38 primary sources, listed in [x1-sync-memory-analysis/research.md](x1-sync-memory-analysis/research.md)) found the same cascade everywhere:
+
+1. Deterministic rules and blocking first.
+2. Embedding candidates next.
+3. A verifier only for the uncertain middle.
+4. A one-to-one filter last.
+
+On top of that, the systems that handle updates well never delete an old value: they mark it superseded or invalid, with valid times. The sources most relevant here:
+
+- **Graphiti (Zep's open source)** resolves entities by exact normalised name, then 3-gram Jaccard of at least 0.9, then cosine of at least 0.6 for candidates, then an LLM only for what is left. Fact de-duplication only compares facts between the same two entities. Its prompt says facts that differ in numbers, dates or qualifiers are never duplicates, and that "recency alone" is not a contradiction. Old facts get `invalid_at` and are never deleted.
+- **Mem0:** each new fact is compared with its 10 nearest memories, and one LLM call picks ADD, UPDATE, DELETE or NOOP. Its newest prompt is ADD-only, linking to the old record. Its graph variant marks conflicts invalid instead of deleting them. In its own LoCoMo table, full-context reading (72.9) beat every memory system (Mem0 66.9, Zep 66.0). This is vendor-run.
+- **LLMs4OM and Magneto (schema matching):** both retrieve the top k with embeddings and then have an LLM verify or rerank. Magneto embeds names *with sample values*. Peeters et al. found LLM entity matchers do better on values than on names. Nobody publishes a principled way to set thresholds. The record-linkage answer (Fellegi-Sunter, Splink) is two cut-offs, tuned on held-out data, with only the band between them sent for review.
+- **Benchmarks:**
+  - On MemoryAgentBench FactConsolidation multi-hop, every system scores 7% or less.
+  - Top-k retrieval undercounts list and count questions by design (AGGBench, GlobalQA).
+  - LongMemEval's key expansion (indexing each record with extra keys) gave +9.4% recall.
+  - 2026 work (Ground Truth First, MemOps, ForgetEval; abstracts only) scores the write stage directly, and finds weak writes predict wrong answers.
+
+### Ranked recommendations for this project
+
+Ranked by value for cost; cheap and offline first. Each line says where the evidence comes from.
+
+1. **Keep τ near 0.7 and never raise it to 0.8.** On the real pair, τ=0.8 turns 52 matching "ticket"/"issue" records into duplicates. The fair split shows a τ tuned on held-out data carries over (10 of 12 rows), so tune it as two cut-offs on held-out pairs, as record linkage does. *Cost: none. Evidence: 1c, 1d, Fellegi-Sunter and Splink.*
+2. **Normalise entity names before matching.** Drop a leading "the", and treat a trailing kind word ("job", "dataset", "audit", "service") as an alias of the bare name. The first fixes 92 of the 146 synthetic errors. The second lets 4 real same-fact pairs meet (ledger job, render job, Tonol audit); their attribute names still have to pass τ. *Cost: about an hour, no model. Evidence: 1a, 1d, Graphiti's exact-normalised-name first stage.*
+3. **Never overwrite: keep the old value, marked superseded.** "Sender always wins" loses facts in the two-way test (0.879). Keeping the newer receiver value gives 0.903, and append-all with a reader that uses `history` gives 0.97. Store both values with provenance and a `supersedes` link, and let the reader pick the newest. *Cost: a schema change. Evidence: 1b, 1c, Graphiti `invalid_at`, Mem0's ADD-only prompt.*
+4. **Check value equivalence before calling a pair a delta or a conflict.** On the real pair, 21 of 21 differing values were rewordings of the same fact. A small yes/no check on only those pairs ("same fact, same value?") would cut the delta and stop false conflicts. *Cost: one cheap model call per differing pair, about 20 per sync. Evidence: 1d, Graphiti's dedupe prompt (numbers, dates and qualifiers decide), Peeters et al. on matching with values.*
+5. **Give both writers one canonical record shape.** One atomic fact per record. The item goes in the value, not the attribute ("release blocker" = "gavelea-migration"). Status goes in `status`. Values are typed: number and unit, list, or short text, never a JSON object in one writer and prose in the other. No empty records. On the real pair this removes the 17 "cut differently" records and most of the 21 rewordings. *Cost: a prompt change and a validator. Evidence: 1d, 2f.*
+6. **Keep the value tie-break and status flex; drop the value gate, set rule and value link as hard rules.** The first two are harmless or helpful on real data. The other three gain up to 0.025 on the synthetic two-way test but block 2, 4 and up to 16 of the 22 real same-fact pairs, because real writers do not copy values word for word. If a value check is wanted, make it the soft check in item 4. *Cost: none. Evidence: 1c, 1d.*
+7. **Stop treating "append everything" as the loser.** For a reader that uses `history`, append-all was the most accurate arm in every two-way table (0.97). Sync's advantage is size: about a third of the graph sent and one record per fact. The honest design is append with supersede links (item 3) plus periodic compaction, not in-place sync. *Cost: none to decide. Evidence: 1b, 1c, Mem0's own LoCoMo table where full context beats every memory system.*
+8. **Remove the leak from `WRITER_SYSTEM` before trusting memory-all scores.** Make the category list open-ended, and score named and held-out question kinds separately. The writers keep 100% of named kinds and about 0% of unnamed ones, and where they keep an unnamed kind they disagree with each other (dry runs: Astra 2 of 7 memories, Fable 0 of 5). *Cost: a prompt change; the test that proves it is item 10. Evidence: 2a, 2b.*
+9. **Add the free, offline write-stage score.** The generator knows every fact, so fact recall, stale-value rate, wrong-status rate and duplicate rate can be scored for every memory with no model call. It can run on all 12 existing memories now. Add the uncited-lines check, behind a filter for filler. *Cost: a day of scripting. Evidence: 2b, 2e, MemOps and Ground Truth First (abstracts only).*
+10. **Run the X1 v3 pilot** (held-out kinds, 120k logs, a memory updated in chunks, two writer prompts). The pilot is about $55 for both directions, or about $15 for one context per direction. It needs your yes because it spends Fable and Astra limits. *Evidence: 2e.*
+
+Not recommended now: a bigger embedding model (no model separates synonyms from look-alikes, and 3B is too slow on CPU), and search over the memory (at about 3,800 tokens, reading the whole memory is cheaper than any search that finds the evidence).
+
+---
+
+## Limits of this analysis
+
+- **The data is synthetic and template-generated.** Both writers saw logs from the same 14 families, and perturbations are seeded and rule-based. In particular, the receiver's `history` is always exact, which flatters every value-aware rule (tie-break, value link, history policy). Real writers will sometimes leave history out.
+- **The reader metric is optimistic about names.** It assumes the reader knows which records denote the same fact. A real reader facing append-all's mixed names would do worse.
+- **The real two-writer check is one pair.** 1d rests on one context (v2-61000) and one memory per writer. It is enough to show that values and record shapes differ between real writers, not to measure how often.
+- **The LLM-verifier arm had not finished** when this was written (see 1c).
+- **The synonym table is hand-made.** The fair split holds out whole synonym families and one writer, but every family comes from the same hand-made table style. Renames the table never imagined are untested.
+- **The search replay measures retrieval, not answers.** A reader can still answer wrongly with the evidence in hand, or rightly without it.
+- **The memory audit uses only the X1 v2 logs at 48k.** Nothing here was run at 120k or with incremental writing.
+
+## Files and how to rerun
+
+The scripts are copied in [x1-sync-memory-analysis/](x1-sync-memory-analysis/). They read the X1 worktree (`C:\Users\Asus\Desktop\context-ledger-x1`) and the parent's graph-sync folder; neither was changed.
+
+| Script | What it does | Run with |
+| --- | --- | --- |
+| `common.py`, `matcher.py` | two-way receiver, sync applier, reader metric, generalised hybrid matcher | (library) |
+| `buckets.py` | 1a: reproduces the hybrid arm and labels every error | WSL venv `~/venvs/latent`, `PYTHONPATH` = the parent's graphsync folder |
+| `experiment.py` | 1b and 1c: baselines, fixes, fair split, embedding models, LLM verifier (`--llm --models`) | same; about 30 min on CPU |
+| `embed_quality.py` | synonym-vs-look-alike separation per embedding model | same |
+| `realpair_arms.py`, `realpair_attrs.py` | 1d: the 1c fixes on the real Fable/Astra pair, and the renamed attributes it matches | same, with the parent's `pair.json` as argument |
+| `results-first-run.json`, `realpair-arms.json` | the numbers behind the 1c and 1d tables | – |
+| `coverage.mjs` | 2b held-out probe | `node` |
+| `uncited.mjs` | 2b uncited-lines completeness check | `node` |
+| `retrieval.mjs` | 2d search replay | `node` |
+| `research.md` | the deep-research report with sources | – |
