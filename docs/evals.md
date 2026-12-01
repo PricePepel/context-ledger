@@ -10003,6 +10003,72 @@ This card does not touch security, export or signing, so no human review is requ
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
 
+## K2 — Project graph in the ledger (defined 2026-11-30, before the code)
+
+K1 prints a map of this repository's board, handoff notes, eval log and architecture notes in a terminal. K2 stores that map in a running ledger as ordinary version 3 graphs, so any agent with the ledger's MCP server (Codex included) can read it with `graph_list`, `context_for` and `graph_read`. The design is ADR-23 in [the architecture](architecture.md) §19.
+
+### What is tested and the expected result
+
+Synthetic board, handoff, eval and architecture texts and a made-up repository (`orbit-labs/adapter`), written inside `tests/project-ledger.test.mjs`. One test also builds the packets from this repository's own docs, without a ledger.
+
+- **One explicit command.** `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>] [--root <folder>] [--dry-run]` is the only way in. Nothing runs it on a timer or at start-up. Like the CLI, it reaches the running ledger on `PORT` with the token file of `CONTEXT_LEDGER_DB`. `--repo` is required and must be a repository path that ADR-7b accepts. `--project` defaults to the last part of the repository, made into a slug. Bad arguments exit with status 2, print a fixed sentence and send nothing.
+- **Docs as artifacts.** Every file the map read (`docs/delivery-board.md`, the three notes files, and any per-card file such as `docs/evals/p4d.md`) is registered as a `file` artifact of the project, with the repository and its path.
+- **A digest session.** The command imports one Claude-format transcript into the project. Its first message names the repository and says what the session is. Each later message is one map entry. A card entry is its board line and cells. A section entry is its file and lines, date, heading and first words. The transcript depends only on the docs, so unchanged docs import to the same session ID.
+- **Card graphs of at most 100 nodes.** Each card becomes a node:
+  - In progress and In review cards: an `action` node, `pending`.
+  - Done cards: an `action` node, `completed`.
+  - Backlog, Ready and any other state: a `goal` node.
+  - The label is the card ID, title, state text, owner and board line, cut to 500 code points.
+  - Each node cites its own digest message, then the sections about the card and the sections that mention it (newest first), then the artifacts of the files it cites. At most 100 citations in all.
+  - Cards that are not Done go in party `docs-open`; Done cards go in `docs-done`. A group of more than 100 cards is split into `docs-open-2`, `docs-done-2` and so on, in board order.
+  - Node IDs are the lowercased card ID. A missing or repeated ID, or one longer than 64 characters, becomes `card-<line>` (`card-<file stem>-<line>` for a per-card board file), with `-2`, `-3` and so on when that is taken too.
+  - Edges are empty: "named together" is not one of the graph's edge types.
+- **Same docs, same IDs.** Running the command twice on the same docs returns the same session ID, graph IDs and artifact IDs, and stores nothing new.
+- **Over MCP.** After a run, through the real stdio adapter:
+  - `graph_list` with the project finds the graphs.
+  - `context_for` on `docs-open` lists each open card's label, citing digest lines and `file <repo>@<path>`.
+  - `context_for` with a word from a card's title (the test asks `Reset`) gives that card and not the others. G9 drops question words under three letters, so a two-character ID such as `K2` alone matches nothing.
+  - `graph_read` returns the packet.
+  - `session_read` of a cited line shows the section entry with its doc file and lines.
+- **Labels are data.** A card title holding a bidi override, a control character and an instruction-like sentence is still published. The packet and the digest have the control and format characters replaced by spaces, and the label survives otherwise unchanged as quoted data. `context_for` output has no raw control, format or bidi character.
+- **Output.** The command prints one JSON summary: project, session ID, graphs with party, ID and node count, and the number of artifacts, through `terminalJson`. `--dry-run` prints the same plan and sends nothing.
+- **Nothing changes in `src/`.** The ledger, its HTTP routes and its MCP tools stay as they are. The script uses only the existing routes `POST /api/artifacts`, `POST /api/import`, `GET /api/sessions/<id>` and `POST /api/graphs`, and is not in the published package.
+
+Clarifications (owner away; the recommended answer taken under the standing instruction, see ADR-23):
+
+- Q: Should the docs graph cite the docs directly, with a new graph shape that has a project and no session? → A: No. The ledger would need a new packet version, store paths and schema for one demo. A digest session keeps every graph rule (ADR-7a, 7b, 7c) as it is.
+- Q: One graph per card, or graphs of up to 100 cards? → A: Up to 100 cards per graph, open and done apart. `context_for` with a question already narrows to one card.
+- Q: Run automatically when the ledger starts, or when the docs change? → A: No. Imports stay explicit (AGENTS.md section 6): a person runs the command.
+- Q: Section nodes too? → A: No. Sections are cited as digest messages, so a card's briefing points at them, and the 100-node bound stays for cards.
+
+### Results (2026-11-30)
+
+`node --test tests/project-ledger.test.mjs`: 10 of 10 pass. The last test starts a real ledger, runs the command, and reads the graphs back through the stdio MCP adapter with `graph_list`, `context_for` (whole and with a question), `graph_read` and `session_read`.
+
+This repository's docs, dry run: 108 cards make two graphs, `docs-open` with 22 nodes and `docs-done` with 86. The digest has 339 messages (about 187 KB). Four doc files become artifacts. A test publishes these packets into an in-memory store, which accepts them.
+
+Local checks:
+- `node scripts/check.mjs`: no findings.
+- `npm run -s test:graph`: 9 of 9.
+- Full Node suite (`node --test tests/*.test.mjs`), on a machine shared with a dozen other sessions:
+  - `tests/handoff-bench.test.mjs` failed twice (a temporary spend file was missing).
+  - `tests/npx-entry.test.mjs` failed once ("No reply 1 within 60 s").
+  - K2 touches neither file nor the code they test. CI's result is the one to read.
+- Playwright and the Python runtime checks were not run: K2 changes no browser, server or runtime code.
+
+**Review.** Codex could not review: its usage limit was reached on 2026-11-30, until 2026-12-01 00:21. Under AGENTS.md section 4 step 4 (a different agent or model), a fresh Claude Sonnet reviewer did instead. It was given the eval, the diff and the walkthrough, and the code was written by Claude Opus.
+
+- **Round 1** (commit d14e312 plus the handoff note): no high, one medium, one low. Fixed in 3dfdaf2, with the test "K2 review round 1".
+  - Medium: the fallback node ID `card-<line>` repeated for cards at the same line of two board files (`docs/delivery-board/*.md`). It also equalled a real ID such as `Card-3`. A repeated ID makes the ledger refuse the packet after the session is stored. Now real IDs are taken first, a per-card board file adds its stem, and a taken ID gets `-2`, `-3` and so on.
+  - Low: an empty owner or state cell left a gap in the label (", owner"). Empty cells are now left out.
+- **Round 2** (3dfdaf2): no high or medium; three low. Fixed in d895346, with the tests "K2 review round 2".
+  - No test covered the citation order or the empty edges.
+  - No spawned test covered exit status 2.
+  - The eval did not say that an ID over 64 characters falls back.
+- **Round 3** (d895346, the final code): no high or medium. One low: no test for the 64-character clause. It is on Backlog card K2b.
+
+Not repeats: no earlier review in this file reported generated graph IDs colliding.
+
 ## C17 — Train the latent team on split facts (defined 2026-11-29, before the code and any run)
 
 Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the Solver never sees a fact, only what the thinking agents leave in the shared memory. It asks whether trained thoughts then let the Solver answer better than random thoughts do.
@@ -10240,3 +10306,65 @@ The same reviewer (Claude Fable 5.2), on the final diff, two parts. It reproduce
 - *(low)* A top-level dot-folder holding a `.py` file (`.ipynb_checkpoints`) is still flagged, against the docstring; discovery never imports it.
 - *(low)* The old path `runtime/tests/test_rule_conformance.py` in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` is tracked only by a handoff sentence, and H19 does not name it.
 - Nit (also in H22b): the folder check matches `test_` while the flat-file rule matches `test`.
+
+## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+
+`docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
+
+What is tested, with no transcript data:
+
+1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
+2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
+3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass, with one more passing test than before.
+
+Clarifications:
+- Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
+- Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
+
+The plan for the first wave of card H20, recorded here and in the H20a PR description: measured on `main` at dfd20e4, the longest files in `src/` are `store.mjs` (954 lines), `cli.mjs` (860), `secrets.mjs` (792), `latent.mjs` (752), `sign.mjs` (710), `token.mjs` (566), `install.mjs` (564) and `server.mjs` (468). `secrets.mjs` and `latent.mjs` are edited by the open W2 and W3 branches, and `sign.mjs`, `token.mjs` and `secrets.mjs` belong under `security/`, which needs Ruslan's review, so they wait. `server.mjs` routes read module-level state (the store, the token, the swarm), so splitting them needs a refactor PR first. The first wave is three pure moves: H20a (this one), H20b (CLI helpers) and H20c (CLI parcel commands).
+
+H20a moves the JSONL transcript parser out of `src/store.mjs` into `src/store/transcript.mjs`: the Codex context filter, agent messages, `messageAt`, line keys, the size limits, `transcriptParser`, `parseTranscript`, `parseTranscriptFile` and `titleFor`. The code moves without edits. `store.mjs` imports what it uses and re-exports `maxMessageBytes` and `maxLineBytes` by name (no `export *`), so every existing import keeps working.
+
+What is tested, with the existing synthetic fixtures:
+
+1. The same `node --test tests/*.test.mjs` result before and after: the same numbers of tests, passes, skips and failures.
+2. `npm run -s test:graph` and `node scripts/check.mjs` pass. `src/` has no raw control or format characters (the check's rule).
+3. The moved code is byte-for-byte the code removed from `store.mjs`, apart from the import lines: a script compares the removed lines with the new file's body.
+4. Every name `store.mjs` exported before is still exported, with the same value: a test imports the module and compares its export names with the list taken on `main`.
+5. `src/store/transcript.mjs` is under H18's 400-line budget and imports nothing from `store.mjs`, so there is no import cycle.
+
+Clarifications:
+- Q: H20 depends on H18, which has not merged. Wait? → A: No (recommended): the new files stay under 400 lines and nothing goes in `src/lib/`, so H18's guards pass whichever merges first. The coordinator assigned this work in parallel.
+- Q: Keep the name `isProvider` and `isProjectSlug` in the store? → A: Yes. They check request input for the server and the MCP tools, not transcript lines, so they stay where their callers import them.
+
+
+### Review of H20a (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on e354747: no defects.**
+  - The reviewer cut the four ranges from `store.mjs` at dfd20e4 and diffed them against the new file. The only differences were the new import lines, the `export` keyword on three functions, and blank lines at the seams.
+  - It found the export list of `store.mjs` unchanged against dfd20e4, no moved name still referenced in `store.mjs`, no import cycle, and 293 lines, under the budget.
+  - Nit: the cut leaves runs of two blank lines in `store.mjs` where blocks left. Kept, so the PR stays a pure move; a later refactor can tidy them.
+  - Nit: the header says "without changes" although imports and `export` keywords were added. Kept: the eval says what was added.
+  - FYI: the Windows worktree copy has mixed line endings. The index and commit are LF, so CI sees LF.
+- Repeated findings: none.
+
+## H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
+
+Moves `readSmallFile` (with its 8 MiB limit), `openCurrentStore` and `plural` from `src/cli.mjs` into `src/cli/common.mjs`, without edits apart from the relative paths of the lazy imports (`./store.mjs` becomes `../store.mjs`). `cli.mjs` imports them. They are internal to the CLI, so no re-export is needed. This lets later command modules import the helpers without importing `cli.mjs`, which runs the CLI when loaded.
+
+What is tested: the same `node --test` counts before and after; `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; `store.mjs` and `migrate.mjs` are still imported lazily inside `openCurrentStore`, so `node:sqlite` loads only when a command opens the store (a new test imports `src/cli/common.mjs` in a child process and checks that `node:sqlite` is not among the loaded built-in modules); `src/cli/common.mjs` does not import `cli.mjs`.
+
+Clarifications: none.
+
+## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand`, `relayServeCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the four commands and calls them as before.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `relay.mjs` and `store.mjs` stay lazy.
+
+Clarifications: none.

@@ -14,6 +14,31 @@ Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchang
 
 Next owner: branches that edit a runtime test (T1b) merge main as usual; git follows the renames. A new test goes in the folder of the package it tests; a test that needs CUDA goes in `runtime/tests/gpu/` and skips without it. Two comments outside `runtime/` still name the old path `runtime/tests/test_rule_conformance.py`: the `about` string in `rules/latent-conformance.json` and a comment in `tests/latent-rules.test.mjs`; H22 left them because its brief limits it to `runtime/`, its board row and the two docs logs; Backlog card H22b fixes them, with the two layout-test lows from review round 2.
 
+## Current checkpoint — H20 first wave and H24 (2026-11-30)
+
+Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
+
+- **H24** (`claude/h24-adr-numbers`): L5 mapper training becomes ADR-22 and H15 Windows token write becomes ADR-10b. The earlier decisions keep ADR-19 (R1 parcels) and ADR-10a (P1f). ADR-21 is left for P1g. A test fails on a repeated ADR number.
+- **H20a** (`claude/h20a-store-transcript`): the transcript parser moves from `src/store.mjs` to `src/store/transcript.mjs`.
+- **H20b** (`claude/h20b-cli-common`): the CLI helpers move to `src/cli/common.mjs`.
+- **H20c** (`claude/h20c-cli-share`, stacked on H20b): the parcel commands move to `src/cli/commands/share.mjs`.
+
+Each move is pure: no logic changes, the old file imports the moved code and re-exports any public name by name, and the test counts match before and after. Card H21 (SpaceX session) removes the re-exports later.
+
+Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
+
+## Current checkpoint: K2 project graph in the ledger (2026-11-30)
+
+PR #136, branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.
+
+- **Run.** With the ledger started, `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>]`. Add `--dry-run` to see the plan without a ledger.
+- **What it stores.** The doc files become `file` artifacts of the project. A digest session is imported, one message per map entry. The cards are published as graphs: `docs-open` for cards that are not Done, `docs-done` for Done cards, split every 100 cards.
+- **Reading it.** `graph_list` with the project finds the graphs. Then `context_for` on `docs-open` gives the open work, and `session_read` of a cited line gives the section with its doc file and lines.
+- **Snapshots.** Unchanged docs give the same IDs. Changed docs give a new snapshot beside the old one, and nothing runs the command by itself.
+- **Limits.** A `context_for` question drops words under three letters (G9), so ask with title words, not a two-character ID such as K2. The digest is stored as a `claude` session, and the graphs have no edges.
+
+Next: run it on this repository after merge, and give Codex the project slug.
+
 ## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
 
 Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.
