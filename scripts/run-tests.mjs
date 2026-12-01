@@ -30,6 +30,12 @@ export function unsafeOption(options) {
   return options.find(option => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(option));
 }
 
+// "--" ends node's options, so an option missing its value fails instead of taking the
+// first test file as its value and skipping it (H18 round 6).
+export function nodeArguments(options, files) {
+  return ['--test', ...options, '--', ...files];
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const [mode = 'unit', ...options] = process.argv.slice(2);
@@ -42,7 +48,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(`run-tests: no ${mode} test files`);
     if (mode !== 'slow') process.exitCode = 1;
   } else {
-    const result = spawnSync(process.execPath, ['--test', ...options, ...files], { cwd: root, stdio: 'inherit' });
+    const result = spawnSync(process.execPath, nodeArguments(options, files), { cwd: root, stdio: 'inherit' });
     process.exitCode = result.status ?? 1;
   }
 }

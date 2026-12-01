@@ -31,6 +31,17 @@ test('card H18 round 5: run-tests refuses an option with a raw control or format
   assert.equal(unsafeOption([`--x${String.fromCodePoint(7)}`]).length, 4);
 });
 
+test('card H18 round 6: an option missing its value fails instead of eating a test file', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { nodeArguments } = await import('../scripts/run-tests.mjs');
+  assert.deepEqual(nodeArguments(['--test-timeout=5'], ['tests/a.test.mjs']), ['--test', '--test-timeout=5', '--', 'tests/a.test.mjs']);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const run = spawnSync(process.execPath, nodeArguments(['--test-name-pattern'], ['tests/structure-guards.test.mjs']), { cwd: repo, encoding: 'utf8', env });
+  assert.notEqual(run.status, 0, 'node refuses the option instead of running with a file as its value');
+  assert.match(run.stderr, /requires an argument/u);
+});
+
 test('card H18: a new code file over the budget is a finding; at the budget it passes', () => {
   const none = new Map();
   assert.equal(sizeBudget, 400);

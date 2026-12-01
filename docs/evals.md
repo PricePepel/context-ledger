@@ -10283,8 +10283,8 @@ Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
 - E4. (Withdrawn in round 4: the `src/lib/` import rule moved to card H18b.)
 - E5. The runner finds test files in subfolders, skips fixtures, specs and helpers, splits slow from unit, and rejects an unknown mode.
 - E6. CI's test step uses the quoted recursive glob, and the three package scripts exist.
-- E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), and one pinned entry covers one file only, so a split cannot keep the old entry and add a copy.
-- E8. `node scripts/check.mjs` passes on the tree, and on C17, T1b, P1g, W2 and W3 once each is merged with this branch.
+- E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), one pinned entry covers one file only, so a split cannot keep the old entry and add a copy, and a file name two pinned files share (`run.py`, `report.py`) is not matched by name, so moving one of those updates the pinned fixture too.
+- E8. `node scripts/check.mjs` passes on the tree, and on each open branch merged with this branch: C17, T1b and P1g (checked, no structure finding); X1 (its one long file is in the baseline; its merge was not run); W2 and W3 (not checkable until their existing `src/secrets.mjs` conflict with main is resolved; the size they must keep is recorded below).
 - E9. Every earlier test passes, including H16's heading tests through the re-exports.
 
 
@@ -10340,3 +10340,12 @@ One medium, three low, no high. It confirmed that the import rule, its enforceme
 - *(low, fixed)* A lone CR did not end a line, so a CR-only file of 401 lines passed. CRLF, LF and lone CR all count now; tested.
 - *(low, fixed)* Options passed through `run-tests.mjs` to `node --test` went out verbatim, so node's error could echo a raw bidi character. An option holding a control or format character is refused with an escaped message; tested.
 - *(low, fixed)* Two moved files sharing a name (`run.py`, `report.py`) could trade limits. A shared name is no longer matched by name: moving one of those files updates the pinned fixture in the same commit, where review sees it. No test file shares a name, so H19 and H22 moves are unaffected.
+
+### H18 review, round 6 (2026-12-01): Codex, read-only, on 78d71ef
+
+One medium, three low, no high. It found no defect in the size rule, the line count or the claiming, and confirmed the import rule is fully gone and deferred to H18b.
+
+- *(medium, fixed)* An option passed through `run-tests.mjs` without its value (`--test-name-pattern` alone) took the first test file as its value, so that file was skipped and the run passed. `--` now separates the options from the files, so node refuses the option; a test runs it and expects a non-zero exit.
+- *(low, fixed)* E8 now lists all six branches and what was checked on each.
+- *(low, fixed)* The handoff and E7 now say that moving a file with a shared name (`run.py`, `report.py`) also updates the pinned fixture.
+- *(low, fixed)* The board row said slow and browser tests are out of "the default run"; it now names `npm run test:unit` as the command that leaves slow tests out (`npm test` still runs Playwright, and CI runs everything).
