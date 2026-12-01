@@ -10640,7 +10640,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
   - the cache type, `bf16`.
 
-  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9).
+  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9), or a `tokenizer_config.json` naming a tokenizer file that is not one of the snapshot's own top-level files (round 12).
 - **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
   - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
   - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
@@ -10924,6 +10924,7 @@ Findings per round (high / medium / low):
 | 9 | Codex | a601074 | 0 | 2 (both block, fixed) | 3 |
 | 10 | Codex | 958b226 | 0 | 3 (2 block, fixed; 1 to T1f) | 2 (1 to T1f) |
 | 11 | Codex | 00ee55a | 0 | 2 (both block, fixed) | 3 (2 to T1f) |
+| 12 | Codex | fd0427e | 0 | 3 (all static, block, fixed) | 2 (1 to T1f) |
 
 ### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
 
@@ -10954,6 +10955,16 @@ Verdict: request changes. There were 2 medium and 3 low findings and no high one
 3. *(low)* Pull follows https redirects, so the server can make it request another https address. The eval now says so: the response is still only candidate bytes for that part, checked against the shipped manifest and the header, and never a checksum. A test of a redirect goes to T1f.
 4. *(low)* The read-once test used a fake `TransferPair`, so reverting only the constructor change would pass it. To T1f (a torch-gated test of the real constructor with model loading stubbed).
 5. *(low)* The missing-manifest test takes its expected sentence from the code. To T1f (an independent expected string at both the startup and pull boundaries).
+
+### T1d review, round 12 (2026-12-01, Codex, read-only, of fd0427e; first round under the refined stop rule)
+
+Verdict: request changes. There were 3 medium and 2 low findings and no high one. None of the three mediums needs a concurrent process: each comes from a static layout or a malicious file, so all three block under the refined rule, and all three are fixed. One low is fixed and one goes to T1f. Regression tests are in `runtime/tests/latent_hub/test_review12.py`. Every runtime test passes on Windows; CI on fc61a32 was green for the runtime on Ubuntu and Windows, so the round-11 POSIX tests pass there.
+
+1. *(medium, blocks: static layout; bypasses both rules; repeat of rounds 9 to 11, path resolution)* The store reads `LATENT_HUB` with `abspath` (folding `..` first), while the direct guard resolved it with `realpath`. With `LATENT_HUB=/work/link/../lib` and `link` pointing elsewhere, the guard compared against another folder, and a single-link checkpoint in the real library reached `torch.load`. The guard now reads the setting exactly as the store does (`_library`), so both look at the one folder the hub loads from. Repeat rule: the API changed: `_library` is the only way the direct guard reads the setting, and it is documented as the store's reading; no `scripts/check.mjs` rule can tell two path readings apart. Test: a static link and `..` in the library setting, with `torch.load` never reached (POSIX, in CI).
+2. *(medium, blocks: static layout; breaks the build-key check; repeat of rounds 7 to 9, inputs the loader reads)* `tokenizer_config.json` can name a `tokenizer_file` (or another `*_file`) outside the snapshot, and transformers opens it, so two layouts with the same snapshot bytes could tokenize differently under one key. A snapshot whose tokenizer config names a file that is not one of its own top-level files now has no key. Repeat rule: the same refuse-what-cannot-be-mirrored API as rounds 7 to 9. Tests: an absolute path, `..`, a missing name and a non-string give no key; `null` and a top-level name keep it; `vocab_file` is checked too.
+3. *(medium, blocks: malicious file; weakens the safetensors rule and the header check)* Python's JSON decoder accepts an escaped lone surrogate, which the reference safetensors decoder refuses. The header and the config inside it must now be valid Unicode throughout (`strict_text`). Tests: surrogates in the config, anywhere in the header, and a manifest-matching part refused before publication and at load.
+4. *(low)* A server that sends a byte just before each socket timeout can keep a pull waiting; the size and digest checks still refuse other bytes. To T1f (a whole-download deadline).
+5. *(low)* The Windows test of both settings together did not prove the refusal comes before reading. It now checks that the checkpoint is never opened.
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 

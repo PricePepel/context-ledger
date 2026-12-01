@@ -111,12 +111,19 @@ def _resolved(path):
     return os.path.realpath(os.path.expanduser(path))
 
 
+def _library(folder):
+    """The library folder as the store uses it (latent_hub.store._folder: abspath, which folds
+    `..` first, then a path the store has checked holds no link), resolved for comparison. Using
+    the store's reading keeps both guards on the one folder the hub actually loads from."""
+    return os.path.realpath(os.path.abspath(os.path.expanduser(folder)))
+
+
 def inside_library(path, library):
     """Whether `path` resolves to somewhere inside the `library` folder: links, junctions, `..`
     after a link, and case or short names (by comparing folder identities) are all followed."""
     if not path or not library:
         return False
-    target, folder = _resolved(path), _resolved(library)
+    target, folder = _resolved(path), _library(library)
     try:
         if os.path.commonpath([os.path.normcase(target), os.path.normcase(folder)]) == os.path.normcase(folder):
             return True
@@ -170,7 +177,7 @@ def _open_anchored(target, library):
     any folder on the way is the library folder. What is checked is what is opened: no path
     is looked up twice. POSIX only (ANCHORED)."""
     try:
-        held = os.stat(_resolved(library))
+        held = os.stat(_library(library))
         library_id = (held.st_dev, held.st_ino)
     except OSError:
         library_id = None   # no library folder: the hub refuses to start anyway

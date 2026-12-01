@@ -166,6 +166,21 @@ def describe(model, env, kv_dtype=KV_DTYPE):
     return _describe_folder(model, revision, files, kv_dtype)
 
 
+def _tokenizer_files_inside(files, names):
+    """Whether every file tokenizer_config.json names (tokenizer_file, vocab_file, ...) is one of
+    this snapshot's own top-level files, whose bytes enter the key. transformers keeps such a
+    setting and opens that file, so a path elsewhere would tokenize with bytes the key never saw."""
+    if "tokenizer_config.json" not in names:
+        return True
+    config = json.loads(read_regular(os.path.join(files, "tokenizer_config.json"), MAX_CONFIG_BYTES * 16))
+    if not isinstance(config, dict):
+        return False
+    for key, value in config.items():
+        if key.endswith("_file") and value is not None and (not isinstance(value, str) or value not in names):
+            return False
+    return True
+
+
 def _describe_folder(model, revision, files, kv_dtype):
     try:
         names = sorted(name for name in os.listdir(files) if os.path.isfile(os.path.join(files, name)))
@@ -178,6 +193,8 @@ def _describe_folder(model, revision, files, kv_dtype):
         if not all(FILE.fullmatch(name) for name in weights + other):
             return None
         config = _config(files)
+        if not _tokenizer_files_inside(files, names):
+            return None
         if any(name in names for name in INDIRECT_FILES) or any(key in config for key in INDIRECT_KEYS):
             return None   # the loader would read weights from outside this snapshot's top level
         return {"model": model, "revision": revision,

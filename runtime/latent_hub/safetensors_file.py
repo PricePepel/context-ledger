@@ -116,6 +116,8 @@ def _parse(data, name):
         _refuse(name, data, "its header is not JSON without repeated keys")
     if not isinstance(header, dict):
         _refuse(name, data, "its header is not a JSON object")
+    if not strict_text(header):
+        _refuse(name, data, "its header holds text that is not valid Unicode (an escaped lone surrogate)")
     metadata = header.pop("__metadata__", {})
     if not isinstance(metadata, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in metadata.items()):
         _refuse(name, data, "its metadata is not text")
@@ -170,8 +172,28 @@ def check_header(metadata, part, hub_id, name="The file"):
                                 parse_float=_finite)
         except (ValueError, RecursionError):
             config = None
-        if not isinstance(config, dict):
-            raise LibraryError(f"{name} has a config that is not a JSON object; it is not loaded.")
+        if not isinstance(config, dict) or not strict_text(config):
+            raise LibraryError(f"{name} has a config that is not a JSON object of valid text; it is not loaded.")
+
+
+def strict_text(value):
+    """Whether every key and string in a decoded JSON value is valid Unicode. Python's JSON
+    decoder accepts an escaped lone surrogate (\\ud800), which the reference safetensors decoder
+    refuses; such a string cannot be encoded as UTF-8. Walked without recursion."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+    return True
 
 
 def write(tensors, metadata):
