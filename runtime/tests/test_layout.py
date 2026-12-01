@@ -10,22 +10,38 @@ TESTS = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.dirname(TESTS)
 
 
+def holds_python(folder):
+    """True when a .py file sits anywhere under `folder` (leftover caches do not count)."""
+    for _, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d != "__pycache__" and not d.startswith(".")]
+        if any(f.endswith(".py") for f in files):
+            return True
+    return False
+
+
 def layout_problems(tests, runtime):
-    """Return one line per layout rule broken under `tests`."""
+    """Return one line per layout rule broken under `tests`.
+
+    Folders that hold no .py file (a __pycache__ git leaves behind after a
+    branch switch, a dot-folder) are ignored, so local leftovers do not fail.
+    """
     problems = []
     me = os.path.basename(__file__)
     for name in sorted(os.listdir(tests)):
         path = os.path.join(tests, name)
         if os.path.isfile(path):
-            if name.startswith("test_") and name.endswith(".py") and name != me:
+            if name.startswith("test") and name.endswith(".py") and name != me:
                 problems.append(f"{name}: move it into tests/<package>/")
             continue
-        if name == "__pycache__":
+        if not holds_python(path):
             continue
-        if not os.path.isfile(os.path.join(path, "__init__.py")):
-            problems.append(f"{name}/: no __init__.py, so discovery skips it")
-        if name != "gpu" and not os.path.isfile(os.path.join(runtime, name, "__init__.py")):
+        if name != "gpu" and (name == "tests" or not os.path.isfile(os.path.join(runtime, name, "__init__.py"))):
             problems.append(f"{name}/: no package runtime/{name}/")
+        for folder, dirs, files in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__" and not d.startswith("."))
+            if holds_python(folder) and "__init__.py" not in files:
+                rel = os.path.relpath(folder, tests).replace(os.sep, "/")
+                problems.append(f"{rel}/: no __init__.py, so discovery skips it")
     return problems
 
 
@@ -40,7 +56,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout_problems(TESTS, RUNTIME), [])
 
     def test_every_package_folder_holds_tests(self):
-        folders = [n for n in os.listdir(TESTS) if os.path.isdir(os.path.join(TESTS, n)) and n != "__pycache__"]
+        folders = [n for n in os.listdir(TESTS) if os.path.isdir(os.path.join(TESTS, n)) and holds_python(os.path.join(TESTS, n))]
         self.assertGreaterEqual(len(folders), 7)
         for name in folders:
             files = [f for f in os.listdir(os.path.join(TESTS, name)) if f.startswith("test_") and f.endswith(".py")]
@@ -56,16 +72,50 @@ class LayoutTest(unittest.TestCase):
             write(os.path.join(tests, "latent_hub", "__init__.py"))
             write(os.path.join(tests, "latent_hub", "test_hub.py"))
             write(os.path.join(tests, "gpu", "__init__.py"))
+            write(os.path.join(tests, "gpu", "test_cuda.py"))
             self.assertEqual(layout_problems(tests, runtime), [])
             write(os.path.join(tests, "test_flat.py"))
             write(os.path.join(tests, "latent_hub_extra", "test_x.py"))
             os.remove(os.path.join(tests, "gpu", "__init__.py"))
             self.assertEqual(layout_problems(tests, runtime), [
                 "gpu/: no __init__.py, so discovery skips it",
-                "latent_hub_extra/: no __init__.py, so discovery skips it",
                 "latent_hub_extra/: no package runtime/latent_hub_extra/",
+                "latent_hub_extra/: no __init__.py, so discovery skips it",
                 "test_flat.py: move it into tests/<package>/",
             ])
+
+    def test_nested_folders_and_lone_rules_are_reported(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            runtime, tests = os.path.join(root, "runtime"), os.path.join(root, "runtime", "tests")
+            write(os.path.join(runtime, "latent_hub", "__init__.py"))
+            write(os.path.join(tests, "__init__.py"))
+            write(os.path.join(tests, "latent_hub", "__init__.py"))
+            write(os.path.join(tests, "latent_hub", "test_hub.py"))
+            # A nested folder without __init__.py: discovery would skip it silently.
+            write(os.path.join(tests, "latent_hub", "deep", "test_deep.py"))
+            # A folder with __init__.py but no runtime package: only the package rule.
+            write(os.path.join(tests, "nowhere", "__init__.py"))
+            write(os.path.join(tests, "nowhere", "test_n.py"))
+            write(os.path.join(tests, "tests", "__init__.py"))
+            write(os.path.join(tests, "tests", "test_t.py"))
+            write(os.path.join(tests, "testfoo.py"))
+            self.assertEqual(layout_problems(tests, runtime), [
+                "latent_hub/deep/: no __init__.py, so discovery skips it",
+                "nowhere/: no package runtime/nowhere/",
+                "testfoo.py: move it into tests/<package>/",
+                "tests/: no package runtime/tests/",
+            ])
+
+    def test_leftovers_without_python_are_ignored(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            runtime, tests = os.path.join(root, "runtime"), os.path.join(root, "runtime", "tests")
+            write(os.path.join(tests, "__init__.py"))
+            write(os.path.join(tests, "gpu", "__pycache__", "test_x.cpython-313.pyc"))
+            write(os.path.join(tests, ".pytest_cache", "README.md"))
+            write(os.path.join(tests, "latent_hub_old", "__pycache__", "test_y.cpython-313.pyc"))
+            self.assertEqual(layout_problems(tests, runtime), [])
 
 
 class RuntimeAgentsTest(unittest.TestCase):
