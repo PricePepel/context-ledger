@@ -41,7 +41,11 @@ function setup(extraNodes = []) {
 }
 
 test('G9c: a scoped briefing names each left-out current decision and constraint, constraints first, before the scope line', () => {
-  const { store, graph } = setup();
+  // Review: a left-out action and blocker, one edge from nothing shown, are not named either.
+  const { store, graph } = setup([
+    { id: 'pack', kind: 'action', status: 'pending', label: 'Pack the cables', evidenceLines: [3] },
+    { id: 'visa', kind: 'blocker', status: 'open', label: 'Await the venue pass', evidenceLines: [3] },
+  ]);
   const { text } = store.getGraphContext(graph.id, { question: 'Sunday' });
   // record matches; demo and no-cloud are one edge away, so no-cloud is shown and not named.
   assert.match(text, /^- no-cloud: Nothing leaves the laptop/mu);
@@ -50,7 +54,7 @@ test('G9c: a scoped briefing names each left-out current decision and constraint
     'left out: decision port: The ledger stays on port 4317',
   ]);
   // Only those: no superseded decision, offer or question is named.
-  for (const id of ['old-port', 'gpu-time', 'gpu-owner']) assert.ok(!text.includes(id), id);
+  for (const id of ['old-port', 'gpu-time', 'gpu-owner', 'pack', 'visa']) assert.ok(!text.includes(id), id);
   // The G9b counts stay, and the scope line stays last.
   assert.match(text, /^current decisions: 1 left out$/mu);
   assert.match(text, /^open questions: 1 left out$/mu);
@@ -119,7 +123,7 @@ test('G9c: under every budget the briefing fits, and each current decision and c
   store.close();
 });
 
-test('G9c: a decision the budget drops is named, though the briefing with no nodes would not fit', () => {
+test('G9c: a decision the budget drops is named', () => {
   const store = openStore(':memory:');
   const lines = Array.from({ length: 12 }, (_, index) => say(`Line ${index + 1}: the hours are open 8 to 4, the colour is harbor fog, and the menu has six coffees.`));
   const session = store.importTranscript({ provider: 'claude', source: 'cafe.jsonl', transcript: lines.join('\n') });
@@ -142,8 +146,6 @@ test('G9c: a decision the budget drops is named, though the briefing with no nod
   assert.match(cut, /^- hours: /mu, 'the first match is kept');
   assert.deepEqual(leftOutLines(cut), ['left out: decision colour: The colour is harbor fog']);
   assert.match(cut, /^current decisions: hours; 1 more left out$/mu);
-  // Showing no nodes names both decisions and is longer than showing hours alone, so the
-  // pre-G9c shortcut (refuse when the no-node briefing does not fit) refused this budget.
   store.close();
 });
 
