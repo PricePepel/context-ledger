@@ -15,7 +15,7 @@
    - Sync's real gains are sending about 30% of the graph instead of 100%, and keeping one record per fact instead of 1.76. Those gains grow with every round, because append-all piles up copies.
 3. **On a fairer two-way test, plain hybrid sync is worse than append-all for a reader.** Here the receiver also has its own facts and some newer values. Plain hybrid scores 0.88, against append-all's 0.90 (naive reader) and 0.97 (a reader that uses `history`). Sync overwrites facts only the receiver had, and lets stale sender values replace newer ones. The best fix in 1c lifts sync to 0.93, still below append-all with that reader. Sync's real advantage is size.
 4. **On the real two-writer pair, "differ" never meant "conflict".** Fable and Astra each wrote a memory of the same log. All 21 pairs whose values differ are the same fact in other words. All 12 records only Fable has, and 17 of the 37 only Astra has, are facts the other side also holds, cut into a different number of records or named differently. The one real gap is 14 dry-run reminders Fable never wrote down. Two lessons follow:
-   - τ=0.8 would turn 52 real "ticket"/"issue" records into duplicates, so keep τ near 0.7.
+   - τ=0.8 would turn 52 real "ticket"/"issue" records into duplicates, so for a compact graph keep τ near 0.7. (Tuned for a reader's accuracy instead, τ comes out at 0.9–0.95, because a duplicate costs a reader less than an overwrite; see 1c.)
    - The value rules that won the synthetic test block up to 16 of 22 real same-fact pairs. What real sync needs is one record shape for both writers and a value-equivalence check, not sharper name matching.
 5. **The memory-all 1.00 is inflated by a leak.**
    - `WRITER_SYSTEM` names all 13 of the 13 graded question kinds, in almost the generator's own words.
@@ -125,7 +125,7 @@ What this shows:
 - **Fold A:** port, timeout, batch size, cluster, ticket, vendor, sales engineer, region, deploy freeze, deployment freeze, migrated shards.
 - **Fold B:** cache size, rate limit, worker limit, maximum concurrent workers, issue, account manager, release blocker, region decision, fix, pending shards, shards pending before release.
 
-τ is tuned on Astra's graphs with fold-A renames and tested on Fable's graphs with fold-B renames (A→F), and the other way round (F→A). The grid is 0.5 to 0.95. The "best τ in hindsight" column is the τ that would have scored best on the test set. When it equals the tuned τ, the tuning carried over.
+τ is tuned on Astra's graphs with fold-A renames and tested on Fable's graphs with fold-B renames (A→F), and the other way round (F→A). In the table below, τ is tuned for the most one-way right answers minus twice the wrong overwrites, on a grid from 0.6 to 0.95. The second run, under the verifier table, tunes it for the two-way reader instead. The "best τ in hindsight" column is the τ that would have scored best on the test set. When it equals the tuned τ, the tuning carried over.
 
 **The fixes tried.** Each one is a switch in [matcher.py](x1-sync-memory-analysis/matcher.py) or [experiment.py](x1-sync-memory-analysis/experiment.py).
 
@@ -194,11 +194,11 @@ The 3B model and granite-3.1-2B were dropped: on this CPU they took 17 and 29 mi
 
 τ_low 0.5 and 0.6 gave the same numbers. The small LLM does not beat the free rule, and it adds wrong overwrites in A→F. On real data the rule blocks 16 of 22 same-fact pairs (1d), so neither is a fix as it stands; a stronger model judging value equivalence (recommendation 4) is the one left to test.
 
-Caution: in this second run the tuned τ came out at 0.9–0.95 rather than 0.6, so its fair-split rows do not match the table above, which is from the first run. I did not have time to find which change between the two runs caused this; until it is found, treat the fair-split τ numbers as unsettled.
+**Why the two runs tune τ differently.** The scripts are the same except for what τ is tuned for. The first run (the table above) picks the τ with the most one-way right answers minus twice the wrong overwrites, on a grid from 0.6. The second run picks the τ that gives a reader the most right answers in the two-way test, on a grid from 0.5. The first goal rewards catching renames, so it lands at 0.6. The second rewards leaving the receiver's own facts alone, so it lands at 0.9–0.95. There, plain hybrid gives the two-way reader 0.954 (A→F) and 0.943 (F→A), against 0.909 and 0.907 at τ 0.6, but it leaves 5% and 11% duplicates one-way. So the τ to use depends on what sync is for. For a compact graph with one record per fact, use a low τ. For a reader's accuracy, match less, because a duplicate costs a reader less than an overwrite. That is the append-all lesson again (recommendations 3 and 7).
 
 **What it means**
 
-- **Tuning carries over.** The τ tuned on one writer and one synonym fold equals the best τ in hindsight in 10 of 12 rows. Both misses are the value-gate arm.
+- **Tuning carries over.** In the first run, the τ tuned on one writer and one synonym fold equals the best τ in hindsight in 10 of 12 rows; both misses are the value-gate arm. In the second run, every tuned τ is within one grid step (0.05) of the best in hindsight.
 - **Strip "the" plus the value tie-break fix the parent's test, even on held-out renames:** 0.998–0.999 right, against 0.980–0.983 for plain hybrid.
 - **On the two-way test, no sync arm beats append-all for a reader who uses `history`.** The best sync arm (value gate) reaches 0.93 strict and 0.94 with the history reader. Append-all with the history reader gets 0.97. Sync still sends about a third of the graph and keeps one record per fact; append-all sends all of it and keeps 1.65 records per fact, growing every round.
 - **The value gate is the best fix here, and the worst on real data (1d).** It works on this test because the test never rewrites values. Real writers do.
@@ -443,7 +443,7 @@ On top of that, the systems that handle updates well never delete an old value: 
 
 Ranked by value for cost; cheap and offline first. Each line says where the evidence comes from.
 
-1. **Keep τ near 0.7 and never raise it to 0.8.** On the real pair, τ=0.8 turns 52 matching "ticket"/"issue" records into duplicates. The fair split shows a τ tuned on held-out data carries over (10 of 12 rows), so tune it as two cut-offs on held-out pairs, as record linkage does. *Cost: none. Evidence: 1c, 1d, Fellegi-Sunter and Splink.*
+1. **Choose τ for the goal, and tune it on held-out pairs.** For a compact graph, keep τ near 0.7 and never 0.8: on the real pair, τ=0.8 turns 52 matching "ticket"/"issue" records into duplicates. For reader accuracy, a higher τ scores better on the synthetic two-way test (1c), because a duplicate costs a reader less than an overwrite; pair it with item 3 rather than in-place sync. Either way, a τ tuned on held-out data carries over (within one grid step in both runs), so tune it as two cut-offs on held-out pairs, as record linkage does. *Cost: none. Evidence: 1c, 1d, Fellegi-Sunter and Splink.*
 2. **Normalise entity names before matching.** Drop a leading "the", and treat a trailing kind word ("job", "dataset", "audit", "service") as an alias of the bare name. The first fixes 92 of the 146 synthetic errors. The second lets 4 real same-fact pairs meet (ledger job, render job, Tonol audit); their attribute names still have to pass τ. *Cost: about an hour, no model. Evidence: 1a, 1d, Graphiti's exact-normalised-name first stage.*
 3. **Never overwrite: keep the old value, marked superseded.** "Sender always wins" loses facts in the two-way test (0.879). Keeping the newer receiver value gives 0.903, and append-all with a reader that uses `history` gives 0.97. Store both values with provenance and a `supersedes` link, and let the reader pick the newest. *Cost: a schema change. Evidence: 1b, 1c, Graphiti `invalid_at`, Mem0's ADD-only prompt.*
 4. **Check value equivalence before calling a pair a delta or a conflict.** On the real pair, 21 of 21 differing values were rewordings of the same fact. A small yes/no check on only those pairs ("same fact, same value?") would cut the delta and stop false conflicts. *Cost: one cheap model call per differing pair, about 20 per sync. Evidence: 1d, Graphiti's dedupe prompt (numbers, dates and qualifiers decide), Peeters et al. on matching with values.*
@@ -463,7 +463,7 @@ Not recommended now: a bigger embedding model (no model separates synonyms from 
 - **The data is synthetic and template-generated.** Both writers saw logs from the same 14 families, and perturbations are seeded and rule-based. In particular, the receiver's `history` is always exact, which flatters every value-aware rule (tie-break, value link, history policy). Real writers will sometimes leave history out.
 - **The reader metric is optimistic about names.** It assumes the reader knows which records denote the same fact. A real reader facing append-all's mixed names would do worse.
 - **The real two-writer check is one pair.** 1d rests on one context (v2-61000) and one memory per writer. It is enough to show that values and record shapes differ between real writers, not to measure how often.
-- **The two fair-split runs disagree on the tuned τ** (0.6 against 0.9–0.95); see the caution in 1c.
+- **The best τ depends on the goal.** The first run tunes for one-way right answers (τ 0.6), the second for the two-way reader (τ 0.9–0.95); see 1c.
 - **The synonym table is hand-made.** The fair split holds out whole synonym families and one writer, but every family comes from the same hand-made table style. Renames the table never imagined are untested.
 - **The search replay measures retrieval, not answers.** A reader can still answer wrongly with the evidence in hand, or rightly without it.
 - **The memory audit uses only the X1 v2 logs at 48k.** Nothing here was run at 120k or with incremental writing.
