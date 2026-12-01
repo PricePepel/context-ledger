@@ -99,3 +99,18 @@ test('D4b review round 3 (Codex): brackets, notes that start with a number, day 
   for (const open of ['Open Wednesday at 8.30am and Tuesday, closed', 'Open Wed., Tuesday, closed', 'Tuesday, closed-minded discussions welcome',
     'Closed Monday, Tuesday from 8am']) assert.equal(meets(tuesday, `<p>${open}</p>`), false, open);
 });
+
+test('D4b review round 4 (Codex): dates, square brackets, "until" notes, "and" lists and "Wed."', () => {
+  assert.equal(meets('Bean Club, $18 a month', '<p>Bean Club: $5 (introductory fee. One-time signup only), then $18 per month.</p>'), true);
+  const closes = 'Closes at 15:00';
+  for (const range of ['Hours: 2025-10-13 - 3pm - 9pm.', 'Hours: 3pm - [9pm].', 'Hours: 3pm - until 9pm']) assert.equal(meets(closes, `<p>${range}</p>`), false, range);
+  for (const note of ['We close at 3pm - until further notice.', 'We close at 3pm - half past the posted event start time.']) {
+    assert.equal(meets(closes, `<p>${note}</p>`), true, note);
+  }
+  const tuesday = 'Closed on Tuesdays';
+  assert.equal(meets(tuesday, '<p>Closed Monday, Tuesday 15-16 March.</p>'), true);
+  for (const open of ['Closed Monday and Tuesday 7am-3pm.', 'Open Wed. and Tuesday, closed.', 'Tuesday; closed.']) {
+    assert.equal(meets(tuesday, `<p>${open}</p>`), false, open);
+  }
+  assert.equal(meets(tuesday, '<p>Closed Monday and Tuesday.</p>'), true);
+});
