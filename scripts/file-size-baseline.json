@@ -54,7 +54,7 @@
     "tests/store/import-agent-messages.test.mjs": 512,
     "tests/store/import-t3.test.mjs": 737,
     "tests/cli/install.test.mjs": 674,
-    "tests/latent.test.mjs": 509,
+    "tests/latent/latent.test.mjs": 509,
     "tests/mcp/mcp.test.mjs": 423,
     "tests/store/message-rows.test.mjs": 913,
     "tests/mcp/paging.test.mjs": 840,
