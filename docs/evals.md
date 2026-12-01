@@ -10585,3 +10585,12 @@ Codex was at its usage limit until 06:32, so round 1 ran on a read-only Fable 5.
 - *(low, fixed)* Eight of the nine open branches have the import, not nine.
 - *(low, fixed)* A dynamic `await import('./store.mjs')` destructuring the limits would give `undefined` silently; the scan now looks for that form too, with positive and negative examples. The test file leaves itself out of its own scan, since it holds the examples.
 - *(low, fixed)* `readdirSync` is imported statically.
+
+### H21 review, round 2 (2026-12-01): Claude Fable 5.2, read-only — last round, on commit ab1b977
+
+No high or medium finding. It confirmed the round 1 fix (`repoRoot` resolves from `tests/` and `tests/store/`, and stops at the filesystem root), that the self-exclusion is needed and works, and that the eval matches the facts.
+
+- *(low, recorded in the handoff)* H19's merge of main will likely conflict in the scan test's import lines, since H21 adds `node:` imports next to the two lines H19 rewrites to `../../src/`. The handoff says how to resolve it.
+- *(low, noted, no code change)* The scan does not catch namespace access (`store.maxLineBytes`), `(await import(...)).maxMessageBytes` or a `.then` destructuring; E2 claims only the two forms it covers, and no such use exists.
+
+Rounds: 2 (both on Fable while Codex was rate-limited). After this round only this entry, the handoff and the board changed.
