@@ -10002,3 +10002,21 @@ This card does not touch security, export or signing, so no human review is requ
 - `npx playwright test`: 74 passed, 1 skipped.
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+## H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
+
+What is tested: a person who wants to use Context Ledger finds install, first run, the CLI, MCP, the console and privacy without reading process or research files, and every link in the repository still resolves after the move. Synthetic data: none (docs only); the suites run on their usual synthetic fixtures.
+
+Expected results:
+
+1. `docs/README.md` is a map of every Markdown file under `docs/` and of `README.md`, `BENCHMARKS.md`, `AGENTS.md` and `runtime/README.md`: a "For users" half grouped as tutorials, how-to guides, reference and explanation (Diátaxis), and a "For contributors and agents" half. A script check: every tracked `docs/**/*.md` except the stubs is linked from the map.
+2. The user pages live in `docs/user/{tutorials,how-to,reference,explanation}/`. Files are moved with `git mv` in a commit that only renames, so `git log --follow` on each new path reaches its first commit; the stub at each old path is added in a later commit and links to the new path.
+3. `README.md` is user-first and short (at most 150 lines, against 257 before): what the ledger is, Install, a first run, Connect an agent over MCP, Negotiation room, privacy, and links to the map and to `AGENTS.md`. The sections it no longer holds keep every sentence, in a user page. A script check: every non-blank line removed from `README.md` appears in a file under `docs/user/` or `docs/README.md` (after rewriting relative links for the new folder).
+4. `node scripts/doc-links.mjs` (new, standard library only) reports 0 broken links over all tracked Markdown files: each relative link names a file that exists, and each `#fragment` into a Markdown file names one of its headings. Its one allowed exception is the `docs/strategy/` link in AGENTS.md, which says "when they exist".
+5. Nothing that code or tests read moves: `docs/signed-handoff.md` (read by `tests/sign.test.mjs`, named by `src/sign.mjs`), `docs/integrations/*.md` (read by `tests/integrations*.test.mjs`), `docs/brand/` (served by `src/static-files.mjs`, packed by `package.json`), `docs/features.json`, the board, evals, handoff and `docs/architecture.md`. The README keeps the sections tests read: `## Install`, `## Connect an agent over MCP` with its TOML block, and `## Negotiation room`. `node scripts/check.mjs`, `npm run -s test:graph` and `node --test tests/*.test.mjs` pass as on `main`.
+
+Clarifications:
+- Q: The card says "after H17"; H17 has not started. Wait? → A: (recommended, owner away) do the user half now, since it touches none of the files H17 restructures, and leave the `docs/contributing/` move of the board, evals and handoff for after H17, as the card's "not in the same PR as H17" asks. The map lists those files where they are today.
+- Q: Move `docs/signed-handoff.md` and `docs/integrations/` too, with stubs? → A: (recommended) no. Tests read their full text at those paths, and `tests/` belongs to H19 now. They are listed in the map under how-to; a Backlog card moves them once H19 has landed.
+- Q: Where do research, competitive and design notes go (`latent-read.md`, `m2b-transfer.md`, `watchdog-*.md`, `competitive-*.md`, `mapper-hub.md`)? → A: (recommended) they stay in `docs/` and are listed in the contributor half; `src/` and `runtime/` cite several of them by path.
+- Q: Wire `scripts/doc-links.mjs` into CI now? → A: (recommended) no: `package.json` and `scripts/check.mjs` belong to H18. A Backlog card adds it to CI after H18 lands.
