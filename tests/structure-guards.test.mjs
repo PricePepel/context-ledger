@@ -125,7 +125,7 @@ test('card H18: the size baseline only shrinks, and a moved entry cannot claim a
   // and add a copy, and a moved run.py takes the smallest matching limit, not the largest.
   assert.equal(baselineProblems({ 'src/store.mjs': 954, 'src/store/store.mjs': 954 }, pinned).length, 1);
   assert.deepEqual(baselineProblems({ 'runtime/tests/pairs/run.py': 452 }, pinned), []);
-  assert.equal(baselineProblems({ 'runtime/tests/pairs/run.py': 453 }, pinned).length, 1);
+  assert.equal(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/tests/pairs/run.py': 453 }, pinned).length, 1, 'with the other run.py still in place, a moved one may not grow');
   assert.deepEqual(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/x/run.py': 452 }, pinned), [], 'the other run.py is still free');
   assert.deepEqual(baselineProblems({ 'a/run.py': 575, 'b/run.py': 452 }, pinned), [], 'both run.py files moved, in either order');
   assert.deepEqual(baselineProblems({ 'b/run.py': 452, 'a/run.py': 575 }, pinned), []);
