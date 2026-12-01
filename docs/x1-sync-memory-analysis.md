@@ -183,7 +183,18 @@ The two-way columns use the history policy. The set rule matched the tie-break r
 
 The 3B model and granite-3.1-2B were dropped: on this CPU they took 17 and 29 minutes just to embed the attribute names. A bigger embedding is not the cheap fix. At least half the true synonyms sit inside the look-alike range for every model, so a threshold alone cannot separate them.
 
-**LLM verifier for the uncertain band.** A Qwen2.5-1.5B yes/no check on pairs with similarity between τ_low (0.5 or 0.6) and 0.9, with the values shown, is **still running on CPU**. After 80 minutes it had checked 960 of the 1,995 uncertain pairs in the first split. Its numbers, and the rule-verifier arm that runs after it, will be added here in a follow-up commit. Until then, 1d is the better guide: on real data every disputed pair was a rewording that needs a value check, not a name check.
+**LLM verifier for the uncertain band.** A Qwen2.5-1.5B yes/no check on pairs with similarity between τ_low (0.5 or 0.6) and 0.9, with the values shown, finished after about 3 hours on CPU ([results-verifier-run.json](x1-sync-memory-analysis/results-verifier-run.json)). It checked 2,288 pairs in A→F and 3,014 in F→A:
+
+| Split | Verifier | Right | Duplicates | Wrong overwrites | Two-way reader strict | Two-way reader history |
+| --- | --- | --- | --- | --- | --- | --- |
+| A→F | LLM, Qwen2.5-1.5B | 0.978 | 0.021 | 0.002 | 0.966 | 0.968 |
+| A→F | rule (value link) | 0.970 | 0.030 | 0.000 | 0.977 | 0.978 |
+| F→A | LLM, Qwen2.5-1.5B | 0.987 | 0.013 | 0.000 | 0.956 | 0.963 |
+| F→A | rule (value link) | 0.992 | 0.008 | 0.000 | 0.967 | 0.971 |
+
+τ_low 0.5 and 0.6 gave the same numbers. The small LLM does not beat the free rule, and it adds wrong overwrites in A→F. On real data the rule blocks 16 of 22 same-fact pairs (1d), so neither is a fix as it stands; a stronger model judging value equivalence (recommendation 4) is the one left to test.
+
+Caution: in this second run the tuned τ came out at 0.9–0.95 rather than 0.6, so its fair-split rows do not match the table above, which is from the first run. I did not have time to find which change between the two runs caused this; until it is found, treat the fair-split τ numbers as unsettled.
 
 **What it means**
 
@@ -452,7 +463,7 @@ Not recommended now: a bigger embedding model (no model separates synonyms from 
 - **The data is synthetic and template-generated.** Both writers saw logs from the same 14 families, and perturbations are seeded and rule-based. In particular, the receiver's `history` is always exact, which flatters every value-aware rule (tie-break, value link, history policy). Real writers will sometimes leave history out.
 - **The reader metric is optimistic about names.** It assumes the reader knows which records denote the same fact. A real reader facing append-all's mixed names would do worse.
 - **The real two-writer check is one pair.** 1d rests on one context (v2-61000) and one memory per writer. It is enough to show that values and record shapes differ between real writers, not to measure how often.
-- **The LLM-verifier arm had not finished** when this was written (see 1c).
+- **The two fair-split runs disagree on the tuned τ** (0.6 against 0.9–0.95); see the caution in 1c.
 - **The synonym table is hand-made.** The fair split holds out whole synonym families and one writer, but every family comes from the same hand-made table style. Renames the table never imagined are untested.
 - **The search replay measures retrieval, not answers.** A reader can still answer wrongly with the evidence in hand, or rightly without it.
 - **The memory audit uses only the X1 v2 logs at 48k.** Nothing here was run at 120k or with incremental writing.
