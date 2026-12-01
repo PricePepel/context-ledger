@@ -10202,7 +10202,7 @@ What changes:
 
 - `scripts/check-structure.mjs` holds the structure rules: H16's repeated-heading check, moved here unchanged, plus two new ones. `scripts/check.mjs` imports and re-exports them, so its size drops from 517 lines to 455.
   - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json` with the longest length seen; 70 files. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
-  - `lib-boundary`: a module under `src/lib/` may import only from `src/lib/`. The folder does not exist yet; H20 creates it.
+  - `lib-boundary`: a module under `src/lib/` may import only from `src/lib/`, and only with static `import` or `export ... from` declarations, which start a line; a dynamic `import()` or `require()` there is itself a finding. The folder does not exist yet; H20 creates it.
 - `scripts/run-tests.mjs` runs the node:test files under `tests/`, subfolders included. `npm run test:unit` leaves out files named `*.slow.test.mjs`, `test:slow` runs only those, and `test:node` runs all. CI runs every file with `node --test "tests/**/*.test.mjs"` (quoted, so node expands it), and AGENTS.md and the PR template give that command.
 
 Clarifications:
@@ -10215,7 +10215,7 @@ Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
 - E1. Lines are counted without a final empty line, the same with LF and CRLF.
 - E2. A new code file of 401 lines is a `file-size` finding at line 1; 400 lines passes; `.md`, `.json`, `.css` and `node_modules` files are never checked.
 - E3. A listed file passes at its recorded length and below, and fails one line above it.
-- E4. In `src/lib/`, an import, re-export, dynamic import or side-effect import that leaves `src/lib/` is a `lib-boundary` finding, including one written across several lines; imports inside `src/lib/` and files outside it pass.
+- E4. In `src/lib/`, a static import, re-export or side-effect import that leaves `src/lib/` is a `lib-boundary` finding, including one written across several lines, with quoted names, or with a query; any dynamic `import()` or `require()` is a finding; imports inside `src/lib/`, files outside it, and imports only mentioned in comments, strings, regex literals or a method named `import` pass.
 - E5. The runner finds test files in subfolders, skips fixtures, specs and helpers, splits slow from unit, and rejects an unknown mode.
 - E6. CI's test step uses the quoted recursive glob, and the three package scripts exist.
 - E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), and one pinned entry covers one file only, so a split cannot keep the old entry and add a copy.
@@ -10247,3 +10247,13 @@ No high or medium finding. It confirmed the round 1 fixes, X1's 417 lines, and t
 - *(low, fixed)* `require('.')` in `src/lib/`, or `require('..')` one folder down, resolved to `src/lib` without a slash and was a false finding.
 - *(low, fixed)* A moved entry took the smallest free pinned entry with its name whatever its own count, so two moved `run.py` files passed or failed by order. It now takes the smallest free limit that fits it.
 - *(low, fixed)* Round 1's record said it confirmed 70 lengths on every branch; it confirmed 69, without P1g.
+
+### H18 review, round 3 (2026-12-01): Codex, read-only, on fa5f05b
+
+Codex's limit had reset, so round 3 ran on Codex. Two medium, five low, no high. It confirmed the 70 entries, the 517-to-455 drop, and that bash passes the quoted glob unchanged to node on all three CI systems.
+
+- *(medium)* A `/*` inside a regex literal opened a "comment" and hid a real import after it. *(medium)* An import written inside an ordinary string was a false finding. Two rounds of fixes to comment blanking had each left a new edge, so the scanner is replaced instead of patched again: `src/lib/` modules use static declarations only, which start a line and are read there (comments, strings and regex literals are never scanned), and a dynamic `import()` or `require()` in `src/lib/` is itself a finding. Tested with the reviewer's cases.
+- *(low, fixed)* Quoted import names (`{ 'a-b' as a }`) and a query or fragment in a specifier are handled; the UTF-16 offset point no longer applies, since nothing is blanked.
+- *(low, fixed)* The CI glob test now matches the `run` step itself, and a new test runs node with the quoted glob on flat, nested and doubly nested files and gets all three.
+- *(low, fixed)* The handoff said 69 files; it says 70.
+- *(noted)* E8: merged with this branch, C17, T1b and P1g have no structure finding, and X1's one long file is in the baseline. W2 and W3 already conflict with main in `src/secrets.mjs`, so their merged trees cannot be checked until that is resolved; the size they must keep is recorded under E8.

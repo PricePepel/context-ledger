@@ -35,28 +35,38 @@ export function sizeFinding(path, text, allowed = knownSizes) {
 
 // Card H18: src/lib/ holds leaf modules that every feature may import. A module there
 // imports only other modules in src/lib/, so a feature folder can move or split without
-// touching it.
+// touching it. It uses static import and export declarations only: those start a line, so
+// they can be read without parsing JavaScript, and a dynamic import() or require() there
+// is itself a finding (H18 round 3, after two rounds of comment and string edge cases).
 const libRoot = 'src/lib/';
-// A relative specifier ("..", "./x", "../x") in any quote, after `from`, `import(`, a bare
-// `import` or `require(` (H18 round 1).
-const relativeSpecifier = /(?:\b(?:import|export)\b[^'"`;]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(['"`])(\.{1,2}(?:\/[^'"`]*)?)\1/gu;
-// Comments are blanked out, keeping every offset, so an import written in a comment or a
-// JSDoc type is not a finding. One left-to-right scan reads strings, template literals and
-// both comment forms, so a "/*" or "//" inside a string or a line comment opens nothing
-// (H18 round 2).
-const codeToken = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/gu;
-const blankComments = text => text.replace(codeToken, token => (token.startsWith('//') || token.startsWith('/*') ? token.replace(/[^\n]/gu, ' ') : token));
+// A declaration at the start of a line, possibly over several lines, up to its specifier:
+// `import ... from '...'`, `export ... from '...'` or `import '...'`. Quoted names in the
+// clause (`{ 'a-b' as a }`) are skipped as whole strings.
+const staticDeclaration = /^[ \t]*(?:(?:import|export)\b(?:[^;'"`]|'[^'\n]*'|"[^"\n]*")*?\bfrom[ \t]*|import[ \t]*)(['"])([^'"\n]+)\1/gmu;
+const dynamicLoad = /(?:^|[^.\w$])(?:import|require)[ \t]*\(/gu;
+
+function leavesLib(path, target) {
+  if (!target.startsWith('.')) return false;
+  // A query or fragment is not part of the path (H18 round 3).
+  const bare = target.replace(/[?#].*$/u, '');
+  const resolved = posix.normalize(posix.join(posix.dirname(path), bare));
+  // "src/lib" itself ("." in src/lib/, ".." one folder down) is inside the boundary.
+  return !`${resolved}/`.startsWith(libRoot);
+}
 
 export function libBoundaryFindings(path, text) {
   if (!path.startsWith(libRoot) || !/\.(?:mjs|cjs|js)$/u.test(path)) return [];
   const found = [];
-  for (const match of blankComments(text).matchAll(relativeSpecifier)) {
-    const target = match[2];
-    const resolved = posix.normalize(posix.join(posix.dirname(path), target));
-    // "src/lib" itself ("." in src/lib/, ".." one folder down) is inside the boundary.
-    if (!`${resolved}/`.startsWith(libRoot)) found.push({ index: match.index, target });
+  for (const match of text.matchAll(staticDeclaration)) {
+    if (leavesLib(path, match[2])) found.push({ index: match.index + match[0].search(/\S/u), target: match[2] });
   }
-  return found;
+  for (const match of text.matchAll(dynamicLoad)) {
+    const start = text.lastIndexOf('\n', match.index) + 1;
+    // Comment lines are left alone; anything else that calls import() or require() is not.
+    if (/^[ \t]*(?:\/\/|\/\*|\*)/u.test(text.slice(start, match.index + 1))) continue;
+    found.push({ index: match.index + match[0].search(/import|require/u), target: null });
+  }
+  return found.sort((a, b) => a.index - b.index);
 }
 const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
 // A fence closes only on a run of the same character at least as long as the one that
@@ -124,7 +134,10 @@ export function structureFindings(path, text) {
   const size = sizeFinding(path, text);
   if (size) found.push({ index: 0, rule: 'file-size', message: size });
   for (const { index, target } of libBoundaryFindings(path, text)) {
-    found.push({ index, rule: 'lib-boundary', message: `src/lib/ imports only from src/lib/, but this imports ${terminalLabel(target)}; move the shared part into src/lib/ or import it from the feature instead (card H18)` });
+    const message = target === null
+      ? 'src/lib/ uses static import declarations only, so the boundary can be checked; replace this import() or require() with an import at the top of the file (card H18)'
+      : `src/lib/ imports only from src/lib/, but this imports ${terminalLabel(target)}; move the shared part into src/lib/ or import it from the feature instead (card H18)`;
+    found.push({ index, rule: 'lib-boundary', message });
   }
   if (path === evalsPath) {
     for (const { index, heading } of repeatedHeadings(text)) {

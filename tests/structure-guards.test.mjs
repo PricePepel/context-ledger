@@ -43,39 +43,47 @@ test('card H18: a listed file may shrink but not grow past its recorded length',
   assert.match(sizeFinding('src/store.mjs', linesOf(955), allowed), /955 lines, longer than the 954 it had/u);
 });
 
-test('card H18: src/lib/ imports only from src/lib/', () => {
-  const ok = "import { a } from './text.mjs';\nimport { b } from './sub/b.mjs';\nexport { c } from './c.mjs';\nimport('./d.mjs');\nimport 'node:fs';\n";
-  assert.deepEqual(libBoundaryFindings('src/lib/x.mjs', ok), []);
-  const bad = [
+test('card H18: src/lib/ imports only from src/lib/, with static declarations only', () => {
+  const lib = 'src/lib/x.mjs';
+  const count = code => libBoundaryFindings(lib, code).length;
+  const ok = "import { a } from './text.mjs';\nimport { b } from './sub/b.mjs';\nexport { c } from './c.mjs';\nimport 'node:fs';\nimport { readFileSync } from 'node:fs';\n";
+  assert.deepEqual(libBoundaryFindings(lib, ok), []);
+  for (const code of [
     "import { store } from '../store.mjs';",
     "export { x } from '../cli/x.mjs';",
-    "const m = await import('../server.mjs');",
     "import '../side-effect.mjs';",
     "import {\n  a,\n  b,\n} from '../../runtime.mjs';",
-  ];
-  for (const line of bad) assert.equal(libBoundaryFindings('src/lib/x.mjs', line).length, 1, line);
-  assert.deepEqual(libBoundaryFindings('src/store.mjs', bad[0]), [], 'only files in src/lib/');
-  assert.deepEqual(libBoundaryFindings('src/lib/sub/y.mjs', "import { a } from '../a.mjs';"), [], 'a parent inside src/lib/ is fine');
-  assert.deepEqual(rules(checkFile('src/lib/x.mjs', utf8(bad[0]))), ['lib-boundary']);
-  // H18 round 1: require, template literals and a bare ".." count; comments do not.
-  for (const line of ["const s = require('../store');", 'const m = await import(`../store.mjs`);', "import { a } from '..';"]) {
-    assert.equal(libBoundaryFindings('src/lib/x.mjs', line).length, 1, line);
-  }
-  for (const line of ["/** @param {import('../store').Store} s */", "// was: import { a } from '../store'", "/* import '../x.mjs' */ const u = 'https://example.com/a';"]) {
-    assert.deepEqual(libBoundaryFindings('src/lib/x.mjs', line), [], line);
-  }
-  // H18 round 2: a "/*" or "//" inside a string or a line comment does not hide the import
-  // after it, and src/lib itself is inside the boundary.
-  for (const code of [
-    "// covers src/*.mjs\nimport { s } from '../store.mjs';\n/** doc */",
-    "const g = 'src/*.mjs';\nconst s = require('../store');\n/* note */",
-    "const d = 'a//b'; const s = require('../store');",
-    'const t = `x /* y`;\nimport "../a.mjs";',
+    "  import { a } from '..';",
+    "import { 'a-b' as a } from '../store.mjs';",
+    "import x from \"../store.mjs?raw\";",
   ]) {
-    assert.equal(libBoundaryFindings('src/lib/x.mjs', code).length, 1, code);
+    assert.equal(count(code), 1, code);
   }
-  assert.deepEqual(libBoundaryFindings('src/lib/x.mjs', "const i = require('.');"), []);
-  assert.deepEqual(libBoundaryFindings('src/lib/sub/y.cjs', "const i = require('..');"), []);
+  assert.deepEqual(libBoundaryFindings('src/store.mjs', "import { s } from '../x.mjs';"), [], 'only files in src/lib/');
+  assert.deepEqual(libBoundaryFindings('src/lib/sub/y.mjs', "import { a } from '../a.mjs';"), [], 'a parent inside src/lib/ is fine');
+  assert.deepEqual(libBoundaryFindings(lib, "import { a } from './a.mjs?x=../../y';"), [], 'a query is not part of the path');
+  assert.deepEqual(rules(checkFile(lib, utf8("import { store } from '../store.mjs';"))), ['lib-boundary']);
+  // H18 round 3: a dynamic import() or require() in src/lib/ is a finding of its own,
+  // wherever it points, so no form of import can slip past the static check.
+  for (const code of ["const m = await import('./d.mjs');", "const s = require('../store');", 'const m = await import(`../store.mjs`);', 'const f = (await import(name)).default;']) {
+    assert.equal(count(code), 1, code);
+  }
+  // Text that only mentions an import is not one: comments, strings and regex literals,
+  // and a method named import.
+  for (const code of [
+    "/** @param {import('../store').Store} s */",
+    "// was: import { a } from '../store'",
+    "/* import '../x.mjs' */ const u = 'https://example.com/a';",
+    "const doc = 'import \"../store.mjs\"';",
+    "const r = /[/*]/;\nconst q = 'from ../x';",
+    "loader.import('../x.mjs');",
+  ]) {
+    assert.deepEqual(libBoundaryFindings(lib, code), [], code);
+  }
+  // A regex literal or string with comment markers does not hide the declaration after it.
+  for (const code of ["const r = /[/*]/;\nimport '../store.mjs';", "const g = 'src/*.mjs';\nimport { s } from '../store.mjs';"]) {
+    assert.equal(count(code), 1, code);
+  }
 });
 
 test('card H18: the test runner finds files in subfolders and splits slow ones out', async () => {
@@ -97,9 +105,27 @@ test('card H18: the test runner finds files in subfolders and splits slow ones o
   }
 });
 
+test('card H18 round 3: node expands the quoted CI glob to flat and nested test files', async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+  const root = await mkdtemp(join(tmpdir(), 'ledger-glob-'));
+  try {
+    for (const path of ['tests/flat.test.mjs', 'tests/area/nested.test.mjs', 'tests/area/deep/deeper.test.mjs']) {
+      await mkdir(join(root, dirname(path)), { recursive: true });
+      await writeFile(join(root, path), "import { test } from 'node:test';\ntest('one', () => {});\n");
+    }
+    const run = spawnSync(process.execPath, ['--test', 'tests/**/*.test.mjs'], { cwd: root, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /^# tests 3$/mu, 'all three files ran');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('card H18: CI and package scripts run tests in subfolders too', () => {
   const workflow = readFileSync(join(repo, '.github', 'workflows', 'e2e.yml'), 'utf8');
-  assert.match(workflow, /node --test --test-timeout=300000 "tests\/\*\*\/\*\.test\.mjs"/u, 'quoted, so node expands the glob');
+  assert.match(workflow, /^[ \t]*- run: node --test --test-timeout=300000 "tests\/\*\*\/\*\.test\.mjs"[ \t]*\r?$/mu, 'the run step itself, quoted, so node expands the glob');
   assert.doesNotMatch(workflow, /node --test[^\n]* tests\/\*\.test\.mjs/u, 'not the flat shell glob');
   const { scripts } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
   assert.equal(scripts['test:unit'], 'node scripts/run-tests.mjs unit');
