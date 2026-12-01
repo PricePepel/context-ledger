@@ -73,7 +73,7 @@ test('D4b item 3: after another day\'s closure, Tuesday with its own opening hou
     // Review round 7: ", and" shares "Closed"; the clause calls the hours a closure.
     'Closed Monday, and Tuesday 7am-3pm for staff training.', 'Closed Monday, Tuesday 7am-3pm (closed for staff training).',
     // Review round 8: the closure names Tuesday itself, or the clause says there is no service.
-    'Closed Tuesday, Tuesday 7am-3pm for staff training.', 'Closed Monday, Tuesday 7am-3pm (no service).',
+    'Closed Tuesday, Tuesday 7am-3pm for staff training.', 'Closed Tuesday, Tuesday 7am–3pm.', 'Closed Tuesdays, Tuesday 7am–3pm', 'Closed Monday, Tuesday 7am-3pm (no service).',
     'Closed Monday, Tuesday 7am-3pm (not open to the public).',
     // Review round 9: any words after the hours keep the old reading.
     'Closed Monday, Tuesday 7 a.m. to 3 p.m. (closed for staff training).',

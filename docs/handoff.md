@@ -8,9 +8,9 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
-## Current checkpoint — D4b scorer edge cases (2026-11-30)
+## Current checkpoint — D4b scorer edge cases (2026-12-01)
 
-D4b fixes the four synthetic pages that D4 review round 12 left open in the website-demo scorer: a bracketed one-time fee before the monthly $18, a dash that starts a note after a closing time, Tuesday's own hours after another day's closure, and "Tuesday, closed.". The page-reading half of `demo/roaster.mjs` moved unchanged to `demo/page-text.mjs`, so `roaster.mjs` is back under H18's 400-line budget. Tests: `tests/roaster-d4b.test.mjs`. The 25 saved sites (outside Git, in the `context-ledger-web` checkout's `demo/out/website`) rescore identically. Next owner: a lasting fix would score the rendered page in a headless browser, which needs an ADR for a runtime dependency; it is not on the board yet.
+D4b (PR #139) fixes the four synthetic pages that D4 review round 12 left open in the website-demo scorer: a bracketed one-time fee before the monthly $18, a dash that starts a note after "close at 3pm", Tuesday's own hours after another day's closure, and "Tuesday, closed.". After 13 review rounds, each check keeps the old reading and changes it only on narrow allow-listed patterns (docs/evals.md, D4b). Inputs left as before are on Backlog card D4c. The page-reading half of `demo/roaster.mjs` moved unchanged to `demo/page-text.mjs`, so `roaster.mjs` is 385 lines and its entry left `scripts/file-size-baseline.json`. Tests: `tests/roaster-d4b.test.mjs`, arranged by eval item. The 25 saved sites (outside Git, in the `context-ledger-web` checkout's `demo/out/website`) rescore identically. Next owner: D4c's lasting fix is to score the rendered page in a headless browser, which needs an ADR for the runtime dependency.
 
 ## Current checkpoint — H22 runtime tests by package (2026-11-30)
 
