@@ -49,7 +49,7 @@
     "src/swarm.mjs": 411,
     "src/token.mjs": 566,
     "tests/check.test.mjs": 656,
-    "tests/delete.test.mjs": 458,
+    "tests/integration/delete.test.mjs": 458,
     "tests/e2e/console.spec.mjs": 524,
     "tests/store/import-agent-messages.test.mjs": 512,
     "tests/store/import-t3.test.mjs": 737,
