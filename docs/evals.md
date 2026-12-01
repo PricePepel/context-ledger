@@ -10035,3 +10035,49 @@ Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
 
 
 E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and P1g have no structure finding. W3 merged with main makes src/latent.mjs 826 lines, one more than any branch alone, so its entry is 826. W2 and W3 still conflict with main in src/secrets.mjs (the conflict the coordinator recorded for W2); whoever resolves it must keep the file at 792 lines or fewer, or split it, since W2 alone has 676 and main 792.
+
+## H19 — Tests in folders that mirror the source (defined 2026-11-30, before any move)
+
+What changes: the 69 Node test files and 4 shared helper modules that sat directly in `tests/` move into folders by area. Built on H18 (`claude/h18-structure-guards`), which makes CI and `npm run test:node` find `tests/**/*.test.mjs`. Outside `tests/` this card changes only two things, both because a path moved, as the coordinator agreed: the `test:graph` line in `package.json`, and the keys of moved files in `scripts/file-size-baseline.json` (H18's size baseline; the line counts stay). Nothing in `src/`, the workflows or the rest of `scripts/` changes. Playwright's `tests/e2e/` and `tests/fixtures/` stay where they are.
+
+The areas, chosen to match H20's target source tree (`src/cli`, `src/server`, `src/mcp`, `src/store`, `src/security`, `src/latent`) and, for code outside `src/`, the repository folder the test covers:
+
+| Folder | What it tests |
+| --- | --- |
+| `tests/helpers/` | Shared helpers, not tests: `ledger-auth.mjs`, `mcp-client.mjs`, `merge-pages.mjs`, `mcp-snapshot.mjs` |
+| `tests/store/` | The store, imports, migrations, projects, rooms, reviews and scope |
+| `tests/graph/` | `src/graph.mjs`, diff, grounding, citations and parcels |
+| `tests/cli/` | CLI commands, install, welcome and the published package |
+| `tests/server/` | HTTP routes, the list API, the relay and the swarm |
+| `tests/mcp/` | The MCP adapter, paging and the integration docs |
+| `tests/security/` | Secrets, signing and tokens |
+| `tests/latent/` | `src/latent.mjs` and the latent rules |
+| `tests/integration/` | Tests that drive the server, store and MCP adapter together (delete, graph restart) |
+| `tests/scripts/` | `scripts/check.mjs`, `scripts/project-context.mjs`, `scripts/drive.mjs` |
+| `tests/docs/` | AGENTS.md, the brand files and the launch docs |
+| `tests/console/` | `public/console/` |
+| `tests/demo/` | `demo/` |
+| `tests/evals/` | `evals/` |
+
+How: one commit per folder that is a pure `git mv` with no edits to the moved files, so git records each file as a rename (the same commit renames that folder's keys in `scripts/file-size-baseline.json`, and the graph commit also changes `test:graph`, so check.mjs and the script never see a half-moved state); then one commit that only rewrites relative paths inside the moved files (`../src/` becomes `../../src/`, `./mcp-client.mjs` becomes `../helpers/mcp-client.mjs`, `./fixtures/` becomes `../fixtures/`), made by a script that changes only string literals that pointed at a real file before the move. Data strings such as `'./show.mjs'` inside a fixture are left alone.
+
+Clarifications:
+- Q: The card says one area per PR. One PR or fourteen? → A: One PR, with one pure-rename commit per area. Fourteen PRs would each need a CI run, a review and a merge while H18, H20, H22 and H23 move other files at the same time, and the per-area commits keep the renames just as well with merge commits. (Recommended option taken; the owner was away.)
+- Q: The card says to merge duplicate helpers into `tests/helpers/` (temporary store, synthetic transcripts, HTTP client). Do that here? → A: No. Only the four helper modules that already exist move. Merging the copies inside test files edits dozens of tests that open branches also touch, so it goes to a Backlog card (H19b), where it can be done one helper at a time.
+- Q: Move `tests/e2e/`? → A: No. It is already its own folder, and `playwright.config.mjs` points at it.
+- Q: How do the moved tests run before H18 merges? → A: They don't need to: this branch merges H18's branch, and its PR opens only after H18 merges, so CI runs the quoted glob `"tests/**/*.test.mjs"`. (Coordinator's decision, 2026-11-30.)
+- Q: Rename slow files to `*.slow.test.mjs` (H18's marker)? → A: No. File names stay as they are, so this PR is only moves; marking slow files is left to a later card.
+
+Acceptance:
+
+- E1. Same counts. `node --test --test-timeout=300000` over every Node test file, before the move (`tests/*.test.mjs`) and after (`tests/**/*.test.mjs`), reports the same tests, pass, fail, skipped, todo and cancelled numbers, and the same set of test names. `npm run -s test:graph` reports the same numbers before and after.
+- E2. Nothing left behind. After the move, `tests/` holds no file directly, only folders; every file the old `tests/*.test.mjs` matched is matched by `tests/**/*.test.mjs`.
+- E3. Renames kept. `git log --follow` on a moved file reaches its commits from before the move, and `git diff -M --stat origin/main` shows each move as a rename.
+- E4. `node scripts/check.mjs` passes. Comments and docs that name an old test path (for example `tests/latent-rules.test.mjs` in `rules/`, `src/` and BENCHMARKS.md) are listed for the owners of those files rather than edited here, since other cards own them.
+
+### H19 baseline, before any move (2026-11-30, at d67ad6e, main dfd20e4 plus the board claim)
+
+- `node --test --test-timeout=300000 tests/*.test.mjs`: tests 941, pass 925, fail 0, cancelled 2, skipped 14, todo 0. The two cancelled entries are whole files, `tests/paging.test.mjs` and `tests/sign.test.mjs`, which passed the 300 s file timeout on this machine while several other sessions ran their own suites.
+- Those two files again, alone, with `--test-timeout=1200000`: tests 63, pass 60, fail 0, cancelled 0, skipped 3.
+- So the whole baseline is tests 1002, pass 985, fail 0, skipped 17 (941 − 2 + 63). The test names are kept in TAP form outside the repository for the comparison.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0, skipped 0.
