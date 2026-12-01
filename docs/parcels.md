@@ -97,7 +97,7 @@ The savings meter of `context_for` compares a graph with its session's hand-off.
 
 ## Keep a room in step
 
-Once both people hold both graphs and have opened the room, each confirms or rejects proposals in their own browser. To show each other's choices and review decisions (card R3, ADR-21), each pushes and the other pulls, by file or through a relay:
+Once both people hold both graphs and have opened the room, each confirms or rejects proposals in their own browser. To show each other's choices and review decisions (card R3, ADR-23), each pushes and the other pulls, by file or through a relay:
 
 ```sh
 npm run --silent ledger -- room push ROOM_ID --out room-update.json

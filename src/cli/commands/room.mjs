@@ -1,13 +1,13 @@
-// Card R3 (ADR-21): `ledger room push` and `ledger room pull`. Push reads the ledger on one
+// Card R3 (ADR-23): `ledger room push` and `ledger room pull`. Push reads the ledger on one
 // read-only connection; pull stores an update in one transaction. Files and relays work as
 // R1's share and R2's relay do. Errors are fixed sentences; output is escaped.
 import { constants, lstat, open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { InputError } from './errors.mjs';
-import { serializeParcel } from './parcel.mjs';
-import { maxUpdateBytes, parseRoomUpdate } from './room-sync.mjs';
-import { ledgerDatabasePath } from './sign.mjs';
-import { terminalLabel } from './text.mjs';
+import { InputError } from '../../errors.mjs';
+import { serializeParcel } from '../../parcel.mjs';
+import { maxUpdateBytes, parseRoomUpdate } from '../../room-sync.mjs';
+import { ledgerDatabasePath } from '../../sign.mjs';
+import { terminalLabel } from '../../text.mjs';
 
 const usage = 'Usage: npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full]\n' +
   '       npm run ledger -- room pull <update-file> | --from <code>';
@@ -41,7 +41,7 @@ async function openLedger(readOnly) {
   } catch {
     throw new Error('No ledger database. Import a session first, or set CONTEXT_LEDGER_DB.');
   }
-  const { openStore } = await import('./store.mjs');
+  const { openStore } = await import('../../store.mjs');
   try {
     return openStore(path, { readOnly });
   } catch (error) {
@@ -76,7 +76,7 @@ async function push(roomId, out, relay, full) {
   let client;
   let origin;
   if (relay !== undefined) {
-    client = await import('./relay-client.mjs');
+    client = await import('../../relay-client.mjs');
     origin = client.relayOrigin(relay);
     await client.checkRelay(origin);
   }
@@ -141,7 +141,7 @@ async function store(update) {
 
 async function pull(filePath, code) {
   if (code === undefined) return store(parseRoomUpdate(await readUpdateFile(filePath)));
-  const client = await import('./relay-client.mjs');
+  const client = await import('../../relay-client.mjs');
   const { origin, secret } = client.parseCode(code);
   const sealed = await client.fetchSealed(origin, secret);
   await store(parseRoomUpdate(client.openParcel(secret, sealed)));

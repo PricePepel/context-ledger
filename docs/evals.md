@@ -10005,7 +10005,7 @@ This card does not touch security, export or signing, so no human review is requ
 
 ## R3 — Sync room choices and review events (defined 2026-11-30, before the code)
 
-After R1 and R2 two people each hold both graphs of a room, but each machine shows only the choices and review decisions made on it. R3 moves them: `ledger room push <room-id> --out <new-file> | --relay <url>` writes a room update, and `ledger room pull <file> | --from <code>` stores it on the other machine. Then a room agreed on two machines shows both parties' choices on both (ADR 12: replicate events, do not merge state). Decisions are ADR-21 in `docs/architecture.md` §17. Synthetic transcripts, parties and reviewer names only.
+After R1 and R2 two people each hold both graphs of a room, but each machine shows only the choices and review decisions made on it. R3 moves them: `ledger room push <room-id> --out <new-file> | --relay <url>` writes a room update, and `ledger room pull <file> | --from <code>` stores it on the other machine. Then a room agreed on two machines shows both parties' choices on both (ADR 12: replicate events, do not merge state). Decisions are ADR-23 in `docs/architecture.md` §17. Synthetic transcripts, parties and reviewer names only.
 
 ### What is tested and the expected result
 

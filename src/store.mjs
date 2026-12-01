@@ -929,7 +929,6 @@ function storeOn(database) {
     ...artifacts,
 
     ...reviews,
-
     ...roomSync,
 
     close() {

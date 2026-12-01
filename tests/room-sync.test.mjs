@@ -1,4 +1,4 @@
-// Card R3 (ADR-21): a room's choices and review events move between the two machines whose
+// Card R3 (ADR-23): a room's choices and review events move between the two machines whose
 // parties made its graphs. Synthetic transcripts, parties and reviewer names only; the fake
 // token is put together from fragments so no committed file holds one whole.
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { buildParcel, parseParcel, serializeParcel } from '../src/parcel.mjs';
 import { createRelay } from '../src/relay.mjs';
 import { eventHash } from '../src/reviews.mjs';
 import { checkRoomUpdate, parseRoomUpdate } from '../src/room-sync.mjs';
-import { roomSyncArgs } from '../src/room-sync-cli.mjs';
+import { roomSyncArgs } from '../src/cli/commands/room.mjs';
 import { InputError, openStore } from '../src/store.mjs';
 
 const uuid = (n, s = 'a') => `0000000${n}-${s.repeat(4)}-4bbb-8ccc-00000000000${n}`;
