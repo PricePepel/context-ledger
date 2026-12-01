@@ -10559,6 +10559,42 @@ Round 2, Codex (`codex exec --sandbox read-only`, on 28c60fc plus the uncommitte
 
 Repeat check: the escaping finding is a **repeat**. The review of cycle 1 ("Graph and search JSON passed DEL, C1 controls, bidi/format characters and U+2028/9 to the terminal raw, because `JSON.stringify` only escapes below U+0020") found the same misuse of the same API. AGENTS.md section 4 step 5 asks for a `scripts/check.mjs` rule. That file belongs to card H18, which is open, so this PR does not add the rule. The rule that fits: in `scripts/` and `src/`, a `process.stdout.write` or `console.log` whose argument contains `JSON.stringify(` and no `terminalJson`, `terminalLine` or `terminalLabel` is a finding. It is handed to H18 through the coordinating session and listed as work left in the H23 board row. The other round 2 findings are not repeats.
 
+## H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
+
+Why: H20 split large source files and left one-line re-exports so callers and open branches kept working. H21 removes them once nothing needs them, so each name has one home.
+
+What H20 left (from the H20 session, checked on main): one line, `src/store.mjs` line 21, `export { maxLineBytes, maxMessageBytes } from './store/transcript.mjs'`. Its only importer on main is `tests/import-file.test.mjs` line 8. H20b and H20c moved private CLI functions only and left no re-exports.
+
+Change: `tests/import-file.test.mjs` imports `maxMessageBytes` from `src/store/transcript.mjs`; the re-export and its comment leave `src/store.mjs`; H20a's export test now pins store.mjs's exports without the two limits.
+
+Clarifications:
+- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: eight of the nine have the import. Seven carry the same unchanged line 8 of `tests/import-file.test.mjs` that main has and touch neither test file, so merging main takes the new import without a conflict. The eighth is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line (its fix is the same import with `../../src/`), and also moved `tests/store-transcript-split.test.mjs` to `tests/store/`; the scan test finds the repository root from `package.json`, so it works there unchanged. Its session is told. Recommended default taken: remove now rather than wait, as the coordinator offered.
+- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, a static import of those names from store.mjs is a SyntaxError at load, which every test run catches. A dynamic `const { maxMessageBytes } = await import('./store.mjs')` would instead give `undefined`, so a new test scans `src/`, `tests/` and `scripts/` for both forms. A general rule belongs with the next re-export, if H20 leaves one.
+- Q: Floorplan or other docs? → A: None mention these names (checked with grep).
+
+Acceptance (synthetic data only):
+- E1. `src/store.mjs` exports exactly ConflictError, InputError, isProjectSlug, isProvider, openStore and projectSlugRule; the limits are still 64 MiB in `src/store/transcript.mjs`.
+- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs, statically or by destructuring a dynamic import; the scan finds each form in examples, and passes on imports from `store/transcript.mjs` and on other names from store.mjs.
+- E3. `tests/import-file.test.mjs` passes with the new import, and every other test passes.
+
+### H21 review, round 1 (2026-12-01): Claude Fable 5.2, read-only, on 99379ad
+
+Codex was at its usage limit until 06:32, so round 1 ran on a read-only Fable 5.2 reviewer, a different model from the one that wrote H21. One medium, three low, no high. It confirmed that `src/store.mjs` line 21 was the only re-export H20 left in `src/`, that `tests/import-file.test.mjs` was its only importer on main, and E1 and E2.
+
+- *(medium, fixed)* H19 also moves `tests/store-transcript-split.test.mjs` into `tests/store/`, where the scan's `new URL('../')` would point at `tests/` and fail with ENOENT. The scan now finds the repository root by walking up to `package.json`; run from a copy in a subfolder, it found the root.
+- *(low, fixed)* Eight of the nine open branches have the import, not nine.
+- *(low, fixed)* A dynamic `await import('./store.mjs')` destructuring the limits would give `undefined` silently; the scan now looks for that form too, with positive and negative examples. The test file leaves itself out of its own scan, since it holds the examples.
+- *(low, fixed)* `readdirSync` is imported statically.
+
+### H21 review, round 2 (2026-12-01): Claude Fable 5.2, read-only — last round, on commit ab1b977
+
+No high or medium finding. It confirmed the round 1 fix (`repoRoot` resolves from `tests/` and `tests/store/`, and stops at the filesystem root), that the self-exclusion is needed and works, and that the eval matches the facts.
+
+- *(low, recorded in the handoff)* H19's merge of main will likely conflict in the scan test's import lines, since H21 adds `node:` imports next to the two lines H19 rewrites to `../../src/`. The handoff says how to resolve it.
+- *(low, noted, no code change)* The scan does not catch namespace access (`store.maxLineBytes`), `(await import(...)).maxMessageBytes` or a `.then` destructuring; E2 claims only the two forms it covers, and no such use exists.
+
+Rounds: 2 (both on Fable while Codex was rate-limited). After this round only this entry, the handoff and the board changed.
+
 ## H19 — Tests in folders that mirror the source (defined 2026-11-30, before any move)
 
 What changes: the 69 Node test files and 4 shared helper modules that sat directly in `tests/` move into folders by area. Built on H18 (`claude/h18-structure-guards`), which makes CI and `npm run test:node` find `tests/**/*.test.mjs`. Outside `tests/` this card changes only two things, both because a path moved, as the coordinator agreed: the `test:graph` line in `package.json`, and the keys of moved files in `scripts/file-size-baseline.json` (H18's size baseline; the line counts stay). A third edit came from the move itself: `docs/brand/brand.md` links to the brand test, and `tests/docs/brand.test.mjs` checks that link, so the link follows the file. Nothing in `src/`, the workflows or the rest of `scripts/` changes. Playwright's `tests/e2e/` and `tests/fixtures/` stay where they are.

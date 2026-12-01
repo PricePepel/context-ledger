@@ -16,6 +16,10 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 - Comments and docs owned by other cards still name old test paths. None is read by code; the list is in the H19 eval (E4).
 - Follow-ups: H19b, merging duplicate helpers into `tests/helpers/`; moving `structure-guards.test.mjs` to `tests/scripts/`; marking slow files `*.slow.test.mjs`.
 
+## Current checkpoint — H21 re-exports removed (2026-12-01)
+
+Branch `claude/h21-remove-reexports`. The one re-export H20 left, `maxLineBytes` and `maxMessageBytes` in `src/store.mjs`, is gone; import them from `src/store/transcript.mjs`. A branch that still imports them from store.mjs fails at load. H19 moved `tests/import-file.test.mjs` to `tests/store/`; when it merges main, its line 8 needs the new import with `../../src/store/transcript.mjs`. The scan in `tests/store-transcript-split.test.mjs` finds the repository root from `package.json`, so it works after H19 moves it; H19's merge will likely conflict in that file's import lines: keep H19's `../../src/` paths and H21's new `node:fs`, `node:path` and `node:url` imports.
+
 ## Current checkpoint — H22 runtime tests by package (2026-11-30)
 
 Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchanged, from the flat `runtime/tests/` into `runtime/tests/<package>/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. The shared fakes (`helpers.py`, `grade.py`, `chat_template_fixtures.py`) stay in `runtime/tests/`. The command is unchanged: `python -m unittest discover -s tests -t .` from `runtime/`; `-s tests/<package>` runs one package. `runtime/tests/test_layout.py` fails on a flat test file, a folder without `__init__.py` (discovery would skip it silently) or a folder with no matching package. `runtime/AGENTS.md` holds the runtime-only rules. Against main with C17 merged, the same 740 tests with the same outcome each before and after, plus 7 layout tests (eval H22 in [the eval log](evals.md)).
