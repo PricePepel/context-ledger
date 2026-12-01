@@ -16,7 +16,6 @@ and optionally `config`, a JSON string the module is built from. The loader refu
 file whose header does not match the manifest's part, so parts of two hubs never mix.
 """
 import json
-import math
 import struct
 
 from .library import LibraryError
@@ -27,6 +26,8 @@ OPTIONAL_KEYS = ("config",)
 MAX_HEADER_BYTES = 16 << 20
 MAX_TENSORS = 4096
 MAX_NAME = 256
+MAX_RANK = 8
+MAX_DIM = 1 << 40
 # dtype -> (bytes per element, torch attribute name)
 DTYPES = {"F64": (8, "float64"), "F32": (4, "float32"), "F16": (2, "float16"), "BF16": (2, "bfloat16"),
           "I64": (8, "int64"), "I32": (4, "int32"), "I16": (2, "int16"), "I8": (1, "int8"),
@@ -58,9 +59,29 @@ def _no_repeats(pairs):
     return seen
 
 
+def _elements(shape, limit):
+    """The product of `shape`, or None once it passes `limit` (no unbounded arithmetic)."""
+    total = 1
+    for n in shape:
+        total *= n
+        if total > limit:
+            return None
+    return total
+
+
 def parse(data, name="The file"):
     """(metadata, index) of a safetensors file, or LibraryError. index maps each tensor name
-    to (dtype, shape, start, end), offsets into the data that follows the header."""
+    to (dtype, shape, start, end), offsets into the data that follows the header. Anything
+    else a malformed file could raise is turned into a refusal, never a crash."""
+    try:
+        return _parse(data, name)
+    except LibraryError:
+        raise
+    except (TypeError, ValueError, OverflowError, RecursionError, MemoryError, struct.error):
+        raise LibraryError(f"{name} is not a safetensors file this runtime reads.") from None
+
+
+def _parse(data, name):
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise LibraryError(f"{name} must be bytes.")
     data = bytes(data)
@@ -91,14 +112,16 @@ def parse(data, name="The file"):
         if not isinstance(entry, dict) or set(entry) != {"dtype", "shape", "data_offsets"}:
             _refuse(name, data, "a tensor entry is not dtype, shape and data_offsets")
         dtype, shape, offsets = entry["dtype"], entry["shape"], entry["data_offsets"]
-        if dtype not in DTYPES:
+        if not isinstance(dtype, str) or dtype not in DTYPES:
             _refuse(name, data, "a tensor has a dtype this runtime does not read")
-        if not isinstance(shape, list) or not all(type(n) is int and n >= 0 for n in shape):
-            _refuse(name, data, "a tensor shape is not a list of counts")
+        if (not isinstance(shape, list) or len(shape) > MAX_RANK
+                or not all(type(n) is int and 0 <= n <= MAX_DIM for n in shape)):
+            _refuse(name, data, "a tensor shape is not a short list of counts")
         if (not isinstance(offsets, list) or len(offsets) != 2
                 or not all(type(n) is int for n in offsets) or not 0 <= offsets[0] <= offsets[1] <= body):
             _refuse(name, data, "a tensor's offsets are outside the data")
-        if offsets[1] - offsets[0] != math.prod(shape) * DTYPES[dtype][0]:
+        elements = _elements(shape, body)
+        if elements is None or offsets[1] - offsets[0] != elements * DTYPES[dtype][0]:
             _refuse(name, data, "a tensor's size does not match its shape")
         index[key] = (dtype, tuple(shape), offsets[0], offsets[1])
         spans.append((offsets[0], offsets[1]))

@@ -137,7 +137,7 @@ class LoadPart(unittest.TestCase):
     def test_a_listed_file_with_another_header_is_refused(self):
         lib0, _, keys = library(self.env)
         for label, data in (("other hub", part_bytes("encoder", keys[MODEL_A], hub="other-hub")),
-                            ("other role", part_bytes("decoder", keys[MODEL_A])),
+                            ("other role", part_bytes("decoder", keys[MODEL_A], extra={"config": "{}"})),
                             ("other build", part_bytes("encoder", "e" * 64)),
                             ("no build", part_bytes("encoder", keys[MODEL_A], drop=["build"])),
                             ("extra key", part_bytes("encoder", keys[MODEL_A], extra={"sha256": "0" * 64}))):

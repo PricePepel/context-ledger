@@ -74,6 +74,7 @@ def manifest(env, overrides=None, models=(MODEL_A, MODEL_B), routes=((MODEL_A, M
         fields = buildkey.describe(model, env)
         key = build_key(fields["model"], fields["revision"], fields["weights"], fields["quantisation"],
                         fields["kvDtype"], fields["tokenizer"], fields["shape"])
+        fields.pop("snapshot")
         builds[key] = dict(fields, licence="test-only")
         keys[model] = key
         for role in ("encoder", "decoder"):

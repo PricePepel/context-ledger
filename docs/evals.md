@@ -10267,7 +10267,7 @@ The tests are in `runtime/tests/latent_hub/` and use the standard library only; 
 - E7 (pull).
   - Without `--yes`, nothing is downloaded.
   - With `--yes`, the parts of the named models are fetched and stored under their SHA-256.
-  - A part that matches its checksum but fails the header check is deleted.
+  - A part that matches its checksum but fails the header check is never moved into place, and no temporary file is left (changed after review round 2: it was checked after publication and then deleted).
 - E8. Every earlier test passes, including `runtime/tests/test_latent_hub.py` against the moved file functions.
 
 Clarifications (Ruslan was not asked; the recommended answer was taken for each):
@@ -10303,3 +10303,43 @@ Not fixed here, and why:
 8. *(low)* `buildkey` takes `bf16` for the weights and the cache. That is what the transformers path the runtime runs today uses. T1b's runner must give the real dtypes, for example an FP8 cache, before a route is served. This is added to the T1b card.
 
 FYI, logged: the key comes from the snapshot `refs/main` names, which is the snapshot `from_pretrained` loads by default (T1b should bind it to the loaded revision); a folder swapped between the folder check and the open cannot pass rule 2, because the bytes are checked against the manifest; the download has a per-read timeout and no overall deadline, and it does not block redirects to private addresses, which is acceptable for a command the user runs; zero-size tensors with large shapes are accepted and harmless. Nit: the ledger's hub-name pattern allows `_`, which is looser than Python's and never drops a valid value.
+
+### T1d review, round 2 (2026-12-01, Codex, read-only, of 925bfbc)
+
+Verdict: request changes. There were 7 medium and 4 low findings and no high one. Codex confirmed that the production paths load only safetensors and take checksums only from the package manifest. None of the findings repeats one from an earlier review in this file.
+
+The regression tests are in `runtime/tests/latent_hub/test_review2.py`, unless another file is named.
+
+1. *(medium)* Reads were not bound to the folder that was checked. Fixed in `store.py`:
+   - On POSIX the folder is now opened once with `O_NOFOLLOW`, and its parts are stat-ed, opened and moved relative to that handle.
+   - On every system the folder's identity is checked again after the part is opened, so a folder swapped for a link or for another folder is refused.
+   - Parts are opened with `O_NONBLOCK`, so a FIFO cannot block the open.
+
+   Tests: the folder is swapped for a junction (Windows) or a symbolic link (POSIX) at the moment the part is opened, and the read is refused. The FIFO case runs on POSIX.
+2. *(medium)* A download was published before its format was checked, and cleanup acted by name. Fixed:
+   - The temporary file is read back through its own handle, hashed again, and checked as safetensors with the right header before anything is moved into place.
+   - The move is anchored to the folder, and the file in place afterwards must be the checked one.
+   - Cleanup removes the temporary file only while it is still this download's file.
+
+   Tests: a file with a bad header is never published and leaves nothing behind. A temporary file another writer replaced is refused and not deleted.
+3. *(medium)* Two part records could share one digest, and the part cache then skipped the second record's header check. A manifest now refuses a shared SHA-256 (`library.py`): one file is one part, and its header names one role and build. There is a test.
+4. *(medium)* A build key could describe a different snapshot from the one loaded, and some loaded files were not in the key. Fixed in `buildkey.py`:
+   - The key now covers every top-level file the loader may read: shard indexes, `config.json`, `generation_config.json`, chat templates and all tokenizer files. Documentation, licences and weights in skipped formats are left out.
+   - `pin_of` returns the snapshot folder that was hashed. `runner_factory(route, parts, pins)` gets both ends' pins and must load from those folders, never by model id.
+
+   Tests in `test_buildkey.py`: each such file changes the key, a moved `refs/main` leaves the pin on the hashed snapshot, and the factory receives the pins.
+5. *(medium)* A `dtype` given as a list or an object raised `TypeError`, which crashed startup. `dtype` is now type-checked, and any other exception a malformed file could raise becomes a refusal. Tests: through the parser, and through registration, where the route is refused and the runtime does not crash.
+6. *(medium)* Shapes and memory were unbounded. Fixed:
+   - Rank is capped at 8 and each dimension at 2^40.
+   - The element count stops growing once it passes the data size.
+   - Without a runner, no part bytes are kept.
+   - With a runner, the parts held together are capped (8 GiB by default), and a route that would pass the cap is refused by name.
+
+   There are tests for each.
+7. *(medium)* `LATENT_MAPPER` could silently replace a hub route, or hide a hub refusal. A pair now has one source. `MapperRegistry.register(..., exclusive=True)`, used by both sources, refuses a pair that already has a route or a refusal, and so does `refuse` for a pair that has a route. The runtime then stops with a sentence that names both settings. Tests: both orders, and a route as well as a refusal.
+8. *(low)* A cache file that vanished while it was hashed crashed startup. It now leaves that model without a key, so the model is refused by name. Test in `test_buildkey.py`.
+9. *(low)* argparse echoed rejected arguments without escaping them. Its messages now pass through `visible()`. There is a test with an ESC character.
+10. *(low)* A malformed address raised `ValueError` (an unmatched IPv6 bracket), and an invalid port passed the check. Both are now refusals, made before any download. There is a test.
+11. *(low)* The startup test only searched the source text. It now runs `server.main()` with a fake server, the real environment handling and a package manifest, and checks the routes and refusals on the server's registry.
+
+FYI, logged: design section 5's canary after the first load is not run here. It belongs to the runner (T1b) and is added to card T1e.

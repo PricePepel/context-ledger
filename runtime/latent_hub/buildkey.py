@@ -3,8 +3,10 @@
 `from_pretrained(<model id>)` reads the model from the local Hugging Face cache:
 <cache>/models--<org>--<name>/refs/main names the revision, and snapshots/<revision>/ holds
 its files. The key (library.build_key) is computed from those same files: the SHA-256 of
-every weights file and tokenizer file, the shape in config.json, how the weights are
-loaded and the cache type. So a mapper is only offered for the exact files that run.
+every weights file and shard index (field "weights") and of every other file the loader may
+read, tokenizer and config alike (field "tokenizer"), the shape in config.json, how the
+weights are loaded and the cache type. pin_of also returns the snapshot folder, and a
+runner loads from that folder, so a mapper is only offered for the exact files that run.
 
 Nothing is downloaded. A model that is not in the cache has no key, and its routes are
 refused by name. Hashing reads every weights file once at startup (seconds per GB).
@@ -22,6 +24,9 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 LOAD_DTYPE = "bf16"    # latent_transfer.pair.load_model loads in bfloat16
 KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
+SKIP_PREFIXES = ("readme", "license", "licence", "notice", "use_policy", ".git")
+SKIP_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".bin", ".pt", ".pth", ".ckpt", ".h5", ".msgpack",
+                 ".onnx", ".gguf")
 
 
 def cache_root(env):
@@ -84,37 +89,65 @@ def quantisation_of(config):
     return method if isinstance(method, str) and NAME.fullmatch(method) else LOAD_DTYPE
 
 
+def _split(names):
+    """(weights, other inputs) among a snapshot's top-level files.
+
+    weights  every *.safetensors file, or the pytorch_model*.bin files of a model without
+             any, plus their *.index.json shard indexes
+    other    every other file the loader may read: tokenizer files, config.json,
+             generation_config.json, chat templates, ... (documentation, licences, images
+             and weights in formats the loader skips are left out)
+    """
+    weights = [name for name in names if name.endswith(".safetensors")]
+    if not weights:   # a model shipped only as .bin is still keyed by the files it loads
+        weights = [name for name in names if name.startswith("pytorch_model") and name.endswith(".bin")]
+    weights += [name for name in names if name.endswith(".index.json")]
+    other = [name for name in names if name not in weights and not name.lower().startswith(SKIP_PREFIXES)
+             and not name.lower().endswith(SKIP_SUFFIXES)]
+    return sorted(weights), sorted(other)
+
+
 def describe(model, env, kv_dtype=KV_DTYPE):
-    """The build fields of a cached model (as in a manifest's builds), or None."""
+    """The build fields of a cached model (as in a manifest's builds) plus "snapshot", the
+    folder they were hashed from, or None. A file that vanishes or cannot be read while it is
+    hashed makes the model unusable here; it never stops the runtime."""
     found = snapshot(model, env)
     if found is None:
         return None
     revision, files = found
-    names = sorted(name for name in os.listdir(files) if os.path.isfile(os.path.join(files, name)))
-    weights = [name for name in names if name.endswith(".safetensors")]
-    if not weights:   # a model shipped only as .bin is still keyed by the files it loads
-        weights = [name for name in names if name.startswith("pytorch_model") and name.endswith(".bin")]
-    tokenizer = [name for name in names if name in TOKENIZER_FILES]
-    if not weights or not tokenizer or not all(FILE.fullmatch(name) for name in weights + tokenizer):
-        return None
     try:
+        names = sorted(name for name in os.listdir(files) if os.path.isfile(os.path.join(files, name)))
+        weights, other = _split(names)
+        if not weights or not any(name in TOKENIZER_FILES for name in other):
+            return None
+        if not all(FILE.fullmatch(name) for name in weights + other):
+            return None
         config = _config(files)
-    except (OSError, ValueError, UnicodeDecodeError):
+        return {"model": model, "revision": revision,
+                "weights": {name: file_sha256(os.path.join(files, name)) for name in weights},
+                "quantisation": quantisation_of(config), "kvDtype": kv_dtype,
+                "tokenizer": {name: file_sha256(os.path.join(files, name)) for name in other},
+                "shape": shape_of(config), "snapshot": files}
+    except (OSError, ValueError, UnicodeDecodeError, LibraryError):
         return None
-    return {"model": model, "revision": revision,
-            "weights": {name: file_sha256(os.path.join(files, name)) for name in weights},
-            "quantisation": quantisation_of(config), "kvDtype": kv_dtype,
-            "tokenizer": {name: file_sha256(os.path.join(files, name)) for name in tokenizer},
-            "shape": shape_of(config)}
 
 
-def key_of(model, env, kv_dtype=KV_DTYPE):
-    """The build key of a cached model, or None when it is not cached or not a usable build."""
+def pin_of(model, env, kv_dtype=KV_DTYPE):
+    """{"key", "revision", "snapshot"} of a cached model, or None when it is not cached or not a
+    usable build. A runner must load the model from `snapshot` (a local folder), never by its
+    id, so the files that run are the files that were hashed even if refs/main moves later."""
     fields = describe(model, env, kv_dtype)
     if fields is None:
         return None
     try:
-        return build_key(fields["model"], fields["revision"], fields["weights"], fields["quantisation"],
-                         fields["kvDtype"], fields["tokenizer"], fields["shape"])
+        key = build_key(fields["model"], fields["revision"], fields["weights"], fields["quantisation"],
+                        fields["kvDtype"], fields["tokenizer"], fields["shape"])
     except LibraryError:
         return None
+    return {"key": key, "revision": fields["revision"], "snapshot": fields["snapshot"]}
+
+
+def key_of(model, env, kv_dtype=KV_DTYPE):
+    """The build key of a cached model, or None when it is not cached or not a usable build."""
+    pin = pin_of(model, env, kv_dtype)
+    return pin and pin["key"]

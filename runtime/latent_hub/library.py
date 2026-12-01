@@ -167,7 +167,7 @@ class Library:
             _digest("hub.pivot", pivot)
             if pivot not in builds:
                 raise LibraryError("hub.pivot is not one of the builds.")
-        self._parts, files = {}, set()
+        self._parts, files, digests = {}, set(), set()
         if not isinstance(manifest["parts"], list):
             raise LibraryError("parts must be a list.")
         for part in manifest["parts"]:
@@ -179,6 +179,10 @@ class Library:
             # File names are compared without case: Windows and macOS folders fold it.
             if (part["role"], part["build"]) in self._parts or part["file"].lower() in files:
                 raise LibraryError("Two parts share a role and build, or a file name.")
+            # One file is one part: its header names one role and build (T1d review, round 2).
+            if part["sha256"] in digests:
+                raise LibraryError("Two parts share a SHA-256; each part is its own file.")
+            digests.add(part["sha256"])
             self._parts[(part["role"], part["build"])] = part
             files.add(part["file"].lower())
         self._routes = {}

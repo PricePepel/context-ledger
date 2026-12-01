@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from latent_hub import buildkey
 from latent_hub.library import build_key
@@ -23,9 +24,11 @@ class BuildKeys(unittest.TestCase):
         return buildkey.key_of(MODEL_A, self.env)
 
     def test_the_key_is_build_key_of_the_cached_files(self):
-        make_model(self.cache, MODEL_A, weights=b"W", tokenizer=b"T")
+        files = make_model(self.cache, MODEL_A, weights=b"W", tokenizer=b"T")
+        with open(os.path.join(files, "config.json"), "rb") as handle:
+            config = handle.read()
         expected = build_key(MODEL_A, "a" * 40, {"model.safetensors": sha(b"W")}, "bf16", "bf16",
-                             {"tokenizer.json": sha(b"T")}, [4, 2, 8])
+                             {"config.json": sha(config), "tokenizer.json": sha(b"T")}, [4, 2, 8])
         self.assertEqual(buildkey.key_of(MODEL_A, self.env), expected)
 
     def test_each_input_changes_the_key(self):
@@ -40,6 +43,49 @@ class BuildKeys(unittest.TestCase):
             with self.subTest(label):
                 self.assertIsNotNone(key)
                 self.assertNotEqual(key, base)
+
+    def test_every_file_the_loader_reads_is_part_of_the_key(self):
+        files = make_model(self.cache, MODEL_A)
+        base = buildkey.key_of(MODEL_A, self.env)
+        for name in ("model.safetensors.index.json", "generation_config.json", "chat_template.jinja",
+                     "special_tokens_map.json"):
+            with self.subTest(name):
+                path = os.path.join(files, name)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("{}")
+                changed = buildkey.key_of(MODEL_A, self.env)
+                self.assertNotEqual(changed, base)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write('{"x": 1}')
+                self.assertNotEqual(buildkey.key_of(MODEL_A, self.env), changed)
+                os.remove(path)
+        for name in ("README.md", "LICENSE", ".gitattributes", "pytorch_model.bin"):
+            with self.subTest(name):
+                path = os.path.join(files, name)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("text")
+                self.assertEqual(buildkey.key_of(MODEL_A, self.env), base, f"{name} is not loaded")
+                os.remove(path)
+
+    def test_the_pin_names_the_snapshot_that_was_hashed(self):
+        make_model(self.cache, MODEL_A)
+        pin = buildkey.pin_of(MODEL_A, self.env)
+        self.assertEqual(pin["revision"], "a" * 40)
+        self.assertEqual(os.path.basename(pin["snapshot"]), "a" * 40)
+        make_model(self.cache, MODEL_A, revision="f" * 40, weights=b"newer")   # refs/main moves on
+        self.assertTrue(os.path.isdir(pin["snapshot"]), "the hashed snapshot is still where the pin says")
+        self.assertNotEqual(buildkey.pin_of(MODEL_A, self.env)["key"], pin["key"])
+
+    def test_a_file_that_cannot_be_read_while_hashing_gives_no_key(self):
+        make_model(self.cache, MODEL_A)
+
+        def vanished(path):
+            raise FileNotFoundError(path)
+
+        with mock.patch.object(buildkey, "file_sha256", vanished):
+            self.assertIsNone(buildkey.key_of(MODEL_A, self.env))
+        with mock.patch.object(buildkey.os, "listdir", vanished):
+            self.assertIsNone(buildkey.key_of(MODEL_A, self.env))
 
     def test_the_cache_type_is_part_of_the_key(self):
         make_model(self.cache, MODEL_A)

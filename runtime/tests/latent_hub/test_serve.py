@@ -15,7 +15,7 @@ from tests.latent_hub.fixtures import (HUB, MODEL_A, MODEL_B, MODEL_C, cache_env
                                        part_bytes, sha)
 
 
-def fake_runner(route, parts):
+def fake_runner(route, parts, pins=None):
     def run(body):
         return {"mode": "transfer", "answer": "green", "answerVerified": False,
                 "receipt": {"senderTokens": 5, "hub": "spoofed", "encoderSha256": "0" * 64}}

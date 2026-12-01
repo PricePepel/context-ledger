@@ -23,8 +23,16 @@ from .store import check_folder, https_open, local_name, part_url, pull_part
 DEFAULT_FOLDER = os.path.join("~", ".context-ledger", "mappers")
 
 
+class Parser(argparse.ArgumentParser):
+    """argparse, with its own messages (which echo the arguments) escaped like all other output."""
+
+    def _print_message(self, message, file=None):
+        if message:
+            super()._print_message("\n".join(visible(line) for line in message.split("\n")), file)
+
+
 def parser():
-    parse = argparse.ArgumentParser(prog="python -m latent_hub pull", allow_abbrev=False,
+    parse = Parser(prog="python -m latent_hub pull", allow_abbrev=False,
                                     description="Download the mapper parts for the named models.")
     parse.add_argument("--model", action="append", required=True, metavar="ORG/NAME",
                        help="a model the runtime loads; repeat for each (its files must be in the local cache)")

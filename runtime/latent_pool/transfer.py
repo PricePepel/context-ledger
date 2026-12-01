@@ -109,5 +109,9 @@ def register_from_env(registry, root, env):
     device = env.get("LATENT_MAPPER_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
     pair = TransferPair(sender, receiver, device=device, checkpoint=checkpoint)
     service = TransferService(root, pair)
-    registry.register(sender, receiver, service, name=f"{sender} -> {receiver} ({pair.checkpoint_id})")
+    try:
+        registry.register(sender, receiver, service, name=f"{sender} -> {receiver} ({pair.checkpoint_id})",
+                          exclusive=True)
+    except ValueError:
+        raise SystemExit("LATENT_MAPPER and LATENT_HUB both decide this model pair; set only one of them for it.") from None
     return service

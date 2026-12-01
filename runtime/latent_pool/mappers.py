@@ -34,16 +34,23 @@ class MapperRegistry:
         self._refused = {}
         self._lock = threading.Lock()
 
-    def register(self, sender_model, receiver_model, mapper, name=None):
-        """mapper is a callable taking the transfer request body and returning a dict."""
+    def register(self, sender_model, receiver_model, mapper, name=None, exclusive=False):
+        """mapper is a callable taking the transfer request body and returning a dict. With
+        exclusive, a pair that already has a mapper or a refusal raises ValueError instead of
+        being replaced, so two sources (LATENT_HUB, LATENT_MAPPER) never silently override."""
         key = (model_hash(sender_model), model_hash(receiver_model))
         with self._lock:
+            if exclusive and (key in self._pairs or key in self._refused):
+                raise ValueError(f"{sender_model} -> {receiver_model} is already decided by another mapper source.")
             self._pairs[key] = {"mapper": mapper, "name": name or f"{sender_model} -> {receiver_model}"}
 
     def refuse(self, sender_model, receiver_model, message):
-        """Keep why a pair is not served; transfer answers 501 with this message."""
+        """Keep why a pair is not served; transfer answers 501 with this message. A pair that
+        already has a mapper raises ValueError: a refusal never hides behind another source."""
         key = (model_hash(sender_model), model_hash(receiver_model))
         with self._lock:
+            if key in self._pairs:
+                raise ValueError(f"{sender_model} -> {receiver_model} is already decided by another mapper source.")
             self._refused[key] = {"sender": sender_model, "receiver": receiver_model, "reason": message}
 
     def listing(self):
