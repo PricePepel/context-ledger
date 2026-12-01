@@ -21,6 +21,20 @@ Each move is pure: no logic changes, the old file imports the moved code and re-
 
 Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
 
+## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
+
+Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.
+
+- **Result:** the one finished run failed the gate. Qwen2.5-3B was trained with a thought adapter and a reader LoRA (on only while the Solver reads) on synthetic three-fact questions, the team sealed so the facts could reach the Solver only through each thinking agent's latent steps and turn-closing tokens. On 300 held-out questions the trained thoughts and random thoughts read by the same reader each scored 2 of 300 (p = 1). The Solver learned the answer's form. Its numbers matched the facts no more often with trained thoughts than with random ones (65 of 900 operands against 75 of 831). The run detected no advantage for trained thoughts; whether any fact got through in part is not measured.
+- **Run 2** (the LoRA in the thinking agents too, lr 5e-4, test seed 1) was stopped by Ruslan mid-training. It has no result. Restart only on his word; the commands are in the eval log.
+- **Code:** `runtime/latent_team/split_facts.py` (generator with disjoint train and test vocabularies, the text-notes hand-off, `train`, `eval` and `combine` with the gate); `lora.py` gains `lora_switched`; `team.py` gains `reader_lora`, `_writing()` and split arguments on `latent_loss`, all additive (W1's hooks are untouched). Tests in `runtime/tests/test_split_facts.py`.
+- **Not for shipping:** W1 flags a loaded thought adapter as a configuration fault, so a trained team would need a design decision from Ruslan.
+- **Next owner:**
+  - C16 stays blocked on a hand-off that carries facts. Until one does, its choice is between one agent and a vote.
+  - Before any rerun, consider hiding the turn-closing tokens (Codex round 1, high: a channel open to every arm) and a fixed-norm random control.
+  - The text-notes baseline at 8 tokens was weak (8 of 300). It needs a longer budget or a stricter note prompt before it can serve as a ceiling.
+- Machine note: a GPU run started from a session dies with that session. Start long runs inside WSL with `setsid nohup` so they survive, and have the script release the lock on exit.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
