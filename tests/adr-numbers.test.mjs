@@ -43,8 +43,8 @@ test('H24: no ADR number in docs/architecture.md is defined twice', () => {
 
 test('H24: every bold ADR list item is a definition or a known discussion item', () => {
   assert.deepEqual(unreadItems(architecture), []);
-  assert.deepEqual(unreadItems('- **ADR-23. A new decision.** Text.'), ['- **ADR-23. A new decision.** Text.']);
-  assert.deepEqual(unreadItems('- **ADR-23 (X), a new decision.** Text.'), ['- **ADR-23 (X), a new decision.** Text.']);
+  assert.deepEqual(unreadItems('- **ADR-99. A new decision.** Text.'), ['- **ADR-99. A new decision.** Text.']);
+  assert.deepEqual(unreadItems('- **ADR-99 (X), a new decision.** Text.'), ['- **ADR-99 (X), a new decision.** Text.']);
 });
 
 test('H24: the renumbered decisions keep their place', () => {
