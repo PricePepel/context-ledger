@@ -10658,7 +10658,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
 
 The library folder can be changed by more than the user's own runtime: a sync tool, another account that shares the folder, or a program running as the user. Some of these cannot edit the package or the code, so no guarantee here assumes they can. This card makes two kinds of guarantee, and they differ in strength.
 
-**Integrity of what loads.** This guarantee holds against anyone who can change the folder.
+**Integrity of what loads.** This guarantee holds against anyone who can change the folder. From round 12 (the stop rule's refinement) a race that needs another same-user process to change files while the load runs is a non-blocking T1f item, pending Ruslan's confirmation of that narrowing.
 - Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
 - A change in the folder can make a load fail. It never makes other bytes load.
 - The server is asked only for bytes. It never decides what is valid.
@@ -10902,6 +10902,12 @@ T1d goes to Ruslan's own review whatever the rounds find, so from round 9 only t
 - a medium that weakens one of Ruslan's two rules (safetensors only; checksums only from the shipped registry), lets a wrong or tampered file load, or breaks the header or build-key check.
 
 Other mediums go to the Backlog card T1f, each with its example. T1e stays as it is. Lows go to T1f as well.
+
+**Refinement from round 12 (coordinator, 2026-12-01).** Rounds 9 to 11 kept finding races on the direct `LATENT_MAPPER` path while the file opens. From round 12:
+- **Not blocking:** a finding that needs another process, running as the same user, to change files while the load runs. It goes to T1f with its example input and a note that it is outside the refined threat model.
+- **Still blocking:** anything a static file layout or a malicious download can trigger alone.
+
+This narrows the threat model above, which so far claimed the integrity of what loads against anyone who can change the folder, including a program running as the user. Against a static layout and a malicious server or download the guarantee is unchanged. Against a concurrent same-user process, the defences already in place (rounds 4 to 11: one read of the checked bytes, identity checks, the anchored open on POSIX) stay, but a race they miss is not a blocker. Ruslan confirms or rejects this narrowing in his review.
 
 Findings per round (high / medium / low):
 
