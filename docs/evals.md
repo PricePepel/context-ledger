@@ -10247,6 +10247,12 @@ Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2
 - FYI: the moved comment "Read one session straight from the ledger database…" reads a little oddly above `openCurrentStore`.
 - Repeated findings: none.
 
+#### CI fix after round 1 (2026-12-01)
+
+CI failed one existing test on all three systems: `P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper` (`tests/readonly-store.test.mjs`). It reads the source of `src/cli.mjs` to check how the CLI opens the ledger, and `openCurrentStore` now lives in `src/cli/common.mjs`. So the eval's "every existing test keeps working without edits" did not hold for this source-reading test.
+
+The test now reads `src/cli.mjs` together with every module under `src/cli/`. What it asserts is unchanged: one read-only open in `openCurrentStore`, which signing and verifying use, and no `new DatabaseSync(` anywhere. It also covers H20c's `src/cli/commands/` and later CLI splits. The local suite run that was going at the time had not yet reached this test, because Windows ran out of processes when four suites ran at once; the runs are now one at a time.
+
 ## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
 
 Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand`, `relayServeCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the four commands and calls them as before.
