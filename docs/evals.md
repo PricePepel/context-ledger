@@ -10568,11 +10568,20 @@ What H20 left (from the H20 session, checked on main): one line, `src/store.mjs`
 Change: `tests/import-file.test.mjs` imports `maxMessageBytes` from `src/store/transcript.mjs`; the re-export and its comment leave `src/store.mjs`; H20a's export test now pins store.mjs's exports without the two limits.
 
 Clarifications:
-- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: nine have the import, all through the same unchanged line 8 of `tests/import-file.test.mjs` that main has, so merging main takes the new import without a conflict. The exception is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line; its session is told, and the fix there is the same one-line import. Recommended default taken: remove now rather than wait, as the coordinator offered.
-- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, importing those names from store.mjs is a SyntaxError at load, which every test run catches; a new test also scans `src/`, `tests/` and `scripts/` for such an import. A general rule belongs with the next re-export, if H20 leaves one.
+- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: eight of the nine have the import. Seven carry the same unchanged line 8 of `tests/import-file.test.mjs` that main has and touch neither test file, so merging main takes the new import without a conflict. The eighth is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line (its fix is the same import with `../../src/`), and also moved `tests/store-transcript-split.test.mjs` to `tests/store/`; the scan test finds the repository root from `package.json`, so it works there unchanged. Its session is told. Recommended default taken: remove now rather than wait, as the coordinator offered.
+- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, a static import of those names from store.mjs is a SyntaxError at load, which every test run catches. A dynamic `const { maxMessageBytes } = await import('./store.mjs')` would instead give `undefined`, so a new test scans `src/`, `tests/` and `scripts/` for both forms. A general rule belongs with the next re-export, if H20 leaves one.
 - Q: Floorplan or other docs? → A: None mention these names (checked with grep).
 
 Acceptance (synthetic data only):
 - E1. `src/store.mjs` exports exactly ConflictError, InputError, isProjectSlug, isProvider, openStore and projectSlugRule; the limits are still 64 MiB in `src/store/transcript.mjs`.
-- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs.
+- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs, statically or by destructuring a dynamic import; the scan finds each form in examples, and passes on imports from `store/transcript.mjs` and on other names from store.mjs.
 - E3. `tests/import-file.test.mjs` passes with the new import, and every other test passes.
+
+### H21 review, round 1 (2026-12-01): Claude Fable 5.2, read-only, on 99379ad
+
+Codex was at its usage limit until 06:32, so round 1 ran on a read-only Fable 5.2 reviewer, a different model from the one that wrote H21. One medium, three low, no high. It confirmed that `src/store.mjs` line 21 was the only re-export H20 left in `src/`, that `tests/import-file.test.mjs` was its only importer on main, and E1 and E2.
+
+- *(medium, fixed)* H19 also moves `tests/store-transcript-split.test.mjs` into `tests/store/`, where the scan's `new URL('../')` would point at `tests/` and fail with ENOENT. The scan now finds the repository root by walking up to `package.json`; run from a copy in a subfolder, it found the root.
+- *(low, fixed)* Eight of the nine open branches have the import, not nine.
+- *(low, fixed)* A dynamic `await import('./store.mjs')` destructuring the limits would give `undefined` silently; the scan now looks for that form too, with positive and negative examples. The test file leaves itself out of its own scan, since it holds the examples.
+- *(low, fixed)* `readdirSync` is imported statically.

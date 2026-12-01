@@ -10,7 +10,7 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 
 ## Current checkpoint — H21 re-exports removed (2026-12-01)
 
-Branch `claude/h21-remove-reexports`. The one re-export H20 left, `maxLineBytes` and `maxMessageBytes` in `src/store.mjs`, is gone; import them from `src/store/transcript.mjs`. A branch that still imports them from store.mjs fails at load. H19 moved `tests/import-file.test.mjs` to `tests/store/`; when it merges main, its line 8 takes the new import.
+Branch `claude/h21-remove-reexports`. The one re-export H20 left, `maxLineBytes` and `maxMessageBytes` in `src/store.mjs`, is gone; import them from `src/store/transcript.mjs`. A branch that still imports them from store.mjs fails at load. H19 moved `tests/import-file.test.mjs` to `tests/store/`; when it merges main, its line 8 needs the new import with `../../src/store/transcript.mjs`. The scan in `tests/store-transcript-split.test.mjs` finds the repository root from `package.json`, so it works after H19 moves it.
 
 ## Current checkpoint — H22 runtime tests by package (2026-11-30)
 

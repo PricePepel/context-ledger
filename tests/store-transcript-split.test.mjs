@@ -3,8 +3,10 @@
 // the transcript limits that H20a left in store.mjs is gone; they are imported from
 // store/transcript.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as store from '../src/store.mjs';
 import * as transcript from '../src/store/transcript.mjs';
 
@@ -18,16 +20,51 @@ test('H21: store.mjs exports what it did before H20a, without the transcript lim
   assert.equal(transcript.maxLineBytes, 64 * 1024 * 1024);
 });
 
-test('H21: nothing under src/, tests/ or scripts/ imports the transcript limits from store.mjs', async () => {
-  const { readdirSync } = await import('node:fs');
-  const root = new URL('../', import.meta.url);
-  const importsFromStore = /\bimport\s*\{[^}]*\b(?:maxLineBytes|maxMessageBytes)\b[^}]*\}\s*from\s*['"][./]*(?:src\/)?store\.mjs['"]/u;
+// The repository root is the nearest folder above this file that holds package.json, so the
+// scan works wherever H19 moves this file (H21 round 1).
+function repoRoot() {
+  let folder = new URL('./', import.meta.url);
+  while (!existsSync(new URL('package.json', folder))) {
+    const parent = new URL('../', folder);
+    if (parent.href === folder.href) throw new Error('no package.json above this test');
+    folder = parent;
+  }
+  return folder;
+}
+
+// A static named import of the limits from store.mjs, or a destructuring of them from a
+// dynamic import of store.mjs (which would give undefined rather than fail at load).
+const storePath = String.raw`['"][./]*(?:src\/)?store\.mjs['"]`;
+const importsFromStore = [
+  new RegExp(String.raw`\bimport\s*\{[^}]*\b(?:maxLineBytes|maxMessageBytes)\b[^}]*\}\s*from\s*${storePath}`, 'u'),
+  new RegExp(String.raw`\{[^}]*\b(?:maxLineBytes|maxMessageBytes)\b[^}]*\}\s*=\s*await\s+import\(\s*${storePath}\s*\)`, 'u'),
+];
+
+test('H21: the scan finds static and dynamic imports of the limits from store.mjs', () => {
+  for (const code of [
+    "import { maxMessageBytes, openStore } from '../src/store.mjs';",
+    "import {\n  maxLineBytes as limit,\n} from '../../src/store.mjs';",
+    "import { maxMessageBytes } from './store.mjs';",
+    "const { maxMessageBytes } = await import('./store.mjs');",
+  ]) {
+    assert.ok(importsFromStore.some(pattern => pattern.test(code)), code);
+  }
+  for (const code of ["import { maxMessageBytes } from '../src/store/transcript.mjs';", "import { openStore } from '../src/store.mjs';", "const { openStore } = await import('./store.mjs');"]) {
+    assert.ok(!importsFromStore.some(pattern => pattern.test(code)), code);
+  }
+});
+
+test('H21: nothing under src/, tests/ or scripts/ imports the transcript limits from store.mjs', () => {
+  const root = repoRoot();
+  // This file holds example imports for the test above, so it is left out of the scan.
+  const self = realpathSync(fileURLToPath(import.meta.url));
   const found = [];
   for (const folder of ['src', 'tests', 'scripts']) {
     for (const entry of readdirSync(new URL(`${folder}/`, root), { recursive: true, withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
-      const path = `${entry.parentPath ?? entry.path}/${entry.name}`;
-      if (importsFromStore.test(readFileSync(path, 'utf8'))) found.push(path);
+      const path = realpathSync(join(entry.parentPath ?? entry.path, entry.name));
+      if (path === self) continue;
+      if (importsFromStore.some(pattern => pattern.test(readFileSync(path, 'utf8')))) found.push(path);
     }
   }
   assert.deepEqual(found, []);
