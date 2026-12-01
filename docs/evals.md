@@ -10002,3 +10002,23 @@ This card does not touch security, export or signing, so no human review is requ
 - `npx playwright test`: 74 passed, 1 skipped.
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
+
+Card D4b. The D4 scorer (`demo/roaster.mjs`) reads a generated page as text. D4's Codex review round 12 left three findings open under the stop rule (see "Stop rule" in the D4 section): four synthetic pages the scorer misreads. None occurs in the 25 saved sites. Rounds 3 to 11 found more of the same kind and fixed them all in D4.
+
+### D4b: what is tested and the expected result
+
+Each case is a synthetic page, made up for this eval. Tests are in `tests/roaster-d4b.test.mjs`. Each is written to fail on `main` and pass after the fix.
+
+1. **A bracketed fee.** "Bean Club: $5 (one-time signup fee), then $18 per month." meets "Bean Club, $18 a month". On `main` it fails: the bracket keeps "one-time" from being read as the $5's own words, so the words land on the $18. Still failing after the fix: "$18 (one-time signup fee)", where the bracket follows the $18 itself.
+2. **A dash that starts a note.** "We close at 3pm — last orders at 2:45." meets "Closes at 15:00". On `main` it fails: any dash after the time reads as the start of a range. After the fix, only a dash followed by another time counts as a range. "3pm – 9pm" is still a range, so 3pm there is not a closing time.
+3. **Another day's closure before Tuesday's hours.** "Closed Monday, Tuesday 7am–3pm." does not meet "Closed on Tuesdays". On `main` it passes. After the fix, a Tuesday followed by its own times is an opening day. "Closed Monday, Tuesday" with no times after it still counts: it lists both days as closed.
+4. **"Tuesday, closed."** meets "Closed on Tuesdays". On `main` it fails, because a comma between the day and "closed" was always rejected. That rule exists for "Tuesday 7am–3pm, closed Monday". After the fix, a comma is rejected only when other words or times stand between the day and "closed". Day names and "and" do not count as other words, so "Tuesday and Wednesday, closed." counts. "Tuesday 7am–3pm, closed Monday" still does not count.
+5. **Saved sites.** All 25 saved sites (the 23 in the D4 round tables and the 2 single-run checks, kept outside Git) rescore with the same requirement counts, misses, stale items, ruled-out items and mentions as before the change. Only these aggregate results are committed, no page text.
+6. **Size.** `demo/roaster.mjs` was 458 lines, over the 400-line budget that H18 is adding. Its page-reading half moves, unchanged, to `demo/page-text.mjs`, and `roaster.mjs` re-exports what it used to export. The 25 sites rescore byte-identical after the move alone.
+
+Clarifications:
+- Q: Should D4b build the lasting fix the card mentions, scoring the rendered page in a headless browser? → A: No (recommended; owner away). It needs Playwright at run time inside the demo, which is a new runtime dependency and needs an ADR. The cases here are fixed in the text heuristics, the same way as in rounds 3 to 11. The rendered-page scorer stays a separate idea for the board.
+- Q: Do findings from D4b's own review follow the D4 stop rule? → A: No (recommended). This card is about edge cases, so every high or medium finding on the changed code is fixed with a regression test, per AGENTS.md section 4.
+- Q: Should "Closed Monday, Tuesday" (no times) count as a Tuesday closure? → A: Yes (recommended). Read as a list, it closes both days.
