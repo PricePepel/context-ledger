@@ -10040,3 +10040,31 @@ Clarifications (owner away; the recommended answer taken under the standing inst
 - Q: One graph per card, or graphs of up to 100 cards? → A: Up to 100 cards per graph, open and done apart. `context_for` with a question already narrows to one card.
 - Q: Run automatically when the ledger starts, or when the docs change? → A: No. Imports stay explicit (AGENTS.md section 6): a person runs the command.
 - Q: Section nodes too? → A: No. Sections are cited as digest messages, so a card's briefing points at them, and the 100-node bound stays for cards.
+
+### Results (2026-11-30)
+
+`node --test tests/project-ledger.test.mjs`: 10 of 10 pass. The last test starts a real ledger, runs the command, and reads the graphs back through the stdio MCP adapter with `graph_list`, `context_for` (whole and with a question), `graph_read` and `session_read`.
+
+This repository's docs, dry run: 108 cards make two graphs, `docs-open` with 22 nodes and `docs-done` with 86. The digest has 339 messages (about 187 KB). Four doc files become artifacts. A test publishes these packets into an in-memory store, which accepts them.
+
+Local checks:
+- `node scripts/check.mjs`: no findings.
+- `npm run -s test:graph`: 9 of 9.
+- Full Node suite (`node --test tests/*.test.mjs`), on a machine shared with a dozen other sessions:
+  - `tests/handoff-bench.test.mjs` failed twice (a temporary spend file was missing).
+  - `tests/npx-entry.test.mjs` failed once ("No reply 1 within 60 s").
+  - K2 touches neither file nor the code they test. CI's result is the one to read.
+- Playwright and the Python runtime checks were not run: K2 changes no browser, server or runtime code.
+
+**Review.** Codex could not review: its usage limit was reached on 2026-11-30, until 2026-12-01 00:21. Under AGENTS.md section 4 step 4 (a different agent or model), a fresh Claude Sonnet reviewer did instead. It was given the eval, the diff and the walkthrough, and the code was written by Claude Opus.
+
+- **Round 1** (commit d14e312 plus the handoff note): no high, one medium, one low. Fixed in 3dfdaf2, with the test "K2 review round 1".
+  - Medium: the fallback node ID `card-<line>` repeated for cards at the same line of two board files (`docs/delivery-board/*.md`). It also equalled a real ID such as `Card-3`. A repeated ID makes the ledger refuse the packet after the session is stored. Now real IDs are taken first, a per-card board file adds its stem, and a taken ID gets `-2`, `-3` and so on.
+  - Low: an empty owner or state cell left a gap in the label (", owner"). Empty cells are now left out.
+- **Round 2** (3dfdaf2): no high or medium; three low. Fixed in d895346, with the tests "K2 review round 2".
+  - No test covered the citation order or the empty edges.
+  - No spawned test covered exit status 2.
+  - The eval did not say that an ID over 64 characters falls back.
+- **Round 3** (d895346, the final code): no high or medium. One low: no test for the 64-character clause. It is on Backlog card K2b.
+
+Not repeats: no earlier review in this file reported generated graph IDs colliding.
