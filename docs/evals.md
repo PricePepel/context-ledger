@@ -10927,6 +10927,7 @@ Findings per round (high / medium / low):
 | 12 | Codex | fd0427e | 0 | 3 (all static, block, fixed) | 2 (1 to T1f) |
 | 13 | Codex | e077bc1 | 0 | 3 (all static, block, fixed) | 1 (fixed) |
 | 14 | Codex | 2674532 | 0 | 4 (3 block, fixed; 1 to T1f) | 4 (1 to T1f) |
+| 15 | Codex | 3dea8ff | 0 | 1 (to T1e; Ruslan to confirm) | 4 (to T1f) |
 
 ### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
 
@@ -10991,6 +10992,16 @@ Verdict: request changes. There were 4 medium and 4 low findings and no high one
 6. *(low)* The round-13 `vocab_file` case passed against the parent, because the fixture had no `vocab.json`. The new test adds it and checks the baseline keeps its key first.
 7. *(low)* A refusal for a bad or missing part named the library and the part file but not the two models. It now names `sender -> receiver`. Test.
 8. *(low)* A staging file whose identity cannot be checked is left behind without telling the user what to remove. To T1f.
+
+### T1d review, round 15 (2026-12-01, Codex, read-only, of 3dea8ff; the last round, on the final code)
+
+Verdict: request changes, for 1 medium; 4 low findings; no high one. Codex checked every round-14 fix against its parent, found no way for a malicious download alone to choose the expected digest or reach `torch.load`, and agreed with the refined threat model. CI on 3dea8ff is green for the runtime on Ubuntu and Windows. No code changed after this round; the edits after it only record the outcome and the follow-up cards.
+
+1. *(medium; static snapshot; breaks the build-key guarantee; moved to T1e, not fixed here)* A checkpoint that omits a learned parameter (for example `k_proj.weight`) gets a stable key, but transformers initialises the missing parameter at load time, so two loads under one key can give different caches. No key computed from file bytes can see this: it shows only when the model is loaded, in transformers' `missing_keys`. T1d loads no model and serves no route (a verified route answers 501 until T1b's runner exists), so nothing can run under such a key in T1d. The requirement is now on T1e: the runner loads with loading information and refuses, before serving, any model with missing or unexpected parameters (tied weights allowed), with a test on a tiny incomplete checkpoint. **This is a judgement call for Ruslan's review**: whether the build-key guarantee may rely on the runner's strict load, as recorded here, or must block T1d.
+2. *(low)* E2's hostile-server fixture differs in size, so it stops at the size check before SHA-256. To T1f.
+3. *(low)* With both settings set, a runtime without torch can fail on an optional import before printing the refusal (nothing is opened). To T1f.
+4. *(low)* A second pull prints the same line for a part already present as for a new download. To T1f.
+5. *(low)* On POSIX, `abspath` folds `..` in the library setting before a link is followed, so pull can use another folder than the path traverses to. To T1f.
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 
