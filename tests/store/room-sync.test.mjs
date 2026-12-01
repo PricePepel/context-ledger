@@ -214,11 +214,15 @@ test('R3: schema version 9 starts the choice log from the choices already made',
   a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
   a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'reject' });
   a.store.close();
-  // Back to version 8: the version 9 objects gone, as a file written before R3 has them.
+  // Back to version 8: every version 9 object gone, as a file written before R3 has them.
   const raw = new DatabaseSync(a.path);
-  raw.exec(`DROP TRIGGER room_choices_log_insert; DROP TRIGGER room_choices_log_update; DROP TRIGGER room_choice_log_keep;
-    DROP TRIGGER room_choice_log_keep_rows; DROP TABLE room_choice_log; DROP TABLE synced_room_choices; DROP TABLE synced_review_events;
-    DROP TABLE room_sync_peers; DROP TABLE ledger_origin; PRAGMA user_version = 8;`);
+  const objects = () => raw.prepare("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map(row => `${row.type} ${row.name}`);
+  const atNine = objects();
+  for (const name of ['room_choices_log_insert', 'room_choices_log_update', 'session_excerpts_received', 'sessions_received_gone']) raw.exec(`DROP TRIGGER ${name}`);
+  for (const name of ['room_choice_log', 'synced_room_choices', 'synced_review_events', 'synced_links', 'room_sync_peers', 'room_sync_self',
+    'room_sync_forgotten', 'received_sessions', 'ledger_origin']) raw.exec(`DROP TABLE ${name}`);
+  raw.exec('PRAGMA user_version = 8;');
+  const atEight = objects();
   raw.close();
   const store = openStore(a.path);
   let update;
@@ -231,6 +235,9 @@ test('R3: schema version 9 starts the choice log from the choices already made',
   assert.match(update.origin, /^[a-f0-9]{32}$/u);
   const check = new DatabaseSync(a.path);
   assert.throws(() => check.exec('DELETE FROM room_choice_log'), /append-only/u);
+  assert.ok(atEight.length < atNine.length);
+  assert.deepEqual(check.prepare("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map(row => `${row.type} ${row.name}`), atNine,
+    'the step makes every version 9 object again');
   check.close();
 });
 
@@ -267,6 +274,10 @@ test('R3: room push and pull through files and through a relay', async t => {
   assert.match(fetched.stdout, /Agreed here: 1 of 2 proposals\.\nThe relay says it deleted its sealed copy\./u);
   // The copy is gone: the same code finds nothing.
   assert.match((await run(['room', 'pull', '--from', code], a.env)).stderr, /holds no parcel for this code/u);
+  // A refused pull keeps the relay's copy, so it can be tried again.
+  const again = (await run(['room', 'push', roomId, '--relay', `http://127.0.0.1:${server.address().port}`, '--full'], b.env)).stdout.trim().split('\n').at(-1);
+  assert.match((await run(['room', 'pull', '--from', again], b.env)).stderr, /written by this ledger/u);
+  assert.equal((await run(['room', 'pull', '--from', again], a.env)).code, 0, 'still there after the refusal');
 });
 
 test('R3: room push and pull take one source and one target', () => {

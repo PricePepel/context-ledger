@@ -42,7 +42,7 @@ const inRoom = (nodes, event) => nodes.get(`${event.sessionId}\0${event.party}`)
 export function selfParty(database, roomId, graphs) {
   const stored = database.prepare('SELECT party FROM room_sync_self WHERE room_id = ?').get(roomId)?.party;
   if (stored !== undefined) return stored;
-  const received = graphs.map(graph => database.prepare('SELECT 1 AS yes FROM session_excerpts WHERE session_id = ?').get(graph.packet.sessionId) !== undefined);
+  const received = graphs.map(graph => database.prepare('SELECT 1 AS yes FROM received_sessions WHERE session_id = ?').get(graph.packet.sessionId) !== undefined);
   return received[0] === received[1] ? null : graphs[received[0] ? 1 : 0].packet.party;
 }
 
@@ -283,20 +283,22 @@ export function mountRoomSync(database, readGraph, getRoom) {
           added.reviews += 1;
         }
         statement('INSERT OR IGNORE INTO room_sync_self (room_id, party) VALUES (?, ?)').run(roomId, local.packet.party);
-        // An update that ends before what is held is an old one: its acknowledgement is not
-        // the peer's latest word, and it does not make that peer the one heard from last.
-        const older = kinds.some(kind => update.upTo[kind] < got[kind]);
-        if (!older) {
-          // The peer's latest word on what it holds from this ledger, even when lower: it may
-          // have lost data. No entry means it holds nothing from this ledger.
-          const ack = update.acks.find(entry => entry.origin === own) ?? { choices: 0, reviews: 0 };
-          const latest = statement('SELECT coalesce(max(heard), 0) AS n FROM room_sync_peers WHERE room_id = ?').get(roomId).n;
-          const heard = peer.heard > 0 && peer.heard === latest ? peer.heard : latest + 1;
-          statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews, heard) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (room_id, origin) DO UPDATE SET got_choices = excluded.got_choices, got_reviews = excluded.got_reviews,
-              acked_choices = excluded.acked_choices, acked_reviews = excluded.acked_reviews, heard = excluded.heard`)
-            .run(roomId, origin, update.upTo.choices, update.upTo.reviews, ack.choices, ack.reviews, heard);
-        }
+        // Per kind, what is now held without a gap: the further of what was held and where this
+        // update ends, so an update ahead on one chain and behind on the other still moves the
+        // first (Codex round 7).
+        const held = { choices: Math.max(got.choices, update.upTo.choices), reviews: Math.max(got.reviews, update.upTo.reviews) };
+        // An update behind on a chain and ahead on none is an old one: its acknowledgement is
+        // not the peer's latest word, and it does not make that peer the one heard from last.
+        const older = kinds.some(kind => update.upTo[kind] < got[kind]) && !kinds.some(kind => update.upTo[kind] > got[kind]);
+        // The peer's latest word on what it holds from this ledger, even when lower: it may
+        // have lost data. No entry means it holds nothing from this ledger.
+        const ack = older ? { choices: peer.acked_choices, reviews: peer.acked_reviews } : update.acks.find(entry => entry.origin === own) ?? { choices: 0, reviews: 0 };
+        const latest = statement('SELECT coalesce(max(heard), 0) AS n FROM room_sync_peers WHERE room_id = ?').get(roomId).n;
+        const heard = older || (peer.heard > 0 && peer.heard === latest) ? peer.heard : latest + 1;
+        statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews, heard) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (room_id, origin) DO UPDATE SET got_choices = excluded.got_choices, got_reviews = excluded.got_reviews,
+            acked_choices = excluded.acked_choices, acked_reviews = excluded.acked_reviews, heard = excluded.heard`)
+          .run(roomId, origin, held.choices, held.reviews, ack.choices, ack.reviews, heard);
         // Read before the commit, so a pull that reports success has stored exactly this.
         const room = getRoom(roomId);
         database.exec('COMMIT');

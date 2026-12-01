@@ -28,6 +28,18 @@ export const roomSyncSchema = `
   CREATE TRIGGER IF NOT EXISTS room_choice_log_keep_rows BEFORE DELETE ON room_choice_log BEGIN
     SELECT RAISE(ABORT, 'room_choice_log is append-only');
   END;
+  -- Sessions that came in a parcel, kept when the full transcript later replaces the
+  -- excerpts, so a room still knows which of its graphs was made here (Codex round 7).
+  CREATE TABLE IF NOT EXISTS received_sessions (
+    session_id TEXT PRIMARY KEY
+  ) STRICT;
+  INSERT OR IGNORE INTO received_sessions (session_id) SELECT session_id FROM session_excerpts;
+  CREATE TRIGGER IF NOT EXISTS session_excerpts_received AFTER INSERT ON session_excerpts BEGIN
+    INSERT OR IGNORE INTO received_sessions (session_id) VALUES (NEW.session_id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS sessions_received_gone AFTER DELETE ON sessions BEGIN
+    DELETE FROM received_sessions WHERE session_id = OLD.id;
+  END;
   CREATE TABLE IF NOT EXISTS room_sync_self (
     room_id TEXT PRIMARY KEY REFERENCES rooms(id),
     party TEXT NOT NULL
@@ -41,6 +53,8 @@ export const roomSyncSchema = `
     choice TEXT NOT NULL CHECK (choice IN ('confirm', 'reject')),
     PRIMARY KEY (origin, room_id, seq)
   ) STRICT;
+  -- The latest choice of each origin for each proposal and party, found by index (Codex round 7).
+  CREATE INDEX IF NOT EXISTS synced_room_choices_latest ON synced_room_choices (origin, room_id, proposal_id, party, seq);
   CREATE TABLE IF NOT EXISTS synced_review_events (
     origin TEXT NOT NULL,
     room_id TEXT NOT NULL REFERENCES rooms(id),

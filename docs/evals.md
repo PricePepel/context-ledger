@@ -10885,3 +10885,17 @@ Codex was out of usage again, so this round was a Claude subagent that did not w
 - (low, spec) No results and no review of the final diff were recorded; they follow under "R3 results".
 - Nits: ADR-24 still said "replacing one room" and that the seeded log keeps the order choices were made; both corrected.
 - FYI (no change): while an old and a renewed origin are both kept, a replayed old file can make the old one the peer heard from last; forgetting the old origin, as the docs say, ends that.
+
+### R3 review round 7 (Codex, security focus, commit b37949f)
+
+No high. Four medium and five low; all fixed.
+
+- (medium) My merge of main dropped the H18, H20a–c, H22 and H24 sections of this file. Restored: `docs/evals.md` is main's version plus this section, and the three-dot diff against main now removes no line.
+- (medium) An update ahead on one chain and behind on the other added its entries but moved no cursor. Fixed: each chain keeps the further of what it held and where the update ends, and only an update behind on a chain and ahead on none is treated as old. Test: "an update ahead on one chain and behind on the other still moves the first" (fails with the old rule).
+- (medium) The room view's latest-choice lookup walked the pulled log row by row (16.9 s for 20,000 rows in Codex's check). Fixed: an index on origin, room, proposal, party and position. Test: "the latest pulled choice is found through an index" (query plan).
+- (medium) A full transcript imported before the first pull cleared the excerpt mark, so `--as` could name the other party and a crafted update could speak for this machine's own. Fixed: `received_sessions`, filled by a trigger whenever excerpts arrive, keeps the mark. Test: "a transcript imported before the first pull does not hide which graph was received" (fails when the view reads `session_excerpts` again). A parcel received while the full transcript is already here was never marked; there `--as` is needed, as ADR-24 says.
+- (low) The relay test now also checks that a refused pull keeps the relay copy.
+- (low) The migration test drops every version 9 object, and checks that the step makes them all again.
+- (low) ADR-24 said a forged update is refused; it now says the chain checks continuity only.
+- (low) The end-to-end test calls the store, not the browser route; the HTTP and MCP surfaces stay with R3b.
+- (low) The results on the final commit follow under "R3 results".
