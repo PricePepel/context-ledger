@@ -1,5 +1,5 @@
-"""The library folder on disk: where parts are stored, how they are fetched and read back.
-Standard library. Moved out of library.py in T1d and hardened.
+"""The library folder on disk: where parts are stored and how they are read back. Downloads
+are in download.py. Standard library. Moved out of library.py in T1d and hardened.
 
 The folder is writable by other local programs, so nothing here trusts it:
   - a part is stored under its SHA-256, never under a name from the manifest;
@@ -26,16 +26,10 @@ bytes. A change made in between makes a load fail; it never makes other bytes lo
 """
 import contextlib
 import hashlib
-import http.client
 import os
-import secrets
 import stat
-import tempfile
-import urllib.error
-import urllib.parse
-import urllib.request
 
-from .library import CHUNK, LibraryError, check_part
+from .library import LibraryError, check_part
 
 REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 # Directory-relative calls where the OS has them (POSIX); Windows uses the identity checks.
@@ -124,11 +118,21 @@ def _at(anchor, folder, name):
     return (name, {"dir_fd": anchor}) if anchor is not None else (os.path.join(folder, name), {})
 
 
-def read_verified(folder, part):
+def read_verified(folder, part, expect=None):
     """The bytes of a stored part, after checking the folder, the file and its size and SHA-256
-    against the manifest. A file swapped on disk after the check cannot reach the loader."""
+    against the manifest. A file swapped on disk after the check cannot reach the loader.
+    With `expect` (a folder identity), the folder must still be that folder."""
     check_part(part)
     folder, before = _folder(folder)
+    if expect is not None and _identity(before) != expect:
+        raise LibraryError("The library folder changed while it was used; nothing from it is used.")
+    try:
+        return _read(folder, before, part)
+    except OSError:   # an inspection of an opened file failed
+        raise LibraryError(f"{part['file']} could not be checked; it is not read.") from None
+
+
+def _read(folder, before, part):
     with _anchor(folder, before) as anchor:
         name, where = _at(anchor, folder, local_name(part))
         try:
@@ -193,175 +197,3 @@ def load_part(folder, part, hub_id):
     data = read_verified(folder, part)
     metadata, index = check_bytes(data, part, hub_id)
     return metadata, index, data
-
-
-class HttpsOnly(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to another https address."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(newurl).scheme != "https":
-            raise urllib.error.HTTPError(req.full_url, code, "Redirect away from https refused.", headers, fp)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def https_open(url, timeout):
-    return urllib.request.build_opener(HttpsOnly).open(url, timeout=timeout)
-
-
-def part_url(base_url, part):
-    """The address of a part under an https base, or a refusal."""
-    check_part(part)
-    refusal = ("Mapper files are downloaded over https only, from a well-formed address without a query, "
-               "fragment or credentials.")
-    if not isinstance(base_url, str) or any(c.isspace() or not c.isprintable() for c in base_url):
-        raise LibraryError(refusal)
-    try:
-        split = urllib.parse.urlsplit(base_url)
-        split.port   # raises ValueError for a port out of range or not a number
-    except ValueError:
-        raise LibraryError(refusal) from None
-    if split.scheme != "https" or not split.hostname or split.query or split.fragment or split.username or split.password:
-        raise LibraryError(refusal)
-    return urllib.parse.urlunsplit(("https", split.netloc, split.path.rstrip("/") + "/" + part["file"], "", ""))
-
-
-def _stage(anchor, folder):
-    """(file object, name, lstat) of a new private staging file inside the checked folder:
-    created exclusively, never through a link, relative to the folder's handle where the OS
-    has one (POSIX), else by mkstemp."""
-    if anchor is None:
-        handle, path = tempfile.mkstemp(dir=folder, prefix=".fetch-")
-        name = os.path.basename(path)
-    else:
-        name = ".fetch-" + secrets.token_hex(12)
-        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-        handle = os.open(name, flags, 0o600, dir_fd=anchor)
-    out = os.fdopen(handle, "w+b")
-    return out, name, os.fstat(out.fileno())
-
-
-def _publish(anchor, folder, before, staging, staged, target_name):
-    """Move the checked staging file into place under `target_name`, inside the checked folder,
-    and confirm that what now stands there is the file that was checked."""
-    source, where = _at(anchor, folder, staging)
-    target, _ = _at(anchor, folder, target_name)
-    try:
-        current = os.stat(source, follow_symlinks=False, **where)
-    except OSError:
-        raise LibraryError("The downloaded file was moved before it was kept; it was not kept.") from None
-    if _identity(current) != _identity(staged) or _linked(current):
-        raise LibraryError("The downloaded file was replaced before it was kept; it was not kept.")
-    if anchor is not None:
-        os.replace(source, target, src_dir_fd=anchor, dst_dir_fd=anchor)
-    else:
-        _same_folder(folder, before)
-        os.replace(source, target)
-    _same_folder(folder, before)
-    placed = os.stat(target, follow_symlinks=False, **where)
-    if _identity(placed) != _identity(staged):
-        raise LibraryError("Another file took the downloaded file's place; check the library folder.")
-
-
-def _discard(anchor, folder, staging, staged):
-    """Remove this download's own staging file, and nothing that took its name since."""
-    name, where = _at(anchor, folder, staging)
-    try:
-        info = os.stat(name, follow_symlinks=False, **where)
-    except OSError:
-        return
-    if _identity(info) == _identity(staged):
-        with contextlib.suppress(OSError):
-            os.unlink(name, **where)
-
-
-def _download(part, url, out, opener, timeout):
-    """Stream the part into `out`, checking size and SHA-256 against the manifest as it comes."""
-    digest, size = hashlib.sha256(), 0
-    try:
-        with opener(url, timeout=timeout) as response:
-            while True:
-                chunk = response.read(CHUNK)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > part["bytes"]:
-                    raise LibraryError(f"{part['file']} is larger than the manifest says; the download was stopped.")
-                digest.update(chunk)
-                out.write(chunk)
-    except LibraryError:
-        raise
-    except (http.client.HTTPException, ValueError):   # a broken or truncated response
-        raise LibraryError(f"{part['file']}: the server's response broke off; it was not kept.") from None
-    if size != part["bytes"] or digest.hexdigest() != part["sha256"]:
-        raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256; it was not kept.")
-
-
-def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
-    """Download one part into `folder` and keep it only when it passes every check.
-
-    The bytes go to a private staging file created in the checked folder (relative to its
-    handle on POSIX). Size and SHA-256 are checked against the manifest while downloading;
-    then the staging file is read back through the same handle, hashed again and passed to
-    `validate(bytes)` (pull passes the safetensors and header check). Only a file that passed
-    all of it is moved into place under its SHA-256, and what then stands there is read back
-    by every load check. Only this download's staging file is ever removed: a part already
-    in the folder, valid or not, and a file changed by someone else are left alone. A part
-    already there and correct is not downloaded again; a link or junction where the part
-    belongs is refused, not replaced. Only https is read, and a redirect to anything else is
-    refused. The runtime never calls this on its own. Returns the path.
-    """
-    url = part_url(base_url, part)
-    folder, before = _folder(folder, create=True)
-    target = os.path.join(folder, local_name(part))
-    try:
-        if _linked(os.lstat(target)):
-            raise LibraryError(f"Something that {LINKED} stands where {part['file']} belongs; remove it first.")
-    except FileNotFoundError:
-        pass
-    except OSError:
-        raise LibraryError(f"The library folder cannot be read where {part['file']} belongs.") from None
-    try:
-        existing = read_verified(folder, part)
-    except LibraryError:
-        existing = None   # absent or damaged: fetched below
-    if existing is not None:
-        if validate:
-            validate(existing)   # a listed file that fails is reported and left alone
-        return target
-    try:
-        with _anchor(folder, before) as anchor:
-            out, staging, staged = _stage(anchor, folder)
-            try:
-                with out:
-                    _download(part, url, out, opener, timeout)
-                    out.flush()
-                    out.seek(0)
-                    data = out.read(part["bytes"] + 1)
-                if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
-                    raise LibraryError(f"{part['file']} changed on disk while it was downloaded; it was not kept.")
-                if validate:
-                    validate(data)
-                del data   # the readback below reads the file again; do not hold two copies
-                _publish(anchor, folder, before, staging, staged, local_name(part))
-            finally:
-                _discard(anchor, folder, staging, staged)
-    except urllib.error.URLError:
-        raise   # the server or the network failed: pull reports the download as failed
-    except OSError:
-        raise LibraryError(f"{part['file']} could not be written to the library folder; it was not kept.") from None
-    # What now stands in the folder must pass every load check, or the pull did not succeed.
-    # It is not removed: it is no longer this download's file.
-    try:
-        placed = read_verified(folder, part)
-        if validate:
-            validate(placed)
-    except LibraryError as error:
-        raise LibraryError(f"{part['file']} changed after it was moved into place ({error}); "
-                           "the runtime will not load it. Check the library folder.") from None
-    return target
-
-
-def pull_part(part, base_url, folder, hub_id, opener=https_open, timeout=60):
-    """fetch, keeping the file only when it is a safetensors file for this hub, role and build
-    (checked before it is moved into place). Returns the path."""
-    return fetch(part, base_url, folder, opener, timeout, validate=lambda data: check_bytes(data, part, hub_id))

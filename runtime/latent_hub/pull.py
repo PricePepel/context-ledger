@@ -18,7 +18,8 @@ import sys
 
 from . import buildkey, registry as shipped_registry
 from .library import LibraryError
-from .store import check_folder, https_open, local_name, part_url, pull_part
+from .download import https_open, part_url, pull_part
+from .store import check_folder, local_name
 
 DEFAULT_FOLDER = os.path.join("~", ".context-ledger", "mappers")
 

@@ -10462,7 +10462,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - The loader reads no checksum from a file's own header.
   - Until parts are published, the package ships no manifest. The runtime (with `LATENT_HUB` set) and the pull command both stop with a sentence saying so.
 - **File header** (T1a's Codex finding 12). Each file's safetensors metadata holds exactly `format` (`context-ledger-mapper`), `hub` (the hub id), `role` and `build` (the build key), plus an optional `config`. The loader refuses a file whose values differ from the manifest's part and hub, and a file with other keys.
-- **Hardened library folder** (`latent_hub/store.py`; T1a's Codex finding 2). The file functions move here from `library.py`.
+- **Hardened library folder** (`latent_hub/store.py` for reads, `latent_hub/download.py` for downloads; T1a's Codex finding 2). The file functions move here from `library.py`.
   - The folder is refused when it is a symbolic link, a junction (any reparse point on Windows) or not a folder.
   - A stored part is refused when it is a link or a junction, is not a regular file, or has more than one hard link.
   - A part is also refused when the file opened is not the file `lstat` checked.
@@ -10488,19 +10488,23 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
 
   It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails leaves nothing behind; a part already in the folder is reported and left alone.
 
-### Threat model (added after review round 4)
+### Threat model (added after review round 4, refined after round 5)
 
-These rules guard against three things:
-- a server, or a person in the middle, that serves other bytes (rule 2, and https);
-- a file that runs code when it is loaded (rule 1);
-- a library folder that was redirected beforehand by a link or junction, or changed by accident or by a sync tool.
+The library folder can be changed by more than the user's own runtime: a sync tool, another account that shares the folder, or a program running as the user. Some of these cannot edit the package or the code, so no guarantee here assumes they can. This card makes two kinds of guarantee, and they differ in strength.
 
-A program that runs as the same user and races the runtime or the pull command is outside what this card can stop. Such a program can already rewrite `runtime/latent_hub/manifest.json` and the runtime's own code. The guarantee against it is narrower, and it holds:
-- Every load reads a part once and checks it against the shipped manifest and the format, then uses only those bytes.
-- A change in the folder makes a load fail. It never makes other bytes load.
-- The pull command removes only its own staging file. A part already in the folder, valid or not, and a file changed by someone else are reported and left alone.
-- Where the OS offers directory handles (POSIX), staging, publication, cleanup and reads go through the checked folder's handle.
-- On Windows, the folder's identity is checked again around every step.
+**Integrity of what loads.** This guarantee holds against anyone who can change the folder.
+- Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
+- A change in the folder can make a load fail. It never makes other bytes load.
+- The server is asked only for bytes. It never decides what is valid.
+
+**What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
+- Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists.
+- A part that is already there, valid or not, and any file that appears meanwhile are reported and left alone.
+- The command removes only its own staging file, after checking that it is still that file.
+- On POSIX, staging, publication, the read-back after publication, and cleanup all go through one open handle on the checked folder.
+- On Windows the standard library has no handle-relative calls. The folder's identity is checked again before staging, before publication and before cleanup, and a folder that changed is left untouched.
+- Left open: the moment between such a Windows check and the call that follows it.
+- A pull reports success only if the published part passes every load check in the same folder.
 
 ### What is tested and the expected result
 
@@ -10652,3 +10656,30 @@ Verdict: request changes, with 4 medium and 7 low findings and no high one. Code
 9. *(low)* `NaN` and `Infinity` passed in a part's config. They are now refused. There is a test.
 10. *(low)* The receipt test never kept a non-null decoder digest. It now covers a split route with two different digests and a pivot route with a null one.
 11. *(low)* The eval and the design said a file that fails is deleted. Both now say exactly what happens: a failed download leaves nothing behind, and a part already in the folder is reported and left alone. A test covers a part already in the folder that matches its checksum but fails the header check.
+
+### T1d review, round 5 (2026-12-01, Codex, read-only, of e56d262)
+
+Verdict: request changes. There were 3 medium and 4 low findings and no high one. Codex checked that both of Ruslan's rules hold, that the round-4 tests distinguish their fixes, and that the threat model is reasonable for byte integrity. It found the model too broad about who can change the folder, so the eval's threat model now separates the integrity of what loads (which holds against anyone) from what pull writes and removes (best effort). The download half of `store.py` moved to `latent_hub/download.py`, which keeps both files under H18's 400-line budget. Regression tests are in `runtime/tests/latent_hub/test_review5.py`. Every runtime test passes on Windows and on Linux (WSL).
+
+1. *(medium)* Pull replaced a part that was already in the folder whenever that part failed verification. It also replaced an entry that appeared during the download.
+   - An entry already there is no longer treated as missing. If it fails a check, pull reports it and leaves it alone, and the user removes it to download it again.
+   - Publication can no longer replace anything: it uses a hard link relative to the folder's handle on POSIX, and `rename` on Windows. Both fail if the name exists.
+   - Tests: a part with a wrong digest and one with a hard link, both preserved without contacting the server, and a file that appears during the download, which is kept while the staging file is removed. T1a's test, which expected an automatic replacement, moves to `test_review5.py`. It now expects a refusal, then a download once the file is removed, and `runtime/tests/test_latent_hub.py` stays under its H18 baseline.
+2. *(medium)* The read-back after publication resolved the folder by name again, and Windows staging and cleanup did not check the folder.
+   - The read-back now runs while the folder's handle is still open, and it requires the folder's original identity (`read_verified(..., expect=...)`).
+   - On Windows, staging and cleanup check the folder's identity first, and a folder that changed is left untouched.
+   - Test: the folder is replaced right after publication by a junction (Windows) or a symbolic link (POSIX) to a folder holding an identical valid part. The pull fails.
+3. *(medium)* The build key could miss the checkpoint the loader picks.
+   - Weights are now chosen in transformers' order: safetensors index, `model.safetensors`, `.bin` index, `pytorch_model.bin`. An index must name only top-level shards and never itself.
+   - Every other weights-like file, such as an adapter, is hashed into the key, never skipped.
+   - A snapshot with no known checkpoint has no key.
+   - Tests: `.bin` weights next to an adapter, an index that names itself, and an unknown layout.
+4. *(low)* A failed inspection of an opened part escaped as `OSError`, and a failure while staging could leave its file behind.
+   - Both are now refusals, and staging removes what it made until it hands the file over.
+   - Tests cover each case.
+5. *(low)* A shipped manifest that is nested too deep, or cannot be read, raised a traceback. Both are now the fixed `LibraryError`, which the runtime and pull report as a sentence. There is a test through each entry point.
+6. *(low)* A number that overflows to infinity (`1e999`) passed in a config. Non-finite numbers are now refused.
+7. *(low)* Several round-4 tests did not tell the fix from the parent commit.
+   - Added: tests for the folder boundaries (item 2), the lifetime of the part bytes in pull and in registration, and preservation of a part with a bad digest.
+   - The FIFO test now runs with a deadline in a daemon thread, so a missing `O_NONBLOCK` fails it instead of hanging it.
+   - The decoder-digest receipt test stays: it guards behaviour the parent commit already had.

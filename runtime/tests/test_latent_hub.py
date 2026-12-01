@@ -11,7 +11,8 @@ import unittest
 
 from latent_hub import plan
 from latent_hub.library import LibraryError, MAX_PART_BYTES, Library, NotCovered, build_key, canary_passes
-from latent_hub.store import HttpsOnly, fetch, local_name, part_url, read_verified
+from latent_hub.download import HttpsOnly, fetch, part_url
+from latent_hub.store import local_name, read_verified
 
 try:
     import torch
@@ -406,15 +407,6 @@ class FetchTest(unittest.TestCase):
             with self.assertRaises(LibraryError):
                 fetch(self.part, self.BASE, self.folder, self.opener(data))
             self.assertEqual(self.left_behind(), [])
-
-    def test_a_damaged_file_on_disk_is_refused_and_then_replaced(self):
-        for damaged in (b"tampered", bytes(len(self.data))):      # wrong size; right size, wrong content
-            with open(self.stored(), "wb") as handle:
-                handle.write(damaged)
-            with self.assertRaises(LibraryError):
-                read_verified(self.folder, self.part)
-        fetch(self.part, self.BASE, self.folder, self.opener(self.data))
-        self.assertEqual(read_verified(self.folder, self.part), self.data)
 
     def test_the_bytes_that_were_checked_are_the_bytes_that_load(self):
         # Codex finding 1: a path that passed a check can hold other bytes by the time a

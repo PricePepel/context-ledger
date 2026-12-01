@@ -48,7 +48,7 @@ class BuildKeys(unittest.TestCase):
         files = make_model(self.cache, MODEL_A)
         base = buildkey.key_of(MODEL_A, self.env)
         for name in ("model.safetensors.index.json", "generation_config.json", "chat_template.jinja",
-                     "special_tokens_map.json"):
+                     "special_tokens_map.json", "pytorch_model.bin", "adapter_model.safetensors"):
             with self.subTest(name):
                 path = os.path.join(files, name)
                 first, second = ('{"weight_map": {"a": "model.safetensors"}}',
@@ -64,7 +64,7 @@ class BuildKeys(unittest.TestCase):
                     self.assertNotEqual(buildkey.key_of(MODEL_A, self.env), changed)
                 finally:
                     os.remove(path)
-        for name in ("README.md", "LICENSE", ".gitattributes", "pytorch_model.bin"):
+        for name in ("README.md", "LICENSE", ".gitattributes", "logo.png"):
             with self.subTest(name):
                 path = os.path.join(files, name)
                 with open(path, "w", encoding="utf-8") as handle:

@@ -5,11 +5,12 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
 
-from latent_hub import buildkey, pull, serve, store
+from latent_hub import buildkey, download, pull, serve, store
 from latent_hub.library import LibraryError
 from latent_hub.safetensors_file import FORMAT, check_header
 from latent_pool import ApiError
@@ -129,7 +130,14 @@ class SpecialFiles(Base):
                         if where == "ref" else os.path.join(files, "config.json"))
                 os.remove(path)
                 os.mkfifo(path)
-                self.assertIsNone(buildkey.key_of(MODEL_C, self.env))
+                # In a daemon thread with a deadline: without O_NONBLOCK the open would block forever.
+                result = []
+                worker = threading.Thread(target=lambda: result.append(buildkey.key_of(MODEL_C, self.env)),
+                                          daemon=True)
+                worker.start()
+                worker.join(10)
+                self.assertFalse(worker.is_alive(), "reading the cache blocked on a FIFO")
+                self.assertEqual(result, [None])
                 os.remove(path)
 
     def test_the_ref_is_exactly_forty_hex_digits(self):
@@ -178,7 +186,7 @@ class Lows(Base):
             handle.write(bad)
         server = serve_parts(lib, files)
         with self.assertRaises(LibraryError):
-            store.pull_part(part, BASE, self.folder, HUB, server)
+            download.pull_part(part, BASE, self.folder, HUB, server)
         self.assertEqual(server.log, [], "a file that matches the manifest is not downloaded again")
         with open(path, "rb") as handle:
             self.assertEqual(sha(handle.read()), part["sha256"], "left in place")

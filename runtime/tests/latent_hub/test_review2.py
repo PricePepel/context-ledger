@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from latent_hub import pull, serve, store
+from latent_hub import download, pull, serve, store
 from latent_hub.library import Library, LibraryError
 from latent_hub.safetensors_file import parse
 from latent_pool import ApiError
@@ -87,16 +87,16 @@ class Publication(Base):
         lib, files, _ = library(self.env, {("encoder", MODEL_A): bad})
         part = lib.route(self.keys[MODEL_A], self.keys[MODEL_B])["encoder"]
         published = []
-        real = store._publish
-        with mock.patch.object(store, "_publish", lambda *a: published.append(a) or real(*a)):
+        real = download._publish
+        with mock.patch.object(download, "_publish", lambda *a: published.append(a) or real(*a)):
             with self.assertRaises(LibraryError):
-                store.pull_part(part, BASE, self.folder, HUB, serve_parts(lib, files))
+                download.pull_part(part, BASE, self.folder, HUB, serve_parts(lib, files))
         self.assertEqual(published, [])
         self.assertEqual(os.listdir(self.folder), [], "no target and no temporary file left")
 
     def test_a_temporary_file_replaced_before_publication_is_refused_and_not_deleted(self):
         foreign = os.path.join(self.root, "foreign")
-        real = store._publish
+        real = download._publish
 
         def swap_then_publish(anchor, folder, before, staging, staged, name):
             with open(foreign, "wb") as handle:
@@ -104,9 +104,9 @@ class Publication(Base):
             os.replace(foreign, os.path.join(folder, staging))
             return real(anchor, folder, before, staging, staged, name)
 
-        with mock.patch.object(store, "_publish", swap_then_publish):
+        with mock.patch.object(download, "_publish", swap_then_publish):
             with self.assertRaises(LibraryError) as caught:
-                store.pull_part(self.part, BASE, self.folder, HUB, serve_parts(self.lib, self.files))
+                download.pull_part(self.part, BASE, self.folder, HUB, serve_parts(self.lib, self.files))
         self.assertIn("replaced", str(caught.exception))
         left = os.listdir(self.folder)
         self.assertNotIn(store.local_name(self.part), left)
@@ -217,7 +217,7 @@ class Output(Base):
         for base in ("https://[::1", "https://example.invalid:99999", "https://example.invalid:port"):
             with self.subTest(base=base):
                 with self.assertRaises(LibraryError):
-                    store.part_url(base, self.part)
+                    download.part_url(base, self.part)
                 server = serve_parts(self.lib, self.files)
                 out = io.StringIO()
                 code = pull.run(["--model", MODEL_A, "--from", base, "--folder", self.folder, "--yes"], self.env,

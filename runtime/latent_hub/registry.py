@@ -45,10 +45,12 @@ def shipped():
             raw = handle.read(MAX_MANIFEST_BYTES + 1)
     except FileNotFoundError:
         raise NoLibrary(NO_LIBRARY) from None
+    except OSError:
+        raise LibraryError("The shipped manifest cannot be read.") from None
     if len(raw) > MAX_MANIFEST_BYTES:
         raise LibraryError("The shipped manifest is larger than this runtime reads.")
     try:
         manifest = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeats)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise LibraryError("The shipped manifest is not JSON without repeated keys.") from None
     return Library(manifest)

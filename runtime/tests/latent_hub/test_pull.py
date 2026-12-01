@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stderr
 
 from latent_hub import pull, registry
-from latent_hub.store import part_url
+from latent_hub.download import part_url
 from tests.latent_hub.fixtures import (BASE, MODEL_A, MODEL_B, FakeServer, cache_env, library, part_bytes,
                                        serve_parts, sha)
 

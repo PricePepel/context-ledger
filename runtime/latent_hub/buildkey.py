@@ -27,8 +27,10 @@ LOAD_DTYPE = "bf16"    # latent_transfer.pair.load_model loads in bfloat16
 KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
 SKIP_PREFIXES = ("readme", "license", "licence", "notice", "use_policy", ".git")
-SKIP_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".bin", ".pt", ".pth", ".ckpt", ".h5", ".msgpack",
-                 ".onnx", ".gguf")
+SKIP_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".pdf")
+# transformers picks the checkpoint in this order (SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME, ...)
+CHECKPOINTS = (("model.safetensors.index.json", True), ("model.safetensors", False),
+               ("pytorch_model.bin.index.json", True), ("pytorch_model.bin", False))
 
 
 def cache_root(env):
@@ -107,35 +109,40 @@ def quantisation_of(config):
     return method if isinstance(method, str) and NAME.fullmatch(method) else LOAD_DTYPE
 
 
-def _split(names):
-    """(weights, other inputs) among a snapshot's top-level files.
+def _split(files, names):
+    """(weights, other inputs) among a snapshot's top-level files, or None when the checkpoint
+    the loader would pick cannot be determined.
 
-    weights  every *.safetensors file, or the pytorch_model*.bin files of a model without
-             any, plus their *.index.json shard indexes
-    other    every other file the loader may read: tokenizer files, config.json,
-             generation_config.json, chat templates, ... (documentation, licences, images
-             and weights in formats the loader skips are left out)
+    weights  the checkpoint transformers picks (CHECKPOINTS, first present wins): a single
+             weights file, or an index and exactly the shards it names, each a top-level
+             file here (never the index itself)
+    other    every other file, which the loader or an add-on such as an adapter may read:
+             tokenizer files, config.json, generation_config.json, chat templates, other
+             weights files ... (only documentation, licences and images are left out)
     """
-    weights = [name for name in names if name.endswith(".safetensors")]
-    if not weights:   # a model shipped only as .bin is still keyed by the files it loads
-        weights = [name for name in names if name.startswith("pytorch_model") and name.endswith(".bin")]
-    weights += [name for name in names if name.endswith(".index.json")]
-    other = [name for name in names if name not in weights and not name.lower().startswith(SKIP_PREFIXES)
-             and not name.lower().endswith(SKIP_SUFFIXES)]
-    return sorted(weights), sorted(other)
+    for name, is_index in CHECKPOINTS:
+        if name not in names:
+            continue
+        if not is_index:
+            weights = [name]
+        else:
+            shards = _shards(files, name)
+            if shards is None or name in shards or not shards <= set(names):
+                return None
+            weights = [name, *sorted(shards)]
+        other = [n for n in names if n not in weights and not n.lower().startswith(SKIP_PREFIXES)
+                 and not n.lower().endswith(SKIP_SUFFIXES)]
+        return weights, sorted(other)
+    return None
 
 
-def _indexes_name_only(files, indexes, weights):
-    """Whether every shard a *.index.json names is one of the hashed top-level weights files.
-    A shard in a subfolder, or one not hashed, would load without being in the key."""
-    for index in indexes:
-        body = json.loads(read_regular(os.path.join(files, index), MAX_CONFIG_BYTES * 16).decode("utf-8"))
-        shards = body.get("weight_map") if isinstance(body, dict) else None
-        if not isinstance(shards, dict) or not shards:
-            return False
-        if not all(isinstance(v, str) and v in weights for v in shards.values()):
-            return False
-    return True
+def _shards(files, index):
+    """The set of shard names an index's weight_map names, or None when it is malformed."""
+    body = json.loads(read_regular(os.path.join(files, index), MAX_CONFIG_BYTES * 16).decode("utf-8"))
+    shards = body.get("weight_map") if isinstance(body, dict) else None
+    if not isinstance(shards, dict) or not shards or not all(isinstance(v, str) for v in shards.values()):
+        return None
+    return set(shards.values())
 
 
 def describe(model, env, kv_dtype=KV_DTYPE):
@@ -152,12 +159,13 @@ def describe(model, env, kv_dtype=KV_DTYPE):
 def _describe_folder(model, revision, files, kv_dtype):
     try:
         names = sorted(name for name in os.listdir(files) if os.path.isfile(os.path.join(files, name)))
-        weights, other = _split(names)
-        if not weights or not any(name in TOKENIZER_FILES for name in other):
+        split = _split(files, names)
+        if split is None:
+            return None
+        weights, other = split
+        if not any(name in TOKENIZER_FILES for name in other):
             return None
         if not all(FILE.fullmatch(name) for name in weights + other):
-            return None
-        if not _indexes_name_only(files, [name for name in weights if name.endswith(".index.json")], weights):
             return None
         config = _config(files)
         return {"model": model, "revision": revision,

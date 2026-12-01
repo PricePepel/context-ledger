@@ -12,7 +12,7 @@ import types
 import unittest
 from unittest import mock
 
-from latent_hub import buildkey, pull, serve, store
+from latent_hub import buildkey, download, pull, serve, store
 from latent_hub.library import LibraryError
 from latent_hub.safetensors_file import parse
 from latent_pool.mappers import MapperRegistry
@@ -69,13 +69,13 @@ class AfterPublication(Base):
     """Medium 2: a pull succeeds only if what stands in the folder afterwards would load."""
 
     def change_after_publish(self, how):
-        real = store._publish
+        real = download._publish
 
         def publish_then_change(anchor, folder, before, staging, staged, name):
             real(anchor, folder, before, staging, staged, name)
             how(os.path.join(folder, name))
 
-        return mock.patch.object(store, "_publish", publish_then_change)
+        return mock.patch.object(download, "_publish", publish_then_change)
 
     def test_bytes_changed_in_place_after_publication_fail_the_pull(self):
         def flip(path):
@@ -84,7 +84,7 @@ class AfterPublication(Base):
                 handle.write(b"\x01")
 
         with self.change_after_publish(flip), self.assertRaises(LibraryError) as caught:
-            store.pull_part(self.part, BASE, self.folder, HUB, serve_parts(self.lib, self.files))
+            download.pull_part(self.part, BASE, self.folder, HUB, serve_parts(self.lib, self.files))
         self.assertIn("changed after it was moved into place", str(caught.exception))
         self.assertTrue(os.path.exists(os.path.join(self.folder, store.local_name(self.part))), "not ours to delete")
 
@@ -93,7 +93,7 @@ class AfterPublication(Base):
             os.link(path, os.path.join(self.root, "second-name"))
 
         with self.change_after_publish(link), self.assertRaises(LibraryError) as caught:
-            store.pull_part(self.part, BASE, self.folder, HUB, serve_parts(self.lib, self.files))
+            download.pull_part(self.part, BASE, self.folder, HUB, serve_parts(self.lib, self.files))
         self.assertIn("hard link", str(caught.exception))
 
     def test_a_response_that_breaks_off_is_a_refusal_and_the_pull_goes_on(self):
@@ -102,7 +102,7 @@ class AfterPublication(Base):
                 raise http.client.IncompleteRead(b"partial")
 
         server = serve_parts(self.lib, self.files)
-        url = store.part_url(BASE, self.part)
+        url = download.part_url(BASE, self.part)
 
         def opener(address, timeout):
             return Broken() if address == url else server(address, timeout)

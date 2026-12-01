@@ -112,7 +112,7 @@ class FakeServer:
 
 def serve_parts(lib, files):
     """A FakeServer holding every part of `lib` at its address under BASE."""
-    from latent_hub.store import part_url
+    from latent_hub.download import part_url
     routes = {}
     for key in lib.builds:
         for role in ("encoder", "decoder"):
