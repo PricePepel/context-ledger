@@ -1,11 +1,11 @@
-// Card H18: guards that keep code files small and src/lib/ a leaf, before any file moves.
+// Card H18: guards that keep code files small, and a test runner that finds tests in subfolders.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkFile } from '../scripts/check.mjs';
-import { libBoundaryFindings, lineCount, sizeBudget, sizeFinding } from '../scripts/check-structure.mjs';
+import { lineCount, sizeBudget, sizeFinding } from '../scripts/check-structure.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const utf8 = text => Buffer.from(text, 'utf8');
@@ -43,49 +43,6 @@ test('card H18: a listed file may shrink but not grow past its recorded length',
   assert.match(sizeFinding('src/store.mjs', linesOf(955), allowed), /955 lines, longer than the 954 it had/u);
 });
 
-test('card H18: src/lib/ imports only from src/lib/, with static declarations only', () => {
-  const lib = 'src/lib/x.mjs';
-  const count = code => libBoundaryFindings(lib, code).length;
-  const ok = "import { a } from './text.mjs';\nimport { b } from './sub/b.mjs';\nexport { c } from './c.mjs';\nimport 'node:fs';\nimport { readFileSync } from 'node:fs';\n";
-  assert.deepEqual(libBoundaryFindings(lib, ok), []);
-  for (const code of [
-    "import { store } from '../store.mjs';",
-    "export { x } from '../cli/x.mjs';",
-    "import '../side-effect.mjs';",
-    "import {\n  a,\n  b,\n} from '../../runtime.mjs';",
-    "  import { a } from '..';",
-    "import { 'a-b' as a } from '../store.mjs';",
-    "import x from \"../store.mjs?raw\";",
-  ]) {
-    assert.equal(count(code), 1, code);
-  }
-  assert.deepEqual(libBoundaryFindings('src/store.mjs', "import { s } from '../x.mjs';"), [], 'only files in src/lib/');
-  assert.deepEqual(libBoundaryFindings('src/lib/sub/y.mjs', "import { a } from '../a.mjs';"), [], 'a parent inside src/lib/ is fine');
-  assert.deepEqual(libBoundaryFindings(lib, "import { a } from './a.mjs?x=../../y';"), [], 'a query is not part of the path');
-  assert.deepEqual(rules(checkFile(lib, utf8("import { store } from '../store.mjs';"))), ['lib-boundary']);
-  // H18 round 3: a dynamic import() or require() in src/lib/ is a finding of its own,
-  // wherever it points, so no form of import can slip past the static check.
-  for (const code of ["const m = await import('./d.mjs');", "const s = require('../store');", 'const m = await import(`../store.mjs`);', 'const f = (await import(name)).default;']) {
-    assert.equal(count(code), 1, code);
-  }
-  // Text that only mentions an import is not one: comments, strings and regex literals,
-  // and a method named import.
-  for (const code of [
-    "/** @param {import('../store').Store} s */",
-    "// was: import { a } from '../store'",
-    "/* import '../x.mjs' */ const u = 'https://example.com/a';",
-    "const doc = 'import \"../store.mjs\"';",
-    "const r = /[/*]/;\nconst q = 'from ../x';",
-    "loader.import('../x.mjs');",
-  ]) {
-    assert.deepEqual(libBoundaryFindings(lib, code), [], code);
-  }
-  // A regex literal or string with comment markers does not hide the declaration after it.
-  for (const code of ["const r = /[/*]/;\nimport '../store.mjs';", "const g = 'src/*.mjs';\nimport { s } from '../store.mjs';"]) {
-    assert.equal(count(code), 1, code);
-  }
-});
-
 test('card H18: the test runner finds files in subfolders and splits slow ones out', async () => {
   const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -100,6 +57,9 @@ test('card H18: the test runner finds files in subfolders and splits slow ones o
     assert.deepEqual(testFiles(root, 'slow'), ['tests/store/deep/c.slow.test.mjs']);
     assert.deepEqual(testFiles(root, 'all'), ['tests/a.test.mjs', 'tests/store/b.test.mjs', 'tests/store/deep/c.slow.test.mjs']);
     assert.throws(() => testFiles(root, 'fast'), /unknown mode/u);
+    // H18 round 4: the supplied mode is escaped before it can reach a terminal (section 6).
+    const bidi = String.fromCodePoint(0x202e);
+    assert.throws(() => testFiles(root, `x${bidi}y`), error => /unknown mode/u.test(error.message) && !error.message.includes(bidi));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

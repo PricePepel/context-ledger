@@ -9,11 +9,12 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { terminalLabel } from '../src/text.mjs';
 
 const slow = /\.slow\.test\.mjs$/u;
 
 export function testFiles(root, mode) {
-  if (!['unit', 'slow', 'all'].includes(mode)) throw new Error(`unknown mode ${JSON.stringify(mode)}; use unit, slow or all`);
+  if (!['unit', 'slow', 'all'].includes(mode)) throw new Error(`unknown mode ${terminalLabel(String(mode))}; use unit, slow or all`);
   const tests = join(root, 'tests');
   return readdirSync(tests, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.test.mjs'))
