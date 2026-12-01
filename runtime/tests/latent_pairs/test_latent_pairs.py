@@ -124,7 +124,7 @@ class PlanTest(unittest.TestCase):
 
     def test_train_args_match_the_trainer_s_own_flags(self):
         # A setting the trainer does not take would stop every run at its first line.
-        with open(os.path.join(os.path.dirname(__file__), "..", "latent_transfer", "train.py"), encoding="utf-8") as handle:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "latent_transfer", "train.py"), encoding="utf-8") as handle:
             source = handle.read()
         for flag in plan.train_args("qwen3", "qwen1.5", "/out", plan.recipe(), resume="x")[::2]:
             self.assertIn(f'"{flag}"', source, flag)
@@ -947,7 +947,7 @@ class ReaderTest(unittest.TestCase):
 
     def functions_calling(self, module, name):
         import ast
-        with open(os.path.join(os.path.dirname(__file__), "..", "latent_pairs", module), encoding="utf-8") as handle:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "latent_pairs", module), encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
         found = set()
         for function in [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]:
@@ -1030,7 +1030,7 @@ class RegistryTest(unittest.TestCase):
 
     def test_a_pair_without_a_reference_figure_renders_without_one(self):
         from latent_compare.report import latent_section, render_markdown
-        with open(os.path.join(os.path.dirname(__file__), "..", "latent_compare", "report.py"), encoding="utf-8") as handle:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "latent_compare", "report.py"), encoding="utf-8") as handle:
             source = handle.read()
         self.assertIn('if pair.get("referenceF1") is not None else ""', source)
         section = latent_section(ITEMS, {}, {("qwen3", "qwen1.5"): latent(checkpoint="d78fb9b0b57fb8c2")})
@@ -1053,7 +1053,7 @@ class TrainerSourceTest(unittest.TestCase):
     """What the trainer must keep doing; it only runs on the GPU, so these read its source."""
 
     def source(self, name):
-        with open(os.path.join(os.path.dirname(__file__), "..", "latent_transfer", name), encoding="utf-8") as handle:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "latent_transfer", name), encoding="utf-8") as handle:
             return handle.read()
 
     def test_r1_6_checkpoints_are_moved_into_place(self):
@@ -1068,7 +1068,7 @@ class TrainerSourceTest(unittest.TestCase):
         self.assertIn(f"DIVERGED = {run.DIVERGED}", source)
 
     def test_r2_5_and_11_the_evaluator_always_measures_afresh_and_puts_the_table_back(self):
-        with open(os.path.join(os.path.dirname(__file__), "..", "latent_pairs", "evaluate.py"), encoding="utf-8") as handle:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "latent_pairs", "evaluate.py"), encoding="utf-8") as handle:
             source = handle.read()
         self.assertIn("harness.phase_latent(out, sender, receiver, groups, True)", source)
         body = source[source.index("kept = dict(MAPPERS)"):]

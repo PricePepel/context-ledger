@@ -179,7 +179,7 @@ class StatsTest(unittest.TestCase):
 
 class EdgeFileTest(unittest.TestCase):
     def test_edge_items_are_well_formed_and_hold_no_invisible_characters(self):
-        path = os.path.join(os.path.dirname(__file__), "..", "latent_transfer", "statebridge_edge.json")
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "latent_transfer", "statebridge_edge.json")
         with open(path, encoding="utf-8") as handle:
             raw = handle.read()
         hidden = [hex(ord(ch)) for ch in raw if unicodedata.category(ch) in ("Cc", "Cf") and ch not in "\t\n\r"]
