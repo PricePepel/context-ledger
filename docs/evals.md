@@ -9812,7 +9812,7 @@ Training holds the sender, the receiver and the mapper on the GPU at once, and t
 | Mistral-7B v0.3 (torch, bf16, 14 GiB of weights) with any of the five | 10 | Not expected to be trainable on 16 GiB: with the smallest partner (Qwen2.5-0.5B, 1 GiB) the two models alone take about 15 GiB before the mapper, its optimizer state and any activation. Stated from the weight sizes; the measured peak of run 1 says how much room training needs on top of the weights |
 | Qwen2.5-7B AWQ and Llama-3.1-8B AWQ (vLLM only) with any model | 26 | Out. vLLM does not hand over a KV cache, and L2 found no checkpoint of either that loads in torch on this machine (AWQ and GPTQ need packages the venv does not have; the FP8 Qwen2.5-7B decompresses to 14.2 GiB and thrashes). This card did not find one either; if one turns up it is a new card |
 
-### Decisions taken before the run (ADR-19 in `docs/architecture.md`)
+### Decisions taken before the run (ADR-22 in `docs/architecture.md`; ADR-19 until H24)
 
 - **One recipe for every pair,** half the M2b-S step counts: stage 1 8,000 steps at batch 4, stage 2 10,000 steps at batch 2, learning rates 3e-4 and 1e-5, QA share 0.7, mapper of 8 blocks, width 384, 6 heads, passages capped at 256 tokens, seed 0, bf16, alignment rule 2. The M2b-S log is the reason: stage 1 was at 0.168 normalized error after 8,000 steps and 0.161 after 15,000, and stage 2 reached its best dev F1 (0.8275 on 100 questions) at step 10,500, with every later evaluation inside the noise of 100 questions. M2b-S took 5.4 hours; half the steps is what lets a batch of pairs fit in a day.
 - **The first run retrains Phi-3.5-mini to Qwen2.5-1.5B with this recipe.** It gives the cost of one mapper (seconds per step in each stage, wall time, peak GPU memory), and it tests the recipe against the registered M2b-S checkpoint on the same items. The recipe is adequate when the lower end of the paired 95% interval of (retrained − registered) `swat` F1 is above −0.05. If it is not, the remaining pairs use the full M2b-S step counts and the batch shrinks to what fits the budget, in the order below. The retrained mapper also uses alignment rule 2 where the registered one uses rule 1 (3 of 200 SQuAD passages differ, L3), so this comparison does not separate the two changes; it bounds them together.
@@ -10318,11 +10318,25 @@ What is tested, with no transcript data:
 1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
 2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
 3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
-4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass, with one more passing test than before.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass; the only new tests are the five in `tests/adr-numbers.test.mjs`.
 
 Clarifications:
 - Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
 - Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+### Review of H24 (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 39a9060: 1 medium, 2 low.**
+  - Medium: the H15 paragraph of `docs/handoff.md` still cited ADR-10a for the Windows token write, so claim 3 ("`ADR-10a` only P1f ones") was false. Fixed (it now cites ADR-10b), with the regression test `H24 review round 1: the H15 token-write handoff cites ADR-10b`. That test fails on 39a9060.
+  - Low: a definition written without a comma after its number would escape the repeat check. Fixed: a new test fails on any bold ADR list item that is neither a definition nor one of the two known discussion items.
+  - Low: the test file exported helpers that nothing imports. Fixed.
+  - Nit: the place test pins words of the ADR titles. Kept, since a retitle should be looked at.
+  - FYI: the L5 heading in this log now reads "ADR-22 …; ADR-19 until H24", so a grep for ADR-19 also finds that one deliberate mention.
+- **Round 2, on 38d92e8 (the final diff): no defects.** All three round 1 findings are closed. The reviewer checked that every remaining ADR-10a citation is a P1f one and that the five tests pass.
+  - FYI: the H15 test matches handoff lines that mention `writeTokenFile`, so a later line about that function must cite ADR-10b too.
+- Repeated findings: none. No earlier review in this log reported a stale citation after a renumbering.
 
 ## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
 
@@ -10610,3 +10624,115 @@ Codex hit its usage limit on 2026-11-30, so rounds 1 and 2 were run by a Sonnet 
 Repeats (AGENTS.md section 4, step 5): the findings repeat one pattern, a text heuristic misreading a synthetic page. D4's record already explains why no `scripts/check.mjs` rule can catch that: the mistake is in what a regular expression means, not in how the code is written. The API change that would prevent it is the rendered-page scorer from the first clarification, which needs a runtime dependency and an ADR. It is noted on D4c.
 
 **Outcome.** The last round, 13, reviewed 0324df3 under the convergence rule and found no blocking finding. The only change after it adds the two tests for its low finding 2; no scorer code changed. Rounds and medium findings: 1 to 10 as counted above, then 1 (round 11), 1 (round 12) and 0 (round 13). The two Sonnet rounds 1 and 2, and the Sonnet rounds 11 to 13 run while Codex was at its usage limit, were each a fresh agent given the eval, the diff and the review entry.
+
+## H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
+
+Why: H20 split large source files and left one-line re-exports so callers and open branches kept working. H21 removes them once nothing needs them, so each name has one home.
+
+What H20 left (from the H20 session, checked on main): one line, `src/store.mjs` line 21, `export { maxLineBytes, maxMessageBytes } from './store/transcript.mjs'`. Its only importer on main is `tests/import-file.test.mjs` line 8. H20b and H20c moved private CLI functions only and left no re-exports.
+
+Change: `tests/import-file.test.mjs` imports `maxMessageBytes` from `src/store/transcript.mjs`; the re-export and its comment leave `src/store.mjs`; H20a's export test now pins store.mjs's exports without the two limits.
+
+Clarifications:
+- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: eight of the nine have the import. Seven carry the same unchanged line 8 of `tests/import-file.test.mjs` that main has and touch neither test file, so merging main takes the new import without a conflict. The eighth is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line (its fix is the same import with `../../src/`), and also moved `tests/store-transcript-split.test.mjs` to `tests/store/`; the scan test finds the repository root from `package.json`, so it works there unchanged. Its session is told. Recommended default taken: remove now rather than wait, as the coordinator offered.
+- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, a static import of those names from store.mjs is a SyntaxError at load, which every test run catches. A dynamic `const { maxMessageBytes } = await import('./store.mjs')` would instead give `undefined`, so a new test scans `src/`, `tests/` and `scripts/` for both forms. A general rule belongs with the next re-export, if H20 leaves one.
+- Q: Floorplan or other docs? → A: None mention these names (checked with grep).
+
+Acceptance (synthetic data only):
+- E1. `src/store.mjs` exports exactly ConflictError, InputError, isProjectSlug, isProvider, openStore and projectSlugRule; the limits are still 64 MiB in `src/store/transcript.mjs`.
+- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs, statically or by destructuring a dynamic import; the scan finds each form in examples, and passes on imports from `store/transcript.mjs` and on other names from store.mjs.
+- E3. `tests/import-file.test.mjs` passes with the new import, and every other test passes.
+
+### H21 review, round 1 (2026-12-01): Claude Fable 5.2, read-only, on 99379ad
+
+Codex was at its usage limit until 06:32, so round 1 ran on a read-only Fable 5.2 reviewer, a different model from the one that wrote H21. One medium, three low, no high. It confirmed that `src/store.mjs` line 21 was the only re-export H20 left in `src/`, that `tests/import-file.test.mjs` was its only importer on main, and E1 and E2.
+
+- *(medium, fixed)* H19 also moves `tests/store-transcript-split.test.mjs` into `tests/store/`, where the scan's `new URL('../')` would point at `tests/` and fail with ENOENT. The scan now finds the repository root by walking up to `package.json`; run from a copy in a subfolder, it found the root.
+- *(low, fixed)* Eight of the nine open branches have the import, not nine.
+- *(low, fixed)* A dynamic `await import('./store.mjs')` destructuring the limits would give `undefined` silently; the scan now looks for that form too, with positive and negative examples. The test file leaves itself out of its own scan, since it holds the examples.
+- *(low, fixed)* `readdirSync` is imported statically.
+
+### H21 review, round 2 (2026-12-01): Claude Fable 5.2, read-only — last round, on commit ab1b977
+
+No high or medium finding. It confirmed the round 1 fix (`repoRoot` resolves from `tests/` and `tests/store/`, and stops at the filesystem root), that the self-exclusion is needed and works, and that the eval matches the facts.
+
+- *(low, recorded in the handoff)* H19's merge of main will likely conflict in the scan test's import lines, since H21 adds `node:` imports next to the two lines H19 rewrites to `../../src/`. The handoff says how to resolve it.
+- *(low, noted, no code change)* The scan does not catch namespace access (`store.maxLineBytes`), `(await import(...)).maxMessageBytes` or a `.then` destructuring; E2 claims only the two forms it covers, and no such use exists.
+
+Rounds: 2 (both on Fable while Codex was rate-limited). After this round only this entry, the handoff and the board changed.
+
+## H19 — Tests in folders that mirror the source (defined 2026-11-30, before any move)
+
+What changes: the 69 Node test files and 4 shared helper modules that sat directly in `tests/` move into folders by area. Built on H18 (`claude/h18-structure-guards`), which makes CI and `npm run test:node` find `tests/**/*.test.mjs`. Outside `tests/` this card changes only two things, both because a path moved, as the coordinator agreed: the `test:graph` line in `package.json`, and the keys of moved files in `scripts/file-size-baseline.json` (H18's size baseline; the line counts stay). A third edit came from the move itself: `docs/brand/brand.md` links to the brand test, and `tests/docs/brand.test.mjs` checks that link, so the link follows the file. Nothing in `src/`, the workflows or the rest of `scripts/` changes. Playwright's `tests/e2e/` and `tests/fixtures/` stay where they are.
+
+The areas, chosen to match H20's target source tree (`src/cli`, `src/server`, `src/mcp`, `src/store`, `src/security`, `src/latent`) and, for code outside `src/`, the repository folder the test covers:
+
+| Folder | What it tests |
+| --- | --- |
+| `tests/helpers/` | Shared helpers, not tests: `ledger-auth.mjs`, `mcp-client.mjs`, `merge-pages.mjs`, `mcp-snapshot.mjs` |
+| `tests/store/` | The store, imports, migrations, projects, rooms, reviews and scope |
+| `tests/graph/` | `src/graph.mjs`, diff, grounding, citations and parcels |
+| `tests/cli/` | CLI commands, install, welcome and the published package |
+| `tests/server/` | HTTP routes, the list API, the relay and the swarm |
+| `tests/mcp/` | The MCP adapter, paging and the integration docs |
+| `tests/security/` | Secrets, signing and tokens |
+| `tests/latent/` | `src/latent.mjs` and the latent rules |
+| `tests/integration/` | Tests that drive the server, store and MCP adapter together (delete, graph restart) |
+| `tests/scripts/` | `scripts/check.mjs`, `scripts/project-context.mjs`, `scripts/drive.mjs` |
+| `tests/docs/` | AGENTS.md, the brand files and the launch docs |
+| `tests/console/` | `public/console/` |
+| `tests/demo/` | `demo/` |
+| `tests/evals/` | `evals/` |
+
+How: one commit per folder that is a pure `git mv` with no edits to the moved files, so git records each file as a rename (the same commit renames that folder's keys in `scripts/file-size-baseline.json`, and the graph commit also changes `test:graph`, so check.mjs and the script never see a half-moved state); then one commit that only rewrites relative paths inside the moved files (`../src/` becomes `../../src/`, `./mcp-client.mjs` becomes `../helpers/mcp-client.mjs`, `./fixtures/` becomes `../fixtures/`), made by a script that changes only string literals that pointed at a real file before the move. Data strings such as `'./show.mjs'` inside a fixture are left alone.
+
+Clarifications:
+- Q: The card says one area per PR. One PR or fourteen? → A: One PR, with one pure-rename commit per area. Fourteen PRs would each need a CI run, a review and a merge while H18, H20, H22 and H23 move other files at the same time, and the per-area commits keep the renames just as well with merge commits. (Recommended option taken; the owner was away.)
+- Q: The card says to merge duplicate helpers into `tests/helpers/` (temporary store, synthetic transcripts, HTTP client). Do that here? → A: No. Only the four helper modules that already exist move. Merging the copies inside test files edits dozens of tests that open branches also touch, so it goes to a Backlog card (H19b), where it can be done one helper at a time.
+- Q: The card asks for pure `git mv` commits and also for the same counts after each move. Both, per commit? → A: Not possible: a pure rename commit cannot carry the path fixes, so the tests in the intermediate commits do not run (for example `test:graph` at the graph move fails on `../src/graph.mjs`). The counts are compared once, before the first move and after the path-fix commit, across the whole PR, which is what merges to main. (Recommended option taken; found by the Codex review, round 1.)
+- Q: Move `tests/e2e/`? → A: No. It is already its own folder, and `playwright.config.mjs` points at it.
+- Q: How do the moved tests run before H18 merges? → A: They don't need to: this branch merges H18's branch, and its PR opens only after H18 merges, so CI runs the quoted glob `"tests/**/*.test.mjs"`. (Coordinator's decision, 2026-11-30.)
+- Q: Rename slow files to `*.slow.test.mjs` (H18's marker)? → A: No. File names stay as they are, so this PR is only moves; marking slow files is left to a later card.
+
+Acceptance:
+
+- E1. Same counts. `node --test --test-timeout=300000` over every Node test file, before the move (`tests/*.test.mjs`) and after (`tests/**/*.test.mjs`), reports the same tests, pass, fail, skipped, todo and cancelled numbers, and the same set of test names. `npm run -s test:graph` reports the same numbers before and after.
+- E2. Nothing left behind. After the move, `tests/` holds no file directly except H18's `tests/structure-guards.test.mjs` (H18's file, added after this card was written; a later card can move it to `tests/scripts/`), only folders; every file the old `tests/*.test.mjs` matched is matched by `tests/**/*.test.mjs`.
+- E3. Renames kept. `git log --follow` on a moved file reaches its commits from before the move, and `git diff -M --stat origin/main` shows each move as a rename.
+- E4. `node scripts/check.mjs` passes. Comments and docs that name an old test path (for example `tests/latent-rules.test.mjs` in `rules/`, `src/` and BENCHMARKS.md) are listed for the owners of those files rather than edited here, since other cards own them. None is read by code; all are comments or prose: BENCHMARKS.md:24 (`tests/handoff-bench.test.mjs`), docs/architecture.md:199 (`tests/sqlite-fts5-probe.test.mjs`), docs/brand/tokens.css:5 (`tests/brand.test.mjs`), docs/signed-handoff.md:103 (`tests/sign.test.mjs`), rules/latent-conformance.json:2, rules/latent-rules.json:12, runtime/tests/test_rule_conformance.py:5 and src/latent.mjs:197 (`tests/latent-rules.test.mjs`), src/relay.mjs:4 (`tests/relay.test.mjs`), src/static-files.mjs:8 (`tests/package-files.test.mjs`). The old evals and handoff entries keep the paths they had when written.
+
+### H19 baseline, before any move (2026-11-30, at d67ad6e, main dfd20e4 plus the board claim)
+
+- `node --test --test-timeout=300000 tests/*.test.mjs`: tests 941, pass 925, fail 0, cancelled 2, skipped 14, todo 0. The two cancelled entries are whole files, `tests/paging.test.mjs` and `tests/sign.test.mjs`, which passed the 300 s file timeout on this machine while several other sessions ran their own suites.
+- Those two files again, alone, with `--test-timeout=1200000`: tests 63, pass 60, fail 0, cancelled 0, skipped 3.
+- So the whole baseline is tests 1002, pass 985, fail 0, skipped 17 (941 − 2 + 63). The test names are kept in TAP form outside the repository for the comparison.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0, skipped 0.
+
+### H19 second batch after main moved on (2026-12-01)
+
+H18 merged as 1ee83be, and main also gained H20a, H20b and K2 meanwhile. Merging main (780ae20) brought three new top-level tests, which move the same way: `cli-common-split` to `tests/cli/`, `store-transcript-split` to `tests/store/` and `project-ledger` to `tests/scripts/` (pure `git mv` in 25989ba, paths fixed in 30e3605). H20b's change to `tests/readonly-store.test.mjs` merged into `tests/store/readonly-store.test.mjs` with its paths at `../../src/`. H18's final rule also renames a moved file's entry in `tests/fixtures/file-size-pinned.json`. That rule came after the 21 moves of listed files, so their 21 pinned entries are renamed in one later commit (30e3605) rather than in each move commit. A later merge of main (after H23, H20c and the board PRs) brought one more, `cli-share-split` (H20c), moved to `tests/cli/` the same way. After the merge, `tests/` holds only H18's `structure-guards.test.mjs` and folders.
+
+Since main's tests changed, E1 compares main at 1ee83be (`tests/**/*.test.mjs`, before the moves) with this branch after them. The results are below.
+
+### Review of H19, round 1 (2026-12-01, at 2781134)
+
+Two independent reviewers, given the eval, the diff from 17d2ca3 and the walkthrough: Codex (`codex exec --sandbox read-only`) and a Claude Sonnet subagent, because Codex had hit its usage limit when the round started (the coordinator asked for both). Neither found a code defect: every moved file resolves its paths, no data string was wrongly rewritten, and the baseline key renames are complete.
+
+- Codex, medium: E1 compared different test sets, since the recursive run also finds H18's `structure-guards.test.mjs`, and recorded no after-move numbers. Fixed: the comparison now accounts for H18's tests (the new before/after pair below runs both sides on the same tree of tests), and the after numbers are recorded.
+- Codex, medium: the per-area commits do not run on their own (for example `test:graph` at the graph move fails on `../src/graph.mjs`), while the card asks for the same counts after each move. Answered in the clarifications: pure-rename commits cannot carry the path fixes, so the counts are compared across the PR.
+- Codex low, and Sonnet low: E2 did not allow for H18's top-level test, the scope statement left out the brand link, and E4 promised a list of old-path mentions without giving it. All three are fixed in the eval text (05f2955).
+- Sonnet low: no after-move evidence. Fixed below.
+- Nit (Sonnet): `scripts/file-size-baseline.json` keys are no longer in alphabetical order. Not changed: the file is H18's, and reordering it would touch every line for no behaviour. Logged here.
+- FYI (Sonnet): `tests/integration/delete.test.mjs` timed out on this loaded machine. It passes alone (12 of 12, 164 s).
+- Flaky under load, found while gathering evidence: `tests/evals/handoff-bench.test.mjs` fails one or two tests when the machine is busy (spend log not yet written). It fails the same way before the move: 3 of 12 at 17d2ca3, run alone, against 1 of 12 after. So it is not caused by the move. Tracked by the existing tests, not changed here.
+
+### H19 results: same tests before and after (2026-12-01)
+
+Both sides ran `node --test --test-concurrency=4 --test-timeout=2400000 "tests/**/*.test.mjs"` on this machine, one after the other. The long timeout is there because files were cancelled at 300 s on this loaded machine, before the move as well as after (see the first baseline).
+
+- Before: main at 1ee83be (H18 merged; tests still at the top level): tests 986, pass 971, fail 1, cancelled 0, skipped 14, todo 0. The one failure is the load-flaky handoff-bench test "failed, timed-out and cross-arm runs are logged, counted and scored 0" (see review round 1).
+- After: this branch at 6726281 (all moves, the merge of 1ee83be and the path fixes): tests 986, pass 972, fail 0, cancelled 0, skipped 14, todo 0.
+- Names: comparing every test entry's name, depth and result finds the same 986 tests on both sides. The only difference is that one flaky test, which failed before and passed after.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0 on both sides (`tests/graph.test.mjs` before, `tests/graph/graph.test.mjs` after).
+- At 96d7c8c (after the later merge of main and the `cli-share-split` move): `node scripts/check.mjs` gives "check: 428 files, no findings", and `node scripts/doc-links.mjs` gives "50 Markdown files, 0 findings". `cli-share-split` came in after the pair above. Run together with `tests/structure-guards.test.mjs`, the docs tests and the integrations tests: tests 29, pass 29 once dependencies were installed. CI runs the whole suite on the PR head.
+- E3: `git diff -M --stat origin/main` shows the 77 moved files as renames, and `git log --follow tests/store/store.test.mjs` reaches commits from long before the move.
