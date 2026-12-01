@@ -10028,6 +10028,8 @@ Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2
   - Low: the test file exported helpers that nothing imports. Fixed.
   - Nit: the place test pins words of the ADR titles. Kept, since a retitle should be looked at.
   - FYI: the L5 heading in this log now reads "ADR-22 …; ADR-19 until H24", so a grep for ADR-19 also finds that one deliberate mention.
+- **Round 2, on 38d92e8 (the final diff): no defects.** All three round 1 findings are closed. The reviewer checked that every remaining ADR-10a citation is a P1f one and that the five tests pass.
+  - FYI: the H15 test matches handoff lines that mention `writeTokenFile`, so a later line about that function must cite ADR-10b too.
 - Repeated findings: none. No earlier review in this log reported a stale citation after a renumbering.
 
 ## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
