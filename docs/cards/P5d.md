@@ -1,1 +1,0 @@
-| P5d Clean-install eval on three systems | Claude Code (for Ruslan) | PR #62, `claude/p5d-clean-install` | CI packs the tarball and installs it into an empty folder on Linux, Windows and macOS, then starts the ledger, imports, publishes and reads through the bin | Done (merged 2026-11-21) |

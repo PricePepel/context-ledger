@@ -103,11 +103,34 @@ If the receiver had already imported the same transcript, its session stays as i
 
 The savings meter of `context_for` compares a graph with its session's hand-off. For an excerpt session that hand-off is only the carried lines, and the meter says so with `baseline: "excerpts"`.
 
+## Keep a room in step
+
+Once both people hold both graphs and have opened the room, each confirms or rejects proposals in their own browser. To show each other's choices and review decisions (card R3, ADR-24), each pushes and the other pulls, by file or through a relay:
+
+```sh
+npm run --silent ledger -- room push ROOM_ID --out room-update.json
+npm run --silent ledger -- room pull room-update.json
+npm run --silent ledger -- room push ROOM_ID --relay http://192.168.1.20:4319
+npm run --silent ledger -- room pull --from CODE
+```
+
+A push carries this machine's own party's choices and the review events on the room's two graphs, from after what the other machine last said it holds (it says so in its own updates; `--full` sends everything). Pulling the same update twice changes nothing.
+
+If the other machine's ledger was restored from a backup, its history no longer matches what it sent before, and `room pull` refuses the update. That machine runs `ledger room renew-origin`, which gives its ledger a new origin ID; you run `ledger room status ROOM_ID` to see the old origin and `ledger room forget ROOM_ID --origin OLD_ORIGIN`, which drops what it sent and refuses it from then on, so an old file cannot bring back what the restore discarded. Then pull its next update as usual. Do the same after a restore even when the update is not refused: a restored ledger that has decided nothing new looks like an old file. An update that starts after what you hold is refused with what to ask for, and one older than what you hold changes nothing. A room with very many choices or review events sends them in parts: push again after the other machine has pulled and pushed back.
+
+`room push --out` writes a new file. On Linux and macOS only you can read it (mode 0600); on Windows it gets the permissions of its folder, as with `share`. `room pull` records which party of the room is this machine's own; when it cannot tell (both graphs, or neither, came in parcels), name it with `--as PARTY`. `ledger room status ROOM_ID` shows it, and `ledger room forget ROOM_ID --own-party` clears a wrong one.
+
+- **Only one graph made here.** A room syncs between the two machines whose parties made its graphs. On each machine one graph was made there and the other came in a parcel.
+- **A pulled choice speaks only for the other party.** An update cannot confirm for the party whose graph was made on this machine, so a proposal is agreed here only after someone confirms it in this browser. If this machine records a different choice for a party than the other machine sent, the proposal shows as disputed.
+- **Pulled review events are listed beside your own** in the room's data (the API and the agents' `room_read`), marked as from another machine; the browser does not show them yet. They never enter this ledger's review chain, so `ledger reviews verify` and signed hand-offs are unchanged.
+- **A review event whose label or reviewer looks like a credential stays home:** only its hash goes, and push says how many.
+- **An update is not signed,** like a parcel. The same advice about codes and relays applies.
+
 ## Limits
 
 - **A parcel is not signed.** `receive` trusts the file the way `import` trusts a transcript you chose. Take parcels only from people you trust. A relay code shows that the parcel comes from whoever made the code, and nothing more. Signing with the sender's key is a later card.
 - **The receiver cannot check the lines against the sender's transcript.** It checks that the graph is valid against the lines it came with.
-- **Review decisions and room choices do not travel.** Each machine records its own (card R3).
+- **Review decisions and room choices travel only with `room push` and `room pull`** (above), never inside a parcel.
 - **A graph that cites only artifacts** has no line to carry and cannot be shared.
 - **Someone who knows a transcript's exact bytes** can send excerpts under its ID that do not match it. The real file is then refused on import while a graph cites those excerpts.
 - **A parcel is at most 8 MiB.** `share` refuses a graph that cites more text than that.

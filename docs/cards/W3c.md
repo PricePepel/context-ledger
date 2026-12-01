@@ -1,1 +1,0 @@
-| W3c An abstention score that ranks | Unassigned | — | From W3's eval 11: the answer-number log-probability tied at exactly 0 on 42 of 57 proposal answers, and no cutoff certified. Try another score (token margin, a probe, agreement) on proposal rows, then pre-register and certify it on fresh rows | Backlog |

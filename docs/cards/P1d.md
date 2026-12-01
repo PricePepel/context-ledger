@@ -1,1 +1,0 @@
-| P1d Delete a session | Claude Code (for Ruslan) | PR #40, `ruslan/p1d-session-delete` | First part of P1d (Delete and retention): delete one imported session from the store, `DELETE /api/sessions/:id`, `ledger delete` and the browser reader, refused while a graph cites it. Project delete and retention wait for P1b | Done (merged 2026-11-19) |

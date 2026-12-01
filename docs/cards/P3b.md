@@ -1,1 +1,0 @@
-| P3b Review head in signed hand-offs | Claude Code (for Ruslan) | PR #70 (merged) | Signed manifest version 2 records the review chain's event count and head hash (P3, ADR-17) at signing time; `ledger verify` shows them and `ledger reviews verify --bundle <folder>` checks a ledger against them; version 1 bundles still verify | Done |

@@ -1,1 +1,0 @@
-| K2b Test the long-ID fallback | Unassigned | — | From K2 review round 3 (low): no test shows that a card ID over 64 characters gets the `card-<line>` node ID in `scripts/project-ledger.mjs`; add one | Backlog |

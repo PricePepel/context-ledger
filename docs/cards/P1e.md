@@ -1,1 +1,0 @@
-| P1e Loopback API token | Claude Code (for Ruslan) | PR #46, `ruslan/p1e-loopback-token` | ADR-10: a token exchanged for a cookie on the loopback server; CLI and MCP keep working. Needs a human security review before merge | Done (merged 2026-11-19) |

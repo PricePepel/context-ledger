@@ -1,1 +1,0 @@
-| P2c Approval bound to a node hash | Claude Code (for Ruslan) | PR #61, `claude/p2c-node-approval` | `nodeSha256` per version 3 node; a person approves or rejects a hash in the browser; unchanged hashes keep their decision on republish (ADR-7c, 7d). Ali's P3 prototype (#52) keeps its decisions in the browser only, so nothing here clashes with it | Done (merged 2026-11-21) |

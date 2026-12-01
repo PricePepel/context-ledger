@@ -3,6 +3,7 @@ import { diffCounts, diffGraphs } from './diff.mjs';
 import { InputError } from './errors.mjs';
 import { isPartyGraph } from './graph.mjs';
 import { nodeGrounding } from './grounding.mjs';
+import { selfParty, syncedReviewsOf } from './room-sync.mjs';
 
 const hashPattern = /^[a-f0-9]{64}$/u;
 const choices = new Set(['confirm', 'reject']);
@@ -44,6 +45,12 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
   let selectRooms;
   // Prepared on first use: the party column comes from a migration that runs after mounting.
   let selectSameSession;
+  let selectSynced;
+  // Card R3: review events from another machine, beside the graph's own; absent when none.
+  const syncedReviews = (roomId, graph) => {
+    const list = syncedReviewsOf(database, roomId, graph);
+    return list.length > 0 ? { syncedReviews: list } : {};
+  };
   let selectOtherSession;
 
   /**
@@ -100,6 +107,21 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       recorded.get(proposalId).set(party, choice);
     }
 
+    // Card R3 (ADR-24): choices pulled from another machine count only for the other party,
+    // never for this machine's own (recorded on its first pull, or known from the parcel).
+    // Per origin, its latest choice for each proposal and party (the log keeps them all).
+    selectSynced ??= database.prepare(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
+      WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
+        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party) ORDER BY s.origin`);
+    const self = selfParty(database, id, graphs);
+    const synced = new Map();
+    for (const { proposalId, party, choice } of self === null ? [] : selectSynced.all(id)) {
+      if (party === self) continue;
+      if (!synced.has(proposalId)) synced.set(proposalId, new Map());
+      const seen = synced.get(proposalId);
+      seen.set(party, seen.has(party) && seen.get(party) !== choice ? 'disputed' : choice);
+    }
+
     const proposals = [];
     for (const [index, graph] of graphs.entries()) {
       const other = graphs[1 - index];
@@ -107,7 +129,9 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         if (link.graph !== other.id) continue;
         const proposalId = digest('proposal', graph.id, link.type, link.from, link.to);
         const made = recorded.get(proposalId) ?? new Map();
-        const partyChoices = Object.fromEntries(parties.map(party => [party, made.get(party) ?? null]));
+        const pulled = synced.get(proposalId) ?? new Map();
+        const disputed = [...pulled].some(([party, choice]) => choice === 'disputed' || (made.has(party) && made.get(party) !== choice));
+        const partyChoices = Object.fromEntries(parties.map(party => [party, made.get(party) ?? (pulled.get(party) === 'disputed' ? null : pulled.get(party)) ?? null]));
         const values = Object.values(partyChoices);
         proposals.push({
           id: proposalId,
@@ -115,7 +139,8 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
           from: endpoint(graph, link.from),
           to: endpoint(other, link.to),
           choices: partyChoices,
-          state: values.includes('reject') ? 'rejected' : values.every(value => value === 'confirm') ? 'agreed' : 'proposed',
+          state: disputed ? 'disputed' : values.includes('reject') ? 'rejected' : values.every(value => value === 'confirm') ? 'agreed' : 'proposed',
+          ...(pulled.size > 0 ? { syncedChoices: Object.fromEntries(pulled) } : {}),
         });
       }
     }
@@ -132,6 +157,7 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         readyActionIds: graph.readyActionIds,
         currentDecisionIds: graph.currentDecisionIds,
         openQuestionIds: graph.openQuestionIds,
+        ...syncedReviews(id, graph),
       })),
       proposals,
       // A room across projects points at no newer graph in either (P2a review).

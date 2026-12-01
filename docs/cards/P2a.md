@@ -1,1 +1,0 @@
-| P2a Project scope for graphs and MCP | Claude Code (for Ruslan) | PR #58, `claude/p2a-project-scope` | A graph's project is its session's; links and rooms across projects are refused; `session_search`, `graph_list`, `room_list` and the HTTP lists take an optional `project` (ADR-7a) | Done (merged 2026-11-21) |

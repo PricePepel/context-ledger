@@ -1,1 +1,0 @@
-| P4c Free-text secret detection | Claude Code (for Ruslan) | PR #49 (draft), `ruslan/p4c-free-text-secrets` (stacked on #47) | Bearer header values and values after names such as `password=`, cut from P4b because seven review rounds kept finding gaps; start from a written false-positive and false-negative budget and a labelled synthetic corpus | Done (merged 2026-11-19) |

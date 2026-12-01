@@ -1,1 +1,0 @@
-| P2b Message-key and artifact citations | Claude Code (for Ruslan) | PR #59, `claude/p2b-citations` | Packet version 3 cites P1c message keys or registered artifacts; artifacts table per project, schema version 4 (ADR-7b) | Done (merged 2026-11-21) |

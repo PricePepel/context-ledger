@@ -1,1 +1,0 @@
-| P5a Node suites on three systems | Claude Code (for Ruslan) | PR #38, `ruslan/p5a-cross-os-ci` | Run `node --test` and the browser evals on Linux, Windows and macOS in CI. The Windows hang was the runner account's SDDL alias (`LA`) failing the token check, then a test waiting on a dead child | Done (merged 2026-11-20) |
