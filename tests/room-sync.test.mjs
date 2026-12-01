@@ -13,7 +13,7 @@ import { schemaVersion } from '../src/migrate.mjs';
 import { buildParcel, parseParcel, serializeParcel } from '../src/parcel.mjs';
 import { createRelay } from '../src/relay.mjs';
 import { eventHash } from '../src/reviews.mjs';
-import { checkRoomUpdate, maxReviewsPerUpdate, parseRoomUpdate } from '../src/room-sync.mjs';
+import { checkRoomUpdate, maxChoicesPerUpdate, maxReviewsPerUpdate, parseRoomUpdate } from '../src/room-sync.mjs';
 import { roomSyncArgs } from '../src/cli/commands/room.mjs';
 import { InputError, openStore } from '../src/store.mjs';
 
@@ -371,7 +371,7 @@ test('R3 review: the latest acknowledgement counts, even a lower one', t => {
   a.store.receiveRoomUpdate(viaFile(fromB));
   assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 0, 'acknowledged');
   // B lost what it had: its next update acknowledges nothing, so A sends everything again.
-  a.store.receiveRoomUpdate(viaFile({ ...fromB, acks: [{ origin: own, choices: 0, reviews: 0 }] }));
+  a.store.receiveRoomUpdate(viaFile({ ...fromB, sentAt: fromB.sentAt + 1, acks: [{ origin: own, choices: 0, reviews: 0 }] }));
   assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 1);
 });
 
@@ -451,7 +451,7 @@ test('R3 Codex round 2: a sender that went back is refused, and an old file cann
     b.store.receiveRoomUpdate(viaFile(truncated), { replace: true });
     assert.equal(state(b.store, roomId, p1).state, 'proposed', 'the discarded confirm is gone');
     // The file from before the restore is refused now, so the discarded confirm cannot come back.
-    assert.throws(() => b.store.receiveRoomUpdate(viaFile(old)), /starts before what you replaced/u);
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(old)), /written before the full update you replaced with/u);
     assert.equal(state(b.store, roomId, p1).state, 'proposed');
     // Normal sync goes on once B has told A what it holds.
     restored.receiveRoomUpdate(viaFile(b.store.buildRoomUpdate(roomId).update));
@@ -512,6 +512,7 @@ test('R3 Codex round 2: a push carries a bounded number of events and the rest f
   const first = a.store.buildRoomUpdate(roomId);
   assert.equal(first.update.reviews.length, maxReviewsPerUpdate);
   assert.equal(first.more, true);
+  assert.equal(first.update.complete, false);
   assert.equal(first.update.upTo.reviews, first.update.reviews.at(-1).seq);
   b.store.receiveRoomUpdate(viaFile(first.update));
   sync(b, a, roomId);
@@ -556,4 +557,120 @@ test('R3 Codex round 2: what round 1 left untested', async t => {
     reader.close();
   }
   assert.match((await run(['room', 'pull', parcelFile], a.env)).stderr, /not a version 1 Context Ledger room update/u);
+});
+
+/** Ana's second graph from the same session, and a second room with Ben's graph on both machines. */
+function secondRoom(a, b, ga, gb) {
+  const packet = a.store.getGraph(ga.id).packet;
+  const ga2 = a.store.publishGraph({ ...packet, nodes: [...packet.nodes,
+    { id: 'demo', kind: 'decision', label: 'Demo on Friday', evidence: [{ message: `u:${uuid(2, 'a')}` }] }] });
+  send(a, b, ga2.id);
+  b.store.openRoom({ graphIds: [ga2.id, gb.id] });
+  return a.store.openRoom({ graphIds: [ga2.id, gb.id] }).id;
+}
+
+/** Closes a ledger, runs SQL on its file, and opens it again (a restore from a backup). */
+function restore(ledgerOf, sql) {
+  ledgerOf.store.close();
+  const raw = new DatabaseSync(ledgerOf.path);
+  raw.exec(sql);
+  raw.close();
+  return openStore(ledgerOf.path);
+}
+
+test('R3 Codex round 3: an old incremental file cannot undo a replace', t => {
+  const { a, b, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'reject' });
+  sync(a, b, roomId);
+  sync(b, a, roomId);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const incremental = a.store.buildRoomUpdate(roomId).update;
+  assert.deepEqual([incremental.since.choices, incremental.upTo.choices], [1, 2]);
+  b.store.receiveRoomUpdate(viaFile(incremental));
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  const restored = restore(a, `DROP TRIGGER room_choice_log_keep_rows; DELETE FROM room_choice_log WHERE proposal_id = '${p1}';
+    DELETE FROM room_choices WHERE proposal_id = '${p1}';`);
+  try {
+    b.store.receiveRoomUpdate(viaFile(restored.buildRoomUpdate(roomId, { full: true }).update), { replace: true });
+    assert.equal(state(b.store, roomId, p1).state, 'proposed');
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(incremental)), /written before the full update you replaced with/u);
+    assert.equal(state(b.store, roomId, p1).state, 'proposed', 'the discarded confirm stays gone');
+  } finally {
+    restored.close();
+  }
+});
+
+test('R3 Codex round 3: writes in another room cannot hide a sender that went back', t => {
+  const { a, b, ga, gb, roomId, p1, p2 } = pair(t);
+  const other = secondRoom(a, b, ga, gb);
+  assert.equal(a.store.getRoom(other).proposals.length, 0, 'a room without proposals still logs nothing');
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'reject' });
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  sync(a, b, roomId);
+  // A goes back to before its confirm, and the ledger-wide log moves on through another write.
+  const restored = restore(a, `DROP TRIGGER room_choice_log_keep_rows; DELETE FROM room_choice_log WHERE proposal_id = '${p1}';
+    DELETE FROM room_choices WHERE proposal_id = '${p1}';
+    INSERT INTO room_choice_log (room_id, proposal_id, party, choice) VALUES ('${other}', '${'f'.repeat(64)}', 'ana', 'confirm');`);
+  try {
+    const full = restored.buildRoomUpdate(roomId, { full: true }).update;
+    assert.equal(full.upTo.choices, 1, 'positions count this room only');
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(full)), /went back to a backup/u);
+  } finally {
+    restored.close();
+  }
+});
+
+test('R3 Codex round 3: an old acknowledgement pulled again cannot stop a resend', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  sync(a, b, roomId);
+  const acknowledging = b.store.buildRoomUpdate(roomId).update;
+  a.store.receiveRoomUpdate(viaFile(acknowledging));
+  // B loses what it pulled; its next update acknowledges nothing, and A starts over.
+  const restored = restore(b, 'DELETE FROM room_sync_peers; DELETE FROM synced_room_choices;');
+  try {
+    a.store.receiveRoomUpdate(viaFile(restored.buildRoomUpdate(roomId).update));
+    assert.equal(a.store.buildRoomUpdate(roomId).update.since.choices, 0);
+    // The old acknowledging file again: older than what A last heard, so its acknowledgement is ignored.
+    a.store.receiveRoomUpdate(viaFile(acknowledging));
+    assert.equal(a.store.buildRoomUpdate(roomId).update.since.choices, 0);
+  } finally {
+    restored.close();
+  }
+});
+
+test('R3 Codex round 3: a push follows the peer heard from last, so a stale origin cannot stall it', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const fromB = b.store.buildRoomUpdate(roomId).update;
+  // An origin that once sent something and acknowledged nothing.
+  a.store.receiveRoomUpdate(viaFile({ ...fromB, origin: 'c'.repeat(32) }));
+  sync(a, b, roomId);
+  sync(b, a, roomId);
+  assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 0, 'the real peer\'s acknowledgement counts');
+});
+
+test('R3 Codex round 3: only a complete full update replaces, and pull keeps the per-update limits', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const full = a.store.buildRoomUpdate(roomId, { full: true }).update;
+  assert.equal(full.complete, true);
+  assert.throws(() => b.store.receiveRoomUpdate(viaFile({ ...full, complete: false }), { replace: true }), /split into parts/u);
+  const many = Array.from({ length: maxChoicesPerUpdate + 1 }, (_, index) => ({ seq: index + 1, proposalId: p1, party: 'ana', choice: 'confirm' }));
+  assert.throws(() => checkRoomUpdate({ ...full, upTo: { ...full.upTo, choices: many.length }, choices: many }), /not a version 1/u);
+});
+
+test('R3 Codex round 3: a fresh choice before a later conflict in the review events is rolled back', t => {
+  const { a, b, ga, roomId, p1, p2 } = pair(t);
+  const hash = ga.nodeHashes.find(entry => entry.id === 'port').sha256;
+  a.store.reviewNode(ga.id, { nodeId: 'port', nodeSha256: hash, decision: 'approve', reviewer: 'Ana Ito' });
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const good = a.store.buildRoomUpdate(roomId).update;
+  b.store.receiveRoomUpdate(viaFile(good));
+  const before = b.dump();
+  const rewritten = { ...good.reviews[0], decision: 'reject' };
+  const mixed = { ...good, sentAt: good.sentAt + 1, since: { ...good.since, choices: good.upTo.choices }, upTo: { ...good.upTo, choices: good.upTo.choices + 1 },
+    choices: [{ seq: good.upTo.choices + 1, proposalId: p2, party: 'ana', choice: 'confirm' }], reviews: [{ ...rewritten, hash: eventHash(rewritten) }] };
+  assert.throws(() => b.store.receiveRoomUpdate(viaFile(mixed)), /history changed/u);
+  assert.equal(b.dump(), before, 'the fresh choice and the cursors are rolled back');
 });
