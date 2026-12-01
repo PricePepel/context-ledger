@@ -10208,3 +10208,26 @@ Acceptance (synthetic data only; no GPU):
 - E2. `runtime/tests/test_layout.py` fails if a `test*.py` other than itself sits in `runtime/tests/`, if a folder under `runtime/tests/` holding Python files, at any depth, lacks `__init__.py` (discovery would skip it without a word), or if a top-level folder's name is not a package under `runtime/` (`gpu`, from the second clarification, is the one exception). Folders holding no `.py` file, such as a `__pycache__` left by a branch switch, are ignored.
 - E3. `runtime/AGENTS.md` exists, has at most 40 lines, points to the root AGENTS.md, and states: tests use the standard library only, torch is optional and its tests skip without it, the GPU lock procedure before any GPU run, synthetic data only, and only aggregate numbers in commits. A test in `test_layout.py` checks each of these.
 - E4. `node scripts/check.mjs` and `npm run -s test:graph` pass; the command in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml` still runs the whole suite.
+
+### H22 results (2026-11-30, Windows, Python 3.13, no torch)
+
+Measured from `runtime/` with `python -m unittest discover -s tests -t .`, and with a recorder that runs the same discovery and keeps every test's id (module, class, method) with its outcome and skip reason, so the two runs can be compared test by test.
+
+- E1, first baseline: `origin/main` dfd20e4 gave `Ran 703 tests`, `OK (skipped=162)`. After the move: the same 703 ids, each with the same outcome and skip reason, plus the layout tests.
+- E1, final baseline: C17 (#127, 0c1950b) merged into main during the card and added `test_split_facts.py`, which H22 moved to `tests/latent_team/`. On 0c1950b: `Ran 740 tests`, `OK (skipped=188)`. On the branch after the review fixes (merge of main fb9781a): `Ran 747 tests`, `OK (skipped=188)`. None of the 740 ids is missing, none changed its outcome or skip reason, and the 7 new ids are all in `tests.test_layout`.
+- E2: `tests.test_layout` passes on the branch (7 tests). Its temporary-tree tests break each rule in turn: a flat test file, a top-level folder and a nested folder without `__init__.py`, a folder with no runtime package, a `tests/tests` folder, and leftovers holding no `.py` file. The first version did not report the nested folder and flagged the leftovers; review round 1 caught both.
+- E3: `runtime/AGENTS.md` is 24 lines; `RuntimeAgentsTest` checks the link and each rule's phrase.
+- E4: `node scripts/check.mjs` and `npm run -s test:graph` pass (summary lines in the PR). The documented command is unchanged in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml`; one package runs with `-s tests/<package>`.
+
+### H22 review, round 1 (2026-11-30, commit 5feaa08)
+
+Codex had hit its usage limit (until 2026-12-01 00:21), so the independent review came from Claude Fable 5.2, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Two parts. It reproduced `Ran 745 tests`, `OK (skipped=188)` and the same 740 test ids. No high, one medium, five low.
+
+- *(medium)* No results were recorded under the eval, and E1 still named the pre-C17 baseline. Fixed: the results above.
+- *(low)* The handoff still gave 703 tests. Fixed: it now gives 740 plus 7 layout tests.
+- *(low)* The handoff's reason for leaving the old path in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` did not hold: no In-progress card owns either file. Fixed: the handoff now gives the real reason (the brief keeps H22 inside `runtime/`, and `tests/` belongs to H19) and asks the next owner of that test file to fix both strings.
+- *(low)* The eval and the handoff still called C17 #127 an open branch. Fixed.
+- *(low)* The layout check looked only one level down, so a nested folder without `__init__.py` was skipped silently. Fixed, with `test_nested_folders_and_lone_rules_are_reported`.
+- *(low)* Leftover folders with no Python file (a `__pycache__` after a branch switch, `.pytest_cache`) failed the suite locally. Fixed, with `test_leftovers_without_python_are_ignored`.
+- Nits, all fixed: the flat-file rule now matches discovery's `test*.py`; `tests/tests` is reported; the package rule is tested on its own; E2 states the `gpu` exception.
+- Optional and FYI, not fixed: the board row still listed the CI job and `tests/gpu/`, which the clarifications drop (the row now says so); the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
