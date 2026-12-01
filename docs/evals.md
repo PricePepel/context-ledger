@@ -10282,7 +10282,7 @@ Clarifications:
 - Check 3: `node scripts/doc-links.mjs --readme-from origin/main` → `49 Markdown files, 0 findings`. README.md is 85 lines (257 before).
 - Check 2: the commit "move user pages into docs/user" changes four files, all renames at 100%; `git log --follow docs/user/how-to/share-a-graph.md` reaches the R1 commits that wrote `docs/parcels.md`.
 - `node scripts/doc-links.mjs --self-test` → `12 cases pass`.
-- Check 5: SUITES_PLACEHOLDER
+- Check 5, on the branch after merging `main` at fb9781a (Windows, with the CPU at 100% from about 130 node processes of other sessions): `node scripts/check.mjs` → `check: 408 files, no findings`; `npm run -s test:graph` → 9 of 9. `node --test tests/*.test.mjs` (run before that merge, on the same docs) → 959 tests, 939 pass, 14 skipped, 6 fail. The 6 are time-bounded tests in `handoff-bench`, `secrets`, `token` and `paging`, none of which reads a doc. Run alone, `secrets` and `token` pass and `handoff-bench` still times out under that load. The tests that read the README and docs (`launch-docs`, `integrations`, `integrations-t3`, `brand`, `check`, `console`) pass; `sign` timed out under the same load. The clean run is CI on PR #141. Playwright and the Python runtime suite were not run locally (docs and one standalone script only).
 
 ### Review of H23
 
