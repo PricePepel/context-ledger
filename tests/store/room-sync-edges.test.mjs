@@ -69,3 +69,42 @@ test('R3 Codex round 7: the latest pulled choice is found through an index', t =
     raw.close();
   }
 });
+
+test('R3 Codex round 8: a room with many pulled review events still reads through MCP, in pages', async t => {
+  const { pagedJson } = await import('../../src/mcp/pages.mjs');
+  const { maxResultCharacters, resultSize } = await import('../../src/paging.mjs');
+  const { a, roomId } = pair(t);
+  const room = a.store.getRoom(roomId);
+  const label = 'Ship the adapter on Friday after the review. '.repeat(9);
+  const many = Array.from({ length: 200 }, (_, index) => ({ origin: 'c'.repeat(32), nodeId: `node-${index}`, nodeSha256: 'd'.repeat(64), decision: 'edit',
+    label, reviewer: 'Ben Ono', decidedAt: '2026-12-01T00:00:00.000Z', event: index.toString(16).padStart(64, '0') }));
+  room.parties[0].syncedReviews = many;
+  const page = pagedJson('room_read', { room }, { kind: 'room', fromItem: 1, note: next => `Call room_read with fromItem ${next}.` });
+  const text = page.content[0].text;
+  assert.ok(resultSize(text) <= maxResultCharacters);
+  assert.match(text, /fromItem/u, 'the rest comes in later pages');
+});
+
+test('R3 Codex round 8: an event first held as its hash alone gets its content from a later full copy', t => {
+  const { a, b, ga, roomId } = pair(t);
+  const hash = ga.nodeHashes.find(entry => entry.id === 'port').sha256;
+  a.store.reviewNode(ga.id, { nodeId: 'port', nodeSha256: hash, decision: 'approve', reviewer: 'Ana Ito' });
+  const update = a.store.buildRoomUpdate(roomId).update;
+  // The same chain, with the event's content left out.
+  b.store.receiveRoomUpdate(viaFile({ ...update, reviews: [], withheld: update.reviews.map(event => ({ seq: event.seq, hash: event.hash })) }));
+  assert.equal(b.store.getRoom(roomId).parties.find(party => party.party === 'ana').syncedReviews, undefined);
+  b.store.receiveRoomUpdate(viaFile(update));
+  assert.equal(b.store.getRoom(roomId).parties.find(party => party.party === 'ana').syncedReviews.length, 1);
+});
+
+test('R3 Codex round 8: each origin\'s latest event on a node is found through an index', t => {
+  const { a } = pair(t);
+  const raw = new DatabaseSync(a.path, { readOnly: true });
+  try {
+    const plan = raw.prepare(`EXPLAIN QUERY PLAN SELECT max(t.seq) FROM synced_review_events t WHERE t.room_id = ? AND t.session_id = ? AND t.party = ?
+      AND t.node_id = ? AND t.node_sha256 = ? AND t.origin = ?`).all('a', 'b', 'c', 'd', 'e', 'f').map(row => row.detail).join(' ');
+    assert.match(plan, /synced_review_events_latest/u);
+  } finally {
+    raw.close();
+  }
+});

@@ -52,15 +52,13 @@ export function selfParty(database, roomId, graphs) {
  */
 export function syncedReviewsOf(database, roomId, graph) {
   if (graph?.packet.version !== 3 || !Array.isArray(graph.nodeHashes)) return [];
-  const rows = database.prepare(`SELECT origin, seq, hash, node_id AS nodeId, node_sha256 AS nodeSha256, decision, label_json AS labelJson,
-    reviewer, decided_at AS decidedAt FROM synced_review_events WHERE room_id = ? AND session_id = ? AND party = ? ORDER BY origin, seq`)
-    .all(roomId, graph.packet.sessionId, graph.packet.party);
-  const current = new Map(graph.nodeHashes.map(entry => [entry.id, entry.sha256]));
-  const latest = new Map();
-  for (const row of rows) {
-    if (current.get(row.nodeId) === row.nodeSha256) latest.set(`${row.origin}\0${row.nodeId}`, row);
-  }
-  return [...latest.values()].map(({ origin, hash, nodeId, nodeSha256, decision, labelJson, reviewer, decidedAt }) => ({
+  // One indexed lookup per node of the snapshot, so the cost follows the graph and the
+  // origins, not how many events were pulled (Codex round 8).
+  const latestOnNode = database.prepare(`SELECT origin, seq, hash, node_id AS nodeId, node_sha256 AS nodeSha256, decision, label_json AS labelJson,
+    reviewer, decided_at AS decidedAt FROM synced_review_events e WHERE room_id = ? AND session_id = ? AND party = ? AND node_id = ? AND node_sha256 = ?
+    AND seq = (SELECT max(t.seq) FROM synced_review_events t WHERE t.room_id = e.room_id AND t.session_id = e.session_id AND t.party = e.party
+      AND t.node_id = e.node_id AND t.node_sha256 = e.node_sha256 AND t.origin = e.origin) ORDER BY origin`);
+  return graph.nodeHashes.flatMap(entry => latestOnNode.all(roomId, graph.packet.sessionId, graph.packet.party, entry.id, entry.sha256)).map(({ origin, hash, nodeId, nodeSha256, decision, labelJson, reviewer, decidedAt }) => ({
     origin, nodeId, nodeSha256, decision, ...(decision === 'edit' ? { label: JSON.parse(labelJson) } : {}), reviewer, decidedAt, event: hash,
   }));
 }
@@ -277,7 +275,10 @@ export function mountRoomSync(database, readGraph, getRoom) {
         }
         const addEvent = statement(`INSERT INTO synced_review_events (origin, room_id, seq, hash, prev, session_id, party, node_id, node_sha256, decision,
           label_json, reviewer, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-        for (const event of update.reviews.filter(entry => fresh.has(`reviews\0${entry.seq}`))) {
+        // An event held so far as its hash alone (a copy sent with it withheld) gets its
+        // content when an update brings the full event at the same, already checked, link.
+        const hasEvent = statement('SELECT 1 AS yes FROM synced_review_events WHERE origin = ? AND room_id = ? AND seq = ?');
+        for (const event of update.reviews.filter(entry => fresh.has(`reviews\0${entry.seq}`) || !hasEvent.get(origin, roomId, entry.seq))) {
           addEvent.run(origin, roomId, event.seq, event.hash, event.prev, event.sessionId, event.party, event.nodeId, event.nodeSha256, event.decision,
             event.decision === 'edit' ? JSON.stringify(event.label) : null, event.reviewer, event.decidedAt);
           added.reviews += 1;

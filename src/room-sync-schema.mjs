@@ -71,6 +71,8 @@ export const roomSyncSchema = `
     decided_at TEXT NOT NULL,
     PRIMARY KEY (origin, room_id, seq)
   ) STRICT;
+  -- Per node of a room's graph, each origin's latest event, found by index (Codex round 8).
+  CREATE INDEX IF NOT EXISTS synced_review_events_latest ON synced_review_events (room_id, session_id, party, node_id, node_sha256, origin, seq);
   CREATE TABLE IF NOT EXISTS synced_links (
     origin TEXT NOT NULL,
     room_id TEXT NOT NULL REFERENCES rooms(id),
