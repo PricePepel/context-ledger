@@ -10,7 +10,7 @@ import { ledgerDatabasePath } from '../../sign.mjs';
 import { terminalLabel } from '../../text.mjs';
 
 const usage = 'Usage: npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full]\n' +
-  '       npm run ledger -- room pull <update-file> | --from <code>';
+  '       npm run ledger -- room pull <update-file> | --from <code> [--replace]';
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** The command a person typed after `room`, or an Error with the usage text. */
@@ -18,18 +18,19 @@ export function roomSyncArgs(args) {
   let parsed;
   try {
     parsed = parseArgs({ args: args.slice(1), allowPositionals: true, strict: true,
-      options: { out: { type: 'string' }, relay: { type: 'string' }, full: { type: 'boolean' }, from: { type: 'string' } } });
+      options: { out: { type: 'string' }, relay: { type: 'string' }, full: { type: 'boolean' }, from: { type: 'string' }, replace: { type: 'boolean' } } });
   } catch {
     throw new Error(usage);
   }
   const { values, positionals } = parsed;
-  if (args[0] === 'push' && positionals.length === 1 && /^[a-f0-9]{64}$/u.test(positionals[0]) && values.from === undefined
+  if (args[0] === 'push' && positionals.length === 1 && /^[a-f0-9]{64}$/u.test(positionals[0]) && values.from === undefined && values.replace === undefined
     && (values.out === undefined) !== (values.relay === undefined) && (values.out ?? values.relay) !== '') {
     return { action: 'push', roomId: positionals[0], out: values.out, relay: values.relay, full: values.full === true };
   }
   if (args[0] === 'pull' && values.out === undefined && values.relay === undefined && values.full === undefined) {
-    if (values.from && positionals.length === 0) return { action: 'pull', code: values.from };
-    if (values.from === undefined && positionals.length === 1 && positionals[0] !== '') return { action: 'pull', filePath: positionals[0] };
+    const replace = values.replace === true;
+    if (values.from && positionals.length === 0) return { action: 'pull', code: values.from, replace };
+    if (values.from === undefined && positionals.length === 1 && positionals[0] !== '') return { action: 'pull', filePath: positionals[0], replace };
   }
   throw new Error(usage);
 }
@@ -114,6 +115,9 @@ async function push(roomId, out, relay, full) {
   const { update, withheld } = built;
   console.log(`${origin === undefined ? `Room update written to ${terminalLabel(out)}` : `Room update sent to the relay at ${terminalLabel(origin)}`}\n` +
     `Room: ${roomId}\nIt carries ${plural(update.choices.length, 'choice')} of party ${terminalLabel(update.party)} and ${plural(update.reviews.length, 'review event')}.`);
+  if (update.since.choices > 0 || update.since.reviews > 0) {
+    console.log('It starts after what the other machine said it holds. To send everything, push with --full.');
+  }
   if (withheld > 0) console.log(`${plural(withheld, 'review event')} whose label or reviewer looks like a credential ${withheld === 1 ? 'was' : 'were'} left out.`);
   if (origin === undefined) {
     console.log('On the other machine, run: ledger room pull <this file>');
@@ -124,10 +128,10 @@ async function push(roomId, out, relay, full) {
   if (client.isLoopback(origin)) console.error('Note: the relay address is a loopback address, so only this machine can use this code.');
 }
 
-async function store(update) {
+async function store(update, replace) {
   const ledger = await openLedger(false);
   try {
-    const { room, choices, reviews } = ledger.receiveRoomUpdate(update);
+    const { room, choices, reviews } = ledger.receiveRoomUpdate(update, { replace });
     const agreed = room.proposals.filter(proposal => proposal.state === 'agreed').length;
     const disputed = room.proposals.filter(proposal => proposal.state === 'disputed').length;
     console.log(`Room ${room.id}: ${plural(choices, 'choice')} and ${plural(reviews, 'review event')} from another machine added.\n` +
@@ -139,12 +143,12 @@ async function store(update) {
   }
 }
 
-async function pull(filePath, code) {
-  if (code === undefined) return store(parseRoomUpdate(await readUpdateFile(filePath)));
+async function pull(filePath, code, replace) {
+  if (code === undefined) return store(parseRoomUpdate(await readUpdateFile(filePath)), replace);
   const client = await import('../../relay-client.mjs');
   const { origin, secret } = client.parseCode(code);
   const sealed = await client.fetchSealed(origin, secret);
-  await store(parseRoomUpdate(client.openParcel(secret, sealed)));
+  await store(parseRoomUpdate(client.openParcel(secret, sealed)), replace);
   console.log(await client.deleteSealed(origin, secret)
     ? 'The relay says it deleted its sealed copy.'
     : 'The relay did not confirm that it deleted its sealed copy. A Context Ledger relay deletes a copy after 24 hours; a relay that is not one may keep it.');
@@ -153,5 +157,5 @@ async function pull(filePath, code) {
 /** Runs `ledger room push|pull ...`. */
 export async function roomSyncCommand(args) {
   const command = roomSyncArgs(args);
-  return command.action === 'push' ? push(command.roomId, command.out, command.relay, command.full) : pull(command.filePath, command.code);
+  return command.action === 'push' ? push(command.roomId, command.out, command.relay, command.full) : pull(command.filePath, command.code, command.replace);
 }

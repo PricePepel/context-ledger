@@ -111,7 +111,10 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
     // Card R3 (ADR-23): choices pulled from another machine count only for the party whose
     // graph this ledger received, and only while exactly one of the two was received.
     selectReceived ??= database.prepare('SELECT 1 AS yes FROM session_excerpts WHERE session_id = ?');
-    selectSynced ??= database.prepare('SELECT proposal_id AS proposalId, party, choice FROM synced_room_choices WHERE room_id = ? ORDER BY origin');
+    // Per origin, its latest choice for each proposal and party (the log keeps them all).
+    selectSynced ??= database.prepare(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
+      WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
+        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party) ORDER BY s.origin`);
     const receivedParties = graphs.filter(graph => selectReceived.get(graph.packet.sessionId)).map(graph => graph.packet.party);
     const synced = new Map();
     for (const { proposalId, party, choice } of receivedParties.length === 1 ? selectSynced.all(id) : []) {

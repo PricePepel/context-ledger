@@ -108,6 +108,8 @@ npm run --silent ledger -- room pull --from CODE
 
 A push carries this machine's own party's choices and the review events on the room's two graphs, from after what the other machine last said it holds (it says so in its own updates; `--full` sends everything). Pulling the same update twice changes nothing.
 
+If the other machine's ledger was restored from a backup, its history no longer matches what it sent before, and `room pull` refuses the update. If you trust it, ask for `room push ROOM_ID --full` and pull that with `room pull <file> --replace`, which replaces everything that machine sent about the room.
+
 - **Only one graph made here.** A room syncs between the two machines whose parties made its graphs. On each machine one graph was made there and the other came in a parcel.
 - **A pulled choice speaks only for the other party.** An update cannot confirm for the party whose graph was made on this machine, so a proposal is agreed here only after someone confirms it in this browser. If this machine records a different choice for a party than the other machine sent, the proposal shows as disputed.
 - **Pulled review events are shown beside your own,** marked as from another machine. They never enter this ledger's review chain, so `ledger reviews verify` and signed hand-offs are unchanged.

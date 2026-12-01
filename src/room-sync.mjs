@@ -53,7 +53,7 @@ export const roomSyncSchema = `
     party TEXT NOT NULL,
     choice TEXT NOT NULL CHECK (choice IN ('confirm', 'reject')),
     seq INTEGER NOT NULL,
-    PRIMARY KEY (origin, room_id, proposal_id, party)
+    PRIMARY KEY (origin, room_id, seq)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS synced_review_events (
     origin TEXT NOT NULL,
@@ -82,6 +82,9 @@ export const roomSyncSchema = `
 `;
 
 const notUpdate = 'This is not a version 1 Context Ledger room update.';
+const historyChanged = 'The other ledger\'s history changed since its last update (it may have been restored from a backup), so this update was not stored. '
+  + 'If you trust it, ask for a full update (room push --full) and pull it with --replace.';
+const needsFull = 'Only a full update (room push --full) can replace what another machine sent.';
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const exactKeys = (value, required, optional = []) => isObject(value)
   && Object.keys(value).every(key => required.includes(key) || optional.includes(key)) && required.every(key => Object.hasOwn(value, key));
@@ -235,8 +238,14 @@ export function mountRoomSync(database, readGraph, getRoom) {
       return { update: checkRoomUpdate(update), withheld };
     },
 
-    /** Card R3: stores a checked update in one transaction, or nothing. Returns what it added. */
-    receiveRoomUpdate(update) {
+    /**
+     * Card R3: stores a checked update in one transaction, or nothing. Returns what it added.
+     * A sequence number of one origin that comes back with other content means that ledger's
+     * history changed (a restored backup, or a forged update): refused, unless the person
+     * passes replace with a full update, which then stands for all that origin said about
+     * this room.
+     */
+    receiveRoomUpdate(update, { replace = false } = {}) {
       checkRoomUpdate(update);
       database.exec('BEGIN IMMEDIATE');
       let pending = true;
@@ -254,11 +263,23 @@ export function mountRoomSync(database, readGraph, getRoom) {
         if (!update.reviews.every(event => pairs.has(`${event.sessionId}\0${event.party}`))) {
           throw new InputError('This update carries a review event for a graph that is not in the room.');
         }
-        const setChoice = statement(`INSERT INTO synced_room_choices (origin, room_id, proposal_id, party, choice, seq) VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT (origin, room_id, proposal_id, party) DO UPDATE SET choice = excluded.choice, seq = excluded.seq WHERE excluded.seq > seq`);
+        if (replace) {
+          if (update.since.choices !== 0 || update.since.reviews !== 0) throw new InputError(needsFull);
+          statement('DELETE FROM synced_room_choices WHERE origin = ? AND room_id = ?').run(update.origin, update.roomId);
+          const forget = statement('DELETE FROM synced_review_events WHERE origin = ? AND session_id = ? AND party = ?');
+          for (const graph of graphs) forget.run(update.origin, graph.packet.sessionId, graph.packet.party);
+        }
+        const storedChoice = statement('SELECT proposal_id AS proposalId, party, choice FROM synced_room_choices WHERE origin = ? AND room_id = ? AND seq = ?');
+        const addChoice = statement('INSERT INTO synced_room_choices (origin, room_id, proposal_id, party, choice, seq) VALUES (?, ?, ?, ?, ?, ?)');
         let choices = 0;
         for (const entry of update.choices) {
-          choices += Number(setChoice.run(update.origin, update.roomId, entry.proposalId, entry.party, entry.choice, entry.seq).changes);
+          const have = storedChoice.get(update.origin, update.roomId, entry.seq);
+          if (have) {
+            if (have.proposalId !== entry.proposalId || have.party !== entry.party || have.choice !== entry.choice) throw new InputError(historyChanged);
+            continue;
+          }
+          addChoice.run(update.origin, update.roomId, entry.proposalId, entry.party, entry.choice, entry.seq);
+          choices += 1;
         }
         const stored = statement('SELECT hash FROM synced_review_events WHERE origin = ? AND seq = ?');
         const addEvent = statement(`INSERT INTO synced_review_events (origin, seq, hash, prev, session_id, party, node_id, node_sha256, decision,
@@ -267,7 +288,7 @@ export function mountRoomSync(database, readGraph, getRoom) {
         for (const event of update.reviews) {
           const have = stored.get(update.origin, event.seq);
           if (have) {
-            if (have.hash !== event.hash) throw new InputError('The other ledger\'s review history changed since its last update, so this one was not stored.');
+            if (have.hash !== event.hash) throw new InputError(historyChanged);
             continue;
           }
           addEvent.run(update.origin, event.seq, event.hash, event.prev, event.sessionId, event.party, event.nodeId, event.nodeSha256, event.decision,
@@ -277,13 +298,17 @@ export function mountRoomSync(database, readGraph, getRoom) {
         const peer = statement('SELECT got_choices, got_reviews, acked_choices, acked_reviews FROM room_sync_peers WHERE room_id = ? AND origin = ?')
           .get(update.roomId, update.origin) ?? { got_choices: 0, got_reviews: 0, acked_choices: 0, acked_reviews: 0 };
         // What this ledger now holds without a gap: an update that starts past it leaves it where it was.
-        const got = field => (update.since[field] <= peer[`got_${field}`] ? Math.max(peer[`got_${field}`], update.upTo[field]) : peer[`got_${field}`]);
+        // After a replace, exactly what the full update covers.
+        const got = field => (replace ? update.upTo[field]
+          : update.since[field] <= peer[`got_${field}`] ? Math.max(peer[`got_${field}`], update.upTo[field]) : peer[`got_${field}`]);
+        // The peer's latest word on what it holds, even when lower: it may have lost data.
+        // An update without an entry for this ledger keeps what the peer said before.
         const ack = update.acks.find(entry => entry.origin === own);
         statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (room_id, origin) DO UPDATE SET got_choices = excluded.got_choices, got_reviews = excluded.got_reviews,
             acked_choices = excluded.acked_choices, acked_reviews = excluded.acked_reviews`)
           .run(update.roomId, update.origin, got('choices'), got('reviews'),
-            Math.max(peer.acked_choices, ack?.choices ?? 0), Math.max(peer.acked_reviews, ack?.reviews ?? 0));
+            ack?.choices ?? peer.acked_choices, ack?.reviews ?? peer.acked_reviews);
         database.exec('COMMIT');
         pending = false;
         return { room: getRoom(update.roomId), choices, reviews };

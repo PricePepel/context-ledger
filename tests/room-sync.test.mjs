@@ -229,7 +229,7 @@ test('R3: anything wrong in an update refuses all of it in fixed words', t => {
   assert.throws(() => b.store.receiveRoomUpdate({ ...good, reviews: [{ ...otherSession, hash: eventHash(otherSession) }] }), /graph that is not in the room/u);
   assert.throws(() => a.store.receiveRoomUpdate(good), /written by this ledger/u);
   assert.equal(b.dump(), before, 'nothing stored');
-  // A sequence number that comes back with another event: that ledger's history changed.
+  // A sequence number that comes back with other content: that ledger's history changed.
   b.store.receiveRoomUpdate(good);
   const rewritten = { ...good.reviews[0], decision: 'reject' };
   assert.throws(() => b.store.receiveRoomUpdate({ ...good, reviews: [{ ...rewritten, hash: eventHash(rewritten) }] }), /history changed/u);
@@ -319,9 +319,75 @@ test('R3: room push and pull take one source and one target', () => {
   const id = 'a'.repeat(64);
   assert.deepEqual(roomSyncArgs(['push', id, '--out', 'x.json']), { action: 'push', roomId: id, out: 'x.json', relay: undefined, full: false });
   assert.equal(roomSyncArgs(['push', id, '--relay', 'http://127.0.0.1:1', '--full']).full, true);
-  assert.deepEqual(roomSyncArgs(['pull', 'x.json']), { action: 'pull', filePath: 'x.json' });
-  assert.deepEqual(roomSyncArgs(['pull', '--from', 'code']), { action: 'pull', code: 'code' });
-  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['push', id, '--out', 'x', '--bogus']]) {
+  assert.deepEqual(roomSyncArgs(['pull', 'x.json']), { action: 'pull', filePath: 'x.json', replace: false });
+  assert.deepEqual(roomSyncArgs(['pull', '--from', 'code', '--replace']), { action: 'pull', code: 'code', replace: true });
+  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['push', id, '--out', 'x', '--replace'], ['push', id, '--out', 'x', '--bogus']]) {
     assert.throws(() => roomSyncArgs(args), /^Error: Usage: npm run ledger -- room push/u, JSON.stringify(args));
+  }
+});
+
+test('R3 review: a peer restored from a backup is refused until the person replaces what it sent', t => {
+  const { a, b, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  sync(a, b, roomId);
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  assert.equal(state(b.store, roomId, p1).state, 'agreed');
+  // A goes back to a backup taken before its two choices, then Ana rejects p1 (seq 1 again).
+  a.store.close();
+  const raw = new DatabaseSync(a.path);
+  raw.exec("DROP TRIGGER room_choice_log_keep_rows; DELETE FROM room_choice_log; DELETE FROM room_choices; DELETE FROM sqlite_sequence WHERE name = 'room_choice_log';");
+  raw.close();
+  const restored = openStore(a.path);
+  try {
+    restored.decide(roomId, { proposalId: p1, party: 'ana', choice: 'reject' });
+    // B acknowledges 2, above A's top of 1, so A starts over; B sees seq 1 with other content.
+    restored.receiveRoomUpdate(viaFile(b.store.buildRoomUpdate(roomId).update));
+    const next = restored.buildRoomUpdate(roomId).update;
+    assert.deepEqual(next.since, { choices: 0, reviews: 0 }, 'an acknowledgement above what this ledger holds starts over');
+    const before = b.dump();
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(next)), /history changed[^]*--replace/u);
+    assert.equal(b.dump(), before);
+    assert.equal(state(b.store, roomId, p1).state, 'agreed', 'unchanged until the person decides');
+    // The person trusts it: a full update replaces everything A said about this room.
+    const incremental = { ...next, since: { choices: 0, reviews: 1 }, upTo: { ...next.upTo, reviews: Math.max(1, next.upTo.reviews) } };
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(incremental), { replace: true }), /Only a full update/u);
+    b.store.receiveRoomUpdate(viaFile(restored.buildRoomUpdate(roomId, { full: true }).update), { replace: true });
+    assert.equal(state(b.store, roomId, p1).state, 'rejected');
+    assert.deepEqual(state(b.store, roomId, p1).syncedChoices, { ana: 'reject' });
+    assert.equal(state(b.store, roomId, p2).choices.ana, null, 'what the restored ledger no longer says is gone');
+  } finally {
+    restored.close();
+  }
+});
+
+test('R3 review: the latest acknowledgement counts, even a lower one', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  sync(a, b, roomId);
+  const fromB = b.store.buildRoomUpdate(roomId).update;
+  const own = a.store.buildRoomUpdate(roomId).update.origin;
+  a.store.receiveRoomUpdate(viaFile(fromB));
+  assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 0, 'acknowledged');
+  // B lost what it had: its next update acknowledges nothing, so A sends everything again.
+  a.store.receiveRoomUpdate(viaFile({ ...fromB, acks: [{ origin: own, choices: 0, reviews: 0 }] }));
+  assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 1);
+});
+
+test('R3 review: the view never counts a pulled choice for the party whose graph was made here', t => {
+  const { a, roomId, p1 } = pair(t);
+  a.store.close();
+  const raw = new DatabaseSync(a.path);
+  raw.prepare("INSERT INTO synced_room_choices (origin, room_id, proposal_id, party, choice, seq) VALUES (?, ?, ?, 'ana', 'confirm', 1)").run('c'.repeat(32), roomId, p1);
+  raw.prepare("INSERT INTO synced_room_choices (origin, room_id, proposal_id, party, choice, seq) VALUES (?, ?, ?, 'ben', 'confirm', 2)").run('c'.repeat(32), roomId, p1);
+  raw.close();
+  const store = openStore(a.path);
+  try {
+    const proposal = state(store, roomId, p1);
+    assert.deepEqual(proposal.choices, { ana: null, ben: 'confirm' });
+    assert.deepEqual(proposal.syncedChoices, { ben: 'confirm' });
+    assert.equal(proposal.state, 'proposed');
+  } finally {
+    store.close();
   }
 });
