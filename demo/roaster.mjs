@@ -247,7 +247,10 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
   // "7am–"); "Hours: 3pm - evenings 9pm" stays a range, as before D4b.
   // A time that itself ends a range ("7am-11am - 3pm", "7am to about 11am - 3pm") is not such a
   // lead: 3pm starts the next.
-  const closingLead = new RegExp(String.raw`(\bclos(e|es|ing)(\s+at)?|(?<!([\p{Pd}\d]|\bto|\buntil|\btill|\bthrough|\bthru)\s*((about|around|approx|approximately|roughly|circa|ca)\.?\s+)?)(?<![:.])${clock}\s*(\p{Pd}|to\b))\s*$`, 'u').test(lead);
+  // And a range counts only in a sentence about opening hours ("Open 7am–3pm — …"), not a side
+  // event's ("Happy hour 3pm–5pm — espresso half price").
+  const hoursSentence = /\b(open|opens|opening|hours)\b[^.|!?]*$/u.test(p.text.slice(Math.max(0, match.index - 60), match.index));
+  const closingLead = /\bclos(e|es|ing)(\s+at)?\s*$/u.test(lead) || (hoursSentence && new RegExp(String.raw`(?<!([\p{Pd}\d]|\bto|\buntil|\btill|\bthrough|\bthru)\s*((about|around|approx|approximately|roughly|circa|ca)\.?\s+)?)(?<![:.])${clock}\s*(\p{Pd}|to\b)\s*$`, 'u').test(lead));
   const startsRange = /^\s*(\p{Pd}|to\b|until\b|till\b|through\b)/u.test(trail) && !(closingLead && dashNote.test(trail));
   if (startsRange || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);

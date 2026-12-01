@@ -50,7 +50,10 @@ test('D4b item 2: a dash after a closing time starts a note only when a note pla
     // Review round 10: a word between "to" and the first range's end.
     'Hours: 7am to about 11am - 3pm - closing at 9pm.']);
   for (const hours of ['Hours: 5pm - 21.00', 'Hours: 7am-11am - 5pm - sundown', 'Hours: 7am to 11am - 5pm - closing at 9pm',
-    'Hours: 7am-11:30am - 5pm - closing at 9pm', 'Hours: 7am to about 11am - 5pm - closing at 9pm.']) {
+    'Hours: 7am-11:30am - 5pm - closing at 9pm', 'Hours: 7am to about 11am - 5pm - closing at 9pm.',
+    // Review round 11: a side event's range is not the café's closing time.
+    'Open 7am–3pm daily. Happy hour 3pm–5pm — espresso half price.', 'Open 7am–3pm. Yoga 3pm–5pm — mats provided.',
+    'Open 11am to 3pm. Happy hour 3pm to 5pm — espresso half price.', 'Closes at 3pm. Live music 2pm–5pm — no cover.']) {
     assert.equal(meets('Old closing time 17:00', `<p>${hours}</p>`), false, hours);
   }
   expect(closes, true, ['Hours: 7am to 3pm — last orders at 2:45']);
@@ -102,4 +105,9 @@ test('D4b item 4: "Tuesday, closed." is a closure when only day names come befor
     'Open from 8 a.m. Tuesday, closed.', 'Tuesday, closed... except from 8am to noon.', 'Tuesday, closed (8am-12pm only).',
     // Review round 10: "am." does not end the clause; a reopening note limits the closure.
     'Open Wednesday at 8 am. and Tuesday, closed.', 'Tuesday, closed (service resumes at noon).']);
+});
+
+test('D4b review round 11: a side event\'s range is not the closing time', () => {
+  expect(closes, false, ['Brunch Sat 1pm–3pm — mimosas.', 'Happy hour 1pm–3pm — cold brew specials.']);
+  expect(closes, true, ['Open daily 7am–3pm — kitchen closes at 2:30.', 'Bakery hours 5am – 3pm — fresh bread at 5pm.']);
 });
