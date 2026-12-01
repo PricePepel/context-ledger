@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants, lstat, open } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { handoffMarkdown } from './handoff.mjs';
 import { setupAgents } from './install.mjs';
@@ -11,6 +11,7 @@ import {
 } from './sign.mjs';
 import { inlineText, terminalJson, terminalLabel, terminalLine } from './text.mjs';
 import { clientToken } from './token.mjs';
+import { openCurrentStore, plural, readSmallFile } from './cli/common.mjs';
 
 const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--project <slug>] [query]\n' +
   '       npm run ledger -- import --provider claude|codex <file.jsonl>\n' +
@@ -31,7 +32,6 @@ const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--proj
   '       npm run ledger -- login\n' +
   '       npm run ledger -- import-t3 <copy-of-statev2.sqlite> [--thread <id>] [--list]\n' +
   '       npm run ledger -- install|uninstall [--agent claude|codex] [--dry-run]';
-const maxGraphPacketBytes = 8 * 1024 * 1024;
 
 // parseArgs errors quote the user's argument, so they are replaced by the usage text.
 function options(args, spec) {
@@ -169,33 +169,6 @@ function command(argv) {
     }
   }
   throw new Error(usage);
-}
-
-/** The bytes of a regular file of at most 8 MiB; `name` starts the error sentences. */
-async function readSmallFile(path, name) {
-  let file;
-  try {
-    file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error(`${name} must be a regular file.`);
-    if (stat.size > maxGraphPacketBytes) throw new Error(`${name} exceeds 8 MiB.`);
-
-    // Keep the limit if the file grows between stat and read.
-    const buffer = Buffer.allocUnsafe(maxGraphPacketBytes + 1);
-    let size = 0;
-    while (size < buffer.length) {
-      const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
-      if (bytesRead === 0) break;
-      size += bytesRead;
-    }
-    if (size > maxGraphPacketBytes) throw new Error(`${name} exceeds 8 MiB.`);
-    return buffer.subarray(0, size);
-  } catch (error) {
-    if (error.code) throw new Error(`Cannot read ${name.toLowerCase()} file.`);
-    throw error;
-  } finally {
-    await file?.close();
-  }
 }
 
 const readGraphPacket = packetPath => readSmallFile(packetPath, 'Graph packet');
@@ -408,40 +381,6 @@ async function verifyCommand(dir, fingerprint) {
   }
 }
 
-// Read one session straight from the ledger database, in this process (design ADR-2: one
-// core behind CLI, HTTP and MCP). Signing never asks whatever answers on PORT for the
-// content it signs.
-/**
- * Opens the ledger database read-only, only if it is already at this build's schema. It
- * never creates, migrates or writes the file, and the schema check and every read share
- * the one connection, so a file swapped in afterwards is never read instead (card P3c).
- */
-async function openCurrentStore(databasePath, upgradeHint) {
-  try {
-    await lstat(databasePath);
-  } catch (error) {
-    // Never create an empty database just to find no session in it.
-    if (error.code === 'ENOENT') throw new Error('No ledger database. Import a session first, or set CONTEXT_LEDGER_DB.');
-    throw new Error('Cannot open the ledger database.');
-  }
-  // Loaded only here: node:sqlite prints an experimental warning when it loads.
-  const { openStore } = await import('./store.mjs');
-  const { schemaVersion } = await import('./migrate.mjs');
-  try {
-    return openStore(databasePath, { readOnly: true });
-  } catch (error) {
-    if (error.code === 'LEDGER_SCHEMA' && error.version > schemaVersion) {
-      throw new Error(`This ledger database was written by a newer Context Ledger (schema ${error.version}). ` +
-        'Use that version or another CONTEXT_LEDGER_DB.');
-    }
-    if (error.code === 'LEDGER_SCHEMA') {
-      throw new Error('This ledger database has an older schema. Start Context Ledger once with npm start ' +
-        `to upgrade it, then ${upgradeHint} again.`);
-    }
-    throw new Error('Cannot open the ledger database.');
-  }
-}
-
 /** Card P3b review: the review chain, read on the one read-only connection that checks the schema. */
 async function readReviewChain(databasePath, trustedHead) {
   const store = await openCurrentStore(databasePath, 'verify');
@@ -517,8 +456,6 @@ async function reviewsVerifyCommand(trustedHead, bundleDir, fingerprint) {
   const since = result.events - result.trustedAt;
   console.log(`Review chain verified: ${count}, with the trusted head at event ${result.trustedAt} (${since} added since).\nHead: ${result.head}`);
 }
-
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /**
  * Card R1 (ADR-19): write a parcel for one stored graph: the packet, the lines it cites
