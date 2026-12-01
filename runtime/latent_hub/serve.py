@@ -129,12 +129,12 @@ def register_hub_from_env(registry, env, library=None, runner_factory=None):
     folder = env.get("LATENT_HUB")
     if not folder:
         return None
-    models = models_from_env(env)
     try:
-        library = library or shipped_registry.shipped()
+        library = library or shipped_registry.shipped()   # first: a missing manifest is the first thing said
         check_folder(folder)
     except LibraryError as error:
         raise SystemExit(f"LATENT_HUB is set, but: {error}") from None
+    models = models_from_env(env)
     loaded = {model: buildkey.pin_of(model, env) for model in models}
     try:
         return register_library(registry, library, folder, loaded, runner_factory)

@@ -10640,7 +10640,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
   - the cache type, `bf16`.
 
-  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8).
+  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9).
 - **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
   - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
   - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
@@ -10662,6 +10662,7 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
 - A change in the folder can make a load fail. It never makes other bytes load.
 - The server is asked only for bytes. It never decides what is valid.
+- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9).
 
 **What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
 - Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists. Where neither is available, pull refuses before it downloads.
@@ -10672,7 +10673,7 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - Left open: the moment between such a Windows check and the call that follows it, and on POSIX the moment between checking that the staging name still holds this download and removing that name. A writer that swaps an entry in at exactly that moment can have it removed. Neither gap lets a writer choose the bytes the runtime accepts.
 - A failure after publication (the read-back fails) leaves the published entry in place and says so: it is no longer only the download's own file.
 - Cleanup recognises its staging file by identity. On POSIX the staging file stays open until cleanup, so a replacement cannot reuse its inode; NTFS file IDs change on reuse. On a file system that reports no identity, nothing is removed.
-- Left open: publication is by name, so an entry swapped in at the staging name just before the link or rename is what gets published. The check right after publication reports it and leaves it, and every load refuses it (round 8).
+- Left open: publication is by name, so an entry swapped in at the staging name just before the link or rename is what gets published. The check right after publication reports it and leaves it. Every later load checks it independently against the manifest and header, so a tampered entry is refused and a byte-identical one is accepted (rounds 8 and 9).
 - A pull reports success only if the published part passes every load check in the same folder.
 
 ### What is tested and the expected result
@@ -10914,6 +10915,17 @@ Findings per round (high / medium / low):
 | 6 | Codex | 38b558f | 0 | 3 | 5 |
 | 7 | Codex | 42a35ab | 0 | 2 | 3 |
 | 8 | Codex | 3dcf2fa | 0 | 2 | 4 |
+| 9 | Codex | a601074 | 0 | 2 (both block, fixed) | 3 |
+
+### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
+
+Verdict: request changes. There were 2 medium and 3 low findings and no high one. Both mediums block under the stop rule, and both are fixed. Regression tests are in `runtime/tests/latent_hub/test_review9.py`. Every runtime test passes on Windows; Linux runs in CI.
+
+1. *(medium, blocks: breaks the build-key check; repeat of round 8 item 1)* The checkpoint was chosen by exact name, but transformers probes the canonical paths, which a case-insensitive volume (Windows) resolves to a name in another case. A snapshot with `MODEL.SAFETENSORS.INDEX.JSON` and `pytorch_model.bin` was keyed as a `.bin` build while the loader would pick the index and its (possibly nested) shards. A snapshot holding any checkpoint name in another case now has no key. Repeat rule: the API refuses what it cannot mirror (as in rounds 7 and 8), in the one function that picks the checkpoint; no `scripts/check.mjs` rule can see file-system case behaviour. Test: two aliases each give no key.
+2. *(medium, blocks: bypasses both rules)* `LATENT_MAPPER` pointed into the `LATENT_HUB` folder would have passed a library file to `torch.load`, without the shipped digest or the safetensors header check. The direct-mapper startup now refuses a checkpoint that resolves inside the library folder (links, `..` and case followed) before anything reads it. Test: four spellings of a path inside the folder are refused with `torch.load` never called; a path elsewhere is read.
+3. *(low)* The round-8 zero-identity test passed with the guard removed. It now gives both observations of the staging file no identity, fails early, and checks that nothing named `.fetch-` is unlinked.
+4. *(low)* The threat model said every load refuses an entry swapped in before publication. A load verifies such an entry independently against the manifest and header: a tampered one is refused, and a byte-identical one is accepted. The wording now says so.
+5. *(low)* With no manifest shipped, `LATENT_HUB` without `LATENT_HUB_MODELS` gave the model-list error first. The manifest is now checked first, as the eval says. Test: the fixed sentence comes first.
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 

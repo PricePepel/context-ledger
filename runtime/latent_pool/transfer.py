@@ -9,6 +9,7 @@ answer field.
 Body: {"sender", "receiver", "question", and exactly one of "text" or "paths"}.
 Paths follow the M2a rules (under LATENT_ROOT, no secrets, size limits).
 """
+import os
 import threading
 import time
 
@@ -91,6 +92,20 @@ class TransferService:
         return result
 
 
+def inside_library(path, library):
+    """Whether `path` resolves to somewhere inside the `library` folder (links, junctions and
+    case followed), so a library file can never reach torch.load through LATENT_MAPPER."""
+    if not path or not library:
+        return False
+    def resolved(p):
+        return os.path.normcase(os.path.realpath(os.path.abspath(os.path.expanduser(p))))
+    target, folder = resolved(path), resolved(library)
+    try:
+        return os.path.commonpath([target, folder]) == folder
+    except ValueError:   # different drives
+        return False
+
+
 def register_from_env(registry, root, env):
     """LATENT_MAPPER=<checkpoint> loads one trained pair at startup (needs torch).
 
@@ -99,6 +114,9 @@ def register_from_env(registry, root, env):
     checkpoint = env.get("LATENT_MAPPER")
     if not checkpoint:
         return None
+    if inside_library(checkpoint, env.get("LATENT_HUB")):   # before anything reads the file
+        raise SystemExit("LATENT_MAPPER points into the LATENT_HUB library folder. Library files load only "
+                         "through the hub's checks; keep direct mapper checkpoints in a folder of their own.")
     from latent_transfer.pair import TransferPair
     import torch
     try:

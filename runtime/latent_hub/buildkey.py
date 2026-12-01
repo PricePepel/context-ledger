@@ -126,8 +126,12 @@ def _split(files, names):
              tokenizer files, config.json, generation_config.json, chat templates, other
              weights files ... (only documentation, licences and images are left out)
     """
+    exact = set(names)
+    if any(name.lower() in {c.lower() for c, _ in CHECKPOINTS} and name not in {c for c, _ in CHECKPOINTS}
+           for name in names):
+        return None   # a case-insensitive volume would let the loader open it as a checkpoint name
     for name, is_index in CHECKPOINTS:
-        if name not in names:
+        if name not in exact:
             continue
         if not is_index:
             weights = [name]
