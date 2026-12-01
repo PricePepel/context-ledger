@@ -158,3 +158,15 @@ test('G9c: the budget keeps the most nodes that fit even when fewer nodes make a
   assert.equal(scopedText(graph, { question: 'harbor', budget: 80 }, render).length, 300);
   assert.throws(() => scopedText(graph, { question: 'harbor', budget: 20 }, render), /about 25 tokens\.$/u, 'names the smallest size');
 });
+
+test('G9c review: a question that matches nothing names every current decision and constraint', () => {
+  const { store, graph } = setup();
+  const { text } = store.getGraphContext(graph.id, { question: 'zebra' });
+  assert.deepEqual(leftOutLines(text), [
+    'left out: constraint a-length: Keep the whole demo under five minutes',
+    'left out: constraint no-cloud: Nothing leaves the laptop',
+    'left out: decision port: The ledger stays on port 4317',
+  ]);
+  assert.match(text, /\nscope: the question matched none of the 8 nodes; call context_for without a question for the whole graph\n$/u);
+  store.close();
+});

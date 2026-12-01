@@ -5254,7 +5254,7 @@ Found in D4 round 1 (section D4 below): a builder called `context_for` a second 
 
 | Eval | Expected |
 | --- | --- |
-| Named | A scoped briefing that leaves out a current decision (a decision no shown or hidden decision supersedes) or a constraint ends its state section with one line per left-out item, before the scope line: `left out: constraint <id>: <label>` and `left out: decision <id>: <label>`, constraints first, each kind sorted by ID. The G9b counts stay as they are. |
+| Named | A scoped briefing that leaves out a current decision (a decision no shown or hidden decision supersedes) or a constraint ends its state section with one line per left-out item, before the scope line: `left out: constraint <id>: <label>` and `left out: decision <id>: <label>`, sorted by kind name then ID (so constraints come first). The G9b counts stay as they are. |
 | Only those | A superseded decision, a goal, an offer, an action, a blocker or a question that was left out is not named (actions and questions keep their G9b counts). A shown decision or constraint is not named. |
 | Escaped | Each label passes through `inlineText`, so a control, format or bidi character in a left-out label prints as an escape and cannot add a line; IDs are already limited to safe characters by the graph schema. |
 | Unchanged elsewhere | An unscoped briefing, and a scoped one that shows every current decision and constraint, has no `left out:` line and is byte-identical to before. The scope line stays the last line. |
