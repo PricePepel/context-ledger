@@ -45,9 +45,12 @@ def snapshot(model, env):
     folder = os.path.join(cache_root(env), "models--" + model.replace("/", "--"))
     try:
         with open(os.path.join(folder, "refs", "main"), encoding="ascii") as handle:
-            revision = handle.read(64).strip()
+            text = handle.read(64)
     except (OSError, UnicodeDecodeError):
         return None
+    if len(text) > 42:   # 40 hex digits and a line ending; anything longer is not a ref
+        return None
+    revision = text.strip()
     if not REVISION.fullmatch(revision):
         return None
     files = os.path.join(folder, "snapshots", revision)
@@ -107,6 +110,20 @@ def _split(names):
     return sorted(weights), sorted(other)
 
 
+def _indexes_name_only(files, indexes, weights):
+    """Whether every shard a *.index.json names is one of the hashed top-level weights files.
+    A shard in a subfolder, or one not hashed, would load without being in the key."""
+    for index in indexes:
+        with open(os.path.join(files, index), "rb") as handle:
+            raw = handle.read(MAX_CONFIG_BYTES * 16 + 1)
+        if len(raw) > MAX_CONFIG_BYTES * 16:
+            return False
+        shards = json.loads(raw.decode("utf-8")).get("weight_map", {})
+        if not isinstance(shards, dict) or not all(isinstance(v, str) and v in weights for v in shards.values()):
+            return False
+    return True
+
+
 def describe(model, env, kv_dtype=KV_DTYPE):
     """The build fields of a cached model (as in a manifest's builds) plus "snapshot", the
     folder they were hashed from, or None. A file that vanishes or cannot be read while it is
@@ -115,6 +132,10 @@ def describe(model, env, kv_dtype=KV_DTYPE):
     if found is None:
         return None
     revision, files = found
+    return _describe_folder(model, revision, files, kv_dtype)
+
+
+def _describe_folder(model, revision, files, kv_dtype):
     try:
         names = sorted(name for name in os.listdir(files) if os.path.isfile(os.path.join(files, name)))
         weights, other = _split(names)
@@ -122,13 +143,15 @@ def describe(model, env, kv_dtype=KV_DTYPE):
             return None
         if not all(FILE.fullmatch(name) for name in weights + other):
             return None
+        if not _indexes_name_only(files, [name for name in weights if name.endswith(".index.json")], weights):
+            return None
         config = _config(files)
         return {"model": model, "revision": revision,
                 "weights": {name: file_sha256(os.path.join(files, name)) for name in weights},
                 "quantisation": quantisation_of(config), "kvDtype": kv_dtype,
                 "tokenizer": {name: file_sha256(os.path.join(files, name)) for name in other},
                 "shape": shape_of(config), "snapshot": files}
-    except (OSError, ValueError, UnicodeDecodeError, LibraryError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError, LibraryError):
         return None
 
 
@@ -145,6 +168,26 @@ def pin_of(model, env, kv_dtype=KV_DTYPE):
     except LibraryError:
         return None
     return {"key": key, "revision": fields["revision"], "snapshot": fields["snapshot"]}
+
+
+def verify_pin(pin, model, kv_dtype=KV_DTYPE):
+    """Whether a pinned snapshot folder still holds the files its key was computed from.
+    A runner calls this right before loading from pin["snapshot"], and must not load if it
+    is False. (Binding the exact bytes the loader reads is the runner's part: card T1e.)"""
+    if not isinstance(pin, dict) or not pin.get("snapshot"):
+        return False
+    cache, revision = os.path.dirname(os.path.dirname(os.path.dirname(pin["snapshot"]))), pin["revision"]
+    folder = os.path.join(cache, "models--" + model.replace("/", "--"), "snapshots", revision)
+    if os.path.normcase(os.path.abspath(folder)) != os.path.normcase(os.path.abspath(pin["snapshot"])):
+        return False
+    found = _describe_folder(model, revision, pin["snapshot"], kv_dtype)
+    if found is None:
+        return False
+    try:
+        return build_key(found["model"], found["revision"], found["weights"], found["quantisation"],
+                         found["kvDtype"], found["tokenizer"], found["shape"]) == pin["key"]
+    except LibraryError:
+        return False
 
 
 def key_of(model, env, kv_dtype=KV_DTYPE):

@@ -116,10 +116,10 @@ class Part(Base):
             handle.write(self.files[self.part["sha256"]])   # same bytes, another file
         real_open = os.open
 
-        def swapping_open(path, flags, *args):
-            if path == self.target():
-                os.replace(other, path)
-            return real_open(path, flags, *args)
+        def swapping_open(path, flags, *args, **kwargs):
+            if os.path.basename(str(path)) == os.path.basename(self.target()):   # a path, or a name with dir_fd
+                os.replace(other, self.target())
+            return real_open(path, flags, *args, **kwargs)
 
         with mock.patch.object(store.os, "open", swapping_open):
             with self.assertRaises(LibraryError) as caught:

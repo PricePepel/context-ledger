@@ -174,7 +174,7 @@ Today's registry (`latent_pool/mappers.py`) hashes only the model's name. Two qu
 
 ### The manifest
 
-One JSON file, shipped inside the npm package, so the package's own integrity covers it.
+One JSON file, `runtime/latent_hub/manifest.json`, shipped inside the `latent_hub` package (T1d), so the checkout's history covers it. It is the only source of sizes and checksums.
 
 | Section | Holds |
 | --- | --- |
@@ -197,7 +197,7 @@ The files themselves are not in the package: 0.6 GB is too large for it.
 - **Checksums from our own registry** (Ruslan, 2026-11-28). The sizes and SHA-256s come only from `runtime/latent_hub/manifest.json` in the package, never from the file or the server that hosts it. The package ships no manifest until parts are published.
 - **The folder is hardened** (T1d): a library folder that is a symbolic link or junction is refused, and so is a part that is a link, has a second hard link, or changes between check and open.
 - **Each file names its hub.** Its header carries the hub id, the role and the build key, and the loader refuses a file whose header does not match the manifest entry. This stops parts of two hubs being mixed. T1d built this check (`latent_hub/safetensors_file.py`).
-- **Canary.** After loading a route's parts for the first time, the runtime hands off the manifest's passage and checks the answer. A route that fails is not served. The canary does not say which of the two parts is at fault.
+- **Canary.** After loading a route's parts for the first time, the runner (T1b, card T1e) hands off the manifest's passage and checks the answer. T1d registers verified routes but runs none, so it runs no canary. A route that fails is not served. The canary does not say which of the two parts is at fault.
 
 ### How `latent_transfer` picks the parts
 

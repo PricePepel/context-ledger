@@ -28,6 +28,7 @@ MAX_TENSORS = 4096
 MAX_NAME = 256
 MAX_RANK = 8
 MAX_DIM = 1 << 40
+MAX_ELEMENTS = (1 << 62) - 1
 # dtype -> (bytes per element, torch attribute name)
 DTYPES = {"F64": (8, "float64"), "F32": (4, "float32"), "F16": (2, "float16"), "BF16": (2, "bfloat16"),
           "I64": (8, "int64"), "I32": (4, "int32"), "I16": (2, "int16"), "I8": (1, "int8"),
@@ -59,14 +60,19 @@ def _no_repeats(pairs):
     return seen
 
 
-def _elements(shape, limit):
-    """The product of `shape`, or None once it passes `limit` (no unbounded arithmetic)."""
-    total = 1
+def _elements(shape):
+    """The element count of `shape`, or None when torch could not lay it out: the product of
+    its non-zero dimensions (its largest stride) must fit a signed 64-bit integer. Rank and
+    dimensions are bounded before this runs, so the arithmetic is small."""
+    strides = 1
     for n in shape:
-        total *= n
-        if total > limit:
-            return None
-    return total
+        strides *= max(n, 1)
+    if strides > MAX_ELEMENTS:
+        return None
+    count = 1
+    for n in shape:
+        count *= n
+    return count
 
 
 def parse(data, name="The file"):
@@ -120,7 +126,7 @@ def _parse(data, name):
         if (not isinstance(offsets, list) or len(offsets) != 2
                 or not all(type(n) is int for n in offsets) or not 0 <= offsets[0] <= offsets[1] <= body):
             _refuse(name, data, "a tensor's offsets are outside the data")
-        elements = _elements(shape, body)
+        elements = _elements(shape)
         if elements is None or offsets[1] - offsets[0] != elements * DTYPES[dtype][0]:
             _refuse(name, data, "a tensor's size does not match its shape")
         index[key] = (dtype, tuple(shape), offsets[0], offsets[1])

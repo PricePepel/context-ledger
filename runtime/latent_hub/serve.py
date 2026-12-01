@@ -85,23 +85,26 @@ def register_library(registry, library, folder, loaded, runner_factory=None, max
             except NotCovered as refusal:
                 registry.refuse(sender, receiver, refusal.message)
                 continue
-            parts, role = {}, None
+            # The parts this route would add are checked first and charged to the limit only once
+            # the route is registered, so a refused route never holds memory or budget.
+            needed = [(role, route[role]) for role in ("encoder", "decoder") if route[role] is not None]
+            new = {part["sha256"]: part["bytes"] for _, part in needed if part["sha256"] not in checked}
+            parts, fresh, role = {}, {}, None
             try:
-                for role in ("encoder", "decoder"):
-                    part = route[role]
-                    if part is None:
-                        continue
-                    if part["sha256"] not in checked:
-                        if runner_factory and held + part["bytes"] > limit:
-                            raise LibraryError("holding it would pass the runtime's limit of "
-                                               f"{limit} bytes of mapper parts")
+                if runner_factory and held + sum(new.values()) > limit:
+                    role = next(role for role, part in needed if part["sha256"] in new)
+                    raise LibraryError(f"holding it would pass the runtime's limit of {limit} bytes of mapper parts")
+                for role, part in needed:
+                    digest = part["sha256"]
+                    if digest not in checked and digest not in fresh:
                         metadata, index, data = load_part(folder, part, route["hub"])
-                        checked[part["sha256"]] = (metadata, index, data if runner_factory else None)
-                        held += part["bytes"] if runner_factory else 0
-                    parts[role] = checked[part["sha256"]]
+                        fresh[digest] = (metadata, index, data if runner_factory else None)
+                    parts[role] = checked.get(digest) or fresh[digest]
             except LibraryError as error:
                 registry.refuse(sender, receiver, f"{library.label} cannot use its {role} for this hand-off: {error}")
                 continue
+            checked.update(fresh)
+            held += sum(new.values()) if runner_factory else 0
             ends = {"sender": pins[sender], "receiver": pins[receiver]}
             runner = runner_factory(route, parts, ends) if runner_factory else None
             registry.register(sender, receiver, HubRoute(library, route, sender, receiver, parts, runner),

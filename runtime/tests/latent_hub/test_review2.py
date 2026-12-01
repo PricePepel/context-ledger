@@ -146,12 +146,9 @@ class Pins(Base):
 class Descriptors(Base):
     """Findings 5 and 6: malformed descriptors and shapes are refusals, and memory is bounded."""
 
-    def test_non_string_dtypes_and_extreme_shapes_are_refused(self):
+    def test_non_string_dtypes_are_refused(self):
         for entry in ({"dtype": ["F32"], "shape": [2], "data_offsets": [0, 8]},
-                      {"dtype": {"a": 1}, "shape": [2], "data_offsets": [0, 8]},
-                      {"dtype": "F32", "shape": [1] * 9, "data_offsets": [0, 4]},
-                      {"dtype": "F32", "shape": [1 << 41, 0], "data_offsets": [0, 0]},
-                      {"dtype": "F32", "shape": [1 << 40] * 8, "data_offsets": [0, 8]}):
+                      {"dtype": {"a": 1}, "shape": [2], "data_offsets": [0, 8]}):   # shapes: test_review3.Shapes
             with self.subTest(entry=entry), self.assertRaises(LibraryError):
                 parse(raw({"w": entry}, b"\0" * 8))
 

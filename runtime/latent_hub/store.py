@@ -14,11 +14,19 @@ The folder is writable by other local programs, so nothing here trusts it:
   - a download is checked completely (size, SHA-256, safetensors layout and header) while it
     is still a private temporary file, and only then moved into place; on failure only that
     temporary file is removed;
+  - after a download is moved into place it is read back by every load check, so the pull
+    command reports a part as kept only if the runtime would load it at that moment;
   - size and SHA-256 come from the manifest shipped in the package (registry.shipped),
     never from the file or from the server that hosts it (Ruslan's rule 2).
+
+What this cannot do: a program running as the same user can change the folder at any time,
+also after a part was kept. That is why nothing trusts the folder between uses: every load
+reads the part once, checks it against the manifest and the format, and uses only those
+bytes. A change made in between makes a load fail; it never makes other bytes load.
 """
 import contextlib
 import hashlib
+import http.client
 import os
 import stat
 import tempfile
@@ -30,7 +38,8 @@ from .library import CHUNK, LibraryError, check_part
 
 REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 # Directory-relative calls where the OS has them (POSIX); Windows uses the identity checks.
-RELATIVE = (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.replace in os.supports_dir_fd
+# os.replace takes dir_fd wherever os.rename does (both are renameat); CPython lists only rename.
+RELATIVE = (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.rename in os.supports_dir_fd
             and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW"))
 READ_FLAGS = (os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
               | getattr(os, "O_NONBLOCK", 0))   # a FIFO swapped in cannot block the open
@@ -254,16 +263,22 @@ def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
     try:
         with os.fdopen(handle, "w+b") as out:
             staged = os.fstat(out.fileno())
-            with opener(url, timeout=timeout) as response:
-                while True:
-                    chunk = response.read(CHUNK)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > part["bytes"]:
-                        raise LibraryError(f"{part['file']} is larger than the manifest says; the download was stopped.")
-                    digest.update(chunk)
-                    out.write(chunk)
+            try:
+                with opener(url, timeout=timeout) as response:
+                    while True:
+                        chunk = response.read(CHUNK)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > part["bytes"]:
+                            raise LibraryError(f"{part['file']} is larger than the manifest says; "
+                                               "the download was stopped.")
+                        digest.update(chunk)
+                        out.write(chunk)
+            except LibraryError:
+                raise
+            except (http.client.HTTPException, ValueError):   # a broken or truncated response
+                raise LibraryError(f"{part['file']}: the server's response broke off; it was not kept.") from None
             if size != part["bytes"] or digest.hexdigest() != part["sha256"]:
                 raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256; it was not kept.")
             out.flush()
@@ -276,6 +291,15 @@ def fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None):
         _publish(folder, before, temporary, staged, local_name(part))
     finally:
         _discard(temporary, staged)
+    # What now stands in the folder must pass every load check, or the pull did not succeed.
+    # It is not removed: it is no longer this download's file.
+    try:
+        placed = read_verified(folder, part)
+        if validate:
+            validate(placed)
+    except LibraryError as error:
+        raise LibraryError(f"{part['file']} changed after it was moved into place ({error}); "
+                           "the runtime will not load it. Check the library folder.") from None
     return target
 
 

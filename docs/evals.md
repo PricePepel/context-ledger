@@ -10224,7 +10224,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
 
   A model that is not in the cache gets no key, and its routes are refused by name.
 - **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
-  - It computes the keys and asks the library about every ordered pair.
+  - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
   - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
   - A pair the library refuses is registered as a refusal. `POST /latent/transfer` then answers 501 with the library's own sentence, which names the model and the reason, instead of the generic one.
   - `GET /latent/mappers` lists the routes and the refusals.
@@ -10343,3 +10343,28 @@ The regression tests are in `runtime/tests/latent_hub/test_review2.py`, unless a
 11. *(low)* The startup test only searched the source text. It now runs `server.main()` with a fake server, the real environment handling and a package manifest, and checks the routes and refusals on the server's registry.
 
 FYI, logged: design section 5's canary after the first load is not run here. It belongs to the runner (T1b) and is added to card T1e.
+
+### T1d review, round 3 (2026-12-01, Codex, read-only, of ac217f8)
+
+Verdict: request changes, with 5 medium and 6 low findings and no high one. Codex checked that both of Ruslan's rules hold on the production path, and that the round-2 tests tell the fixed behaviour from the old one. None of the findings repeats a finding from an earlier review: each one narrows a round-2 fix. Regression tests are in `runtime/tests/latent_hub/test_review3.py`. Every `latent_hub` test was also run on Linux (WSL, Python 3.12) as well as on Windows.
+
+1. *(medium)* The POSIX directory-handle path never ran, because CPython lists `os.rename` in `supports_dir_fd`, not `os.replace`. The check now uses `os.rename` (both are `renameat`). A POSIX-only test checks that a part is opened by its bare name relative to the folder's handle. On Windows, which has no relative calls, reads are bound by the folder-identity checks instead.
+2. *(medium)* Changes in the folder after publication were not caught. After a part is moved into place, the pull now reads it back with every load check. Changed bytes or an added hard link fail the pull, and the file is left alone because it is no longer this download's. Tests cover both cases.
+
+   Not fixed, and why: another program running as the same user can always change the folder after any check. No handle-based protection gets around that on Windows, and refusing to publish there would make pull unusable. The guarantee this card relies on is the load: every load reads a part once, checks it against the shipped manifest and the format, and uses only those bytes. `store.py` now says so. A change between uses makes a load fail, and it never makes other bytes load.
+3. *(medium)* A snapshot path did not bind the runner to the bytes that were hashed. Changes:
+   - A shard index that names a shard not among the hashed top-level files (nested or missing) now leaves the model without a key.
+   - `buildkey.verify_pin` recomputes the key from the pinned folder. A runner calls it right before loading and must not load when it is false.
+   - Tests cover a nested shard, a missing shard, and content replaced under the same revision.
+
+   Making the loader read exactly the bytes that were hashed belongs to the runner. Card T1e now says so.
+4. *(medium)* A shape could pass the parser yet overflow torch's strides, and `[2, 0]` was refused. The element count is now exact. The product of the non-zero dimensions, which is the largest stride, must fit a signed 64-bit integer. The round-2 shape cases failed for unrelated reasons, so they move to `test_review3.Shapes`. Each case now has a valid payload and varies one condition, next to a control that passes.
+5. *(medium)* A refused route could keep its first part charged to the byte limit. A route's new parts are now checked against the limit first, loaded provisionally, and charged only once the route is registered. Test: a route with a missing decoder, then a valid route that fits only if the first route holds nothing.
+6. *(low)* Same-model pairs were skipped, though the eval said every ordered pair. The eval now says every ordered pair of two different models: a model handing off to itself needs no mapper. That pair gets the runtime's usual "no mapper" answer.
+7. *(low)* Section 5 of `docs/mapper-hub.md` placed the manifest in the npm package and described a canary that T1d does not run. Both now match this card: the manifest is in the `latent_hub` package, and the canary belongs to the runner (T1e).
+8. *(low)* A `refs/main` with extra bytes, or a `config.json` nested too deeply, could slip through or crash. Both now leave the model without a key, and there are tests for each.
+9. *(low)* A response that broke off (`IncompleteRead`) escaped as a traceback. It is now a refusal for that part. The pull goes on to the other parts and leaves no temporary file. There is a test.
+10. *(low)* argparse kept a line break from a rejected argument, so user text could start a new line. The whole message is now escaped, line breaks included, and a test covers a forged `error:` line.
+11. *(low)* The precedence test searched the source text. It now runs `transfer.register_from_env` with a fake torch and a fake pair, after a hub route and after a hub refusal. Startup stops both times, and the hub's decision stays.
+
+FYI, logged: a FIFO swapped in at the very moment of the open is not tested. The `O_NONBLOCK` flag, and the refusal of a FIFO that is already there, are tested.

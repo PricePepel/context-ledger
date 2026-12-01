@@ -26,6 +26,10 @@ DEFAULT_FOLDER = os.path.join("~", ".context-ledger", "mappers")
 class Parser(argparse.ArgumentParser):
     """argparse, with its own messages (which echo the arguments) escaped like all other output."""
 
+    def error(self, message):
+        """The message names the rejected argument: escape all of it, line breaks included."""
+        super().error(visible(message))
+
     def _print_message(self, message, file=None):
         if message:
             super()._print_message("\n".join(visible(line) for line in message.split("\n")), file)
