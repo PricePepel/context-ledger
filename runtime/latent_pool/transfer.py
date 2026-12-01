@@ -96,6 +96,13 @@ class TransferService:
 
 INSIDE = ("LATENT_MAPPER points into the LATENT_HUB library folder. Library files load only "
           "through the hub's checks; keep direct mapper checkpoints in a folder of their own.")
+LINKED = ("LATENT_MAPPER has more than one hard link, so it may also be a LATENT_HUB library entry; "
+          "keep direct mapper checkpoints as a file of their own.")
+NOT_ANCHORED = ("LATENT_MAPPER and LATENT_HUB cannot be set together on this system: it cannot open the "
+                "checkpoint in a way that proves it is outside the library folder. Set only one of them.")
+READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+# Opening relative to a folder's descriptor (POSIX) binds the outside-library check to what is opened.
+ANCHORED = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
 
 
 def _resolved(path):
@@ -142,14 +149,45 @@ def read_checkpoint(path, library):
     if inside_library(path, library):
         raise SystemExit(INSIDE)
     target = _resolved(path)
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(target, flags), "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+    if library and not ANCHORED:
+        raise SystemExit(NOT_ANCHORED)
+    handle = _open_anchored(target, library) if library else os.open(target, READ_FLAGS)
+    with os.fdopen(handle, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
             raise OSError("not a regular file")
-        data = handle.read()
+        if library and info.st_nlink != 1:   # a second name could be a library entry
+            raise SystemExit(LINKED)
+        data = stream.read()
     if _resolved(path) != target or inside_library(target, library):
         raise SystemExit(INSIDE)
     return data
+
+
+def _open_anchored(target, library):
+    """A descriptor on `target` (an absolute, resolved path) opened one component at a time,
+    each relative to the folder before it and never through a link (O_NOFOLLOW), refusing if
+    any folder on the way is the library folder. What is checked is what is opened: no path
+    is looked up twice. POSIX only (ANCHORED)."""
+    try:
+        held = os.stat(_resolved(library))
+        library_id = (held.st_dev, held.st_ino)
+    except OSError:
+        library_id = None   # no library folder: the hub refuses to start anyway
+    parts = [p for p in target.split(os.sep) if p]
+    folder = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in [None, *parts[:-1]]:
+            if name is not None:
+                step = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+                os.close(folder)
+                folder = step
+            info = os.fstat(folder)
+            if library_id and (info.st_dev, info.st_ino) == library_id:
+                raise SystemExit(INSIDE)
+        return os.open(parts[-1], READ_FLAGS, dir_fd=folder)
+    finally:
+        os.close(folder)
 
 
 def register_from_env(registry, root, env):

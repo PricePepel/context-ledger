@@ -10624,7 +10624,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   A pickle, a `torch.save` archive or anything else is refused by name, even when its SHA-256 matches the manifest. Nothing in `latent_hub` calls `torch.load`, `pickle` or `numpy.load`. Tensors are made with `torch.frombuffer` from the checked bytes, so the `safetensors` package is not needed.
 - **Ruslan's rule 2, our own checksums** (`latent_hub/registry.py`). The runtime and the pull command use one manifest only: `runtime/latent_hub/manifest.json`, shipped inside the `latent_hub` package.
   - Neither takes a manifest path, address or option.
-  - The server that hosts the files is asked only for the files themselves, never for a manifest or a checksum file.
+  - The server that hosts the files is asked only for the files themselves, never for a manifest or a checksum file. Pull follows https redirects (never to anything else); whatever a redirect returns is only candidate bytes for that part, checked against the shipped manifest and the header, and never a checksum (round 11).
   - The loader reads no checksum from a file's own header.
   - Until parts are published, the package ships no manifest. The runtime (with `LATENT_HUB` set) and the pull command both stop with a sentence saying so.
 - **File header** (T1a's Codex finding 12). Each file's safetensors metadata holds exactly `format` (`context-ledger-mapper`), `hub` (the hub id), `role` and `build` (the build key), plus an optional `config`. The loader refuses a file whose values differ from the manifest's part and hub, and a file with other keys.
@@ -10662,7 +10662,7 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
 - A change in the folder can make a load fail. It never makes other bytes load.
 - The server is asked only for bytes. It never decides what is valid.
-- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9). It is resolved with every link followed in order, read once, and only those bytes are parsed; nothing opens the path again (round 10).
+- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9). It is resolved with every link followed in order, read once, and only those bytes are parsed; nothing opens the path again (round 10). On POSIX it is opened component by component relative to each folder without following links, no folder on the way may be the library folder, and it may have only one hard link; on Windows, which has no such calls, the two settings together are refused (round 11).
 
 **What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
 - Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists. Where neither is available, pull refuses before it downloads.
@@ -10917,6 +10917,7 @@ Findings per round (high / medium / low):
 | 8 | Codex | 3dcf2fa | 0 | 2 | 4 |
 | 9 | Codex | a601074 | 0 | 2 (both block, fixed) | 3 |
 | 10 | Codex | 958b226 | 0 | 3 (2 block, fixed; 1 to T1f) | 2 (1 to T1f) |
+| 11 | Codex | 00ee55a | 0 | 2 (both block, fixed) | 3 (2 to T1f) |
 
 ### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
 
@@ -10937,6 +10938,16 @@ Verdict: request changes. There were 3 medium and 2 low findings and no high one
 3. *(medium, does not block: no owner rule, load or check is weakened)* On a file system that reports no file identity (`st_ino` 0), the identity comparisons in reads and publication can treat two different objects as the same. Differing bytes still fail SHA-256, so only folder and entry binding is weakened. To T1f.
 4. *(low)* Windows `lstat` resolves some reparse tags (provider placeholders) before `_linked` sees them; the eval's "any reparse point" is stronger than the code guarantees. To T1f.
 5. *(low)* The missing-manifest test checked only a prefix. It now points the shipped path at a missing file and checks the whole sentence. Test: the fixed sentence with its prefix.
+
+### T1d review, round 11 (2026-12-01, Codex, read-only, of 00ee55a)
+
+Verdict: request changes. There were 2 medium and 3 low findings and no high one. Both mediums block under the stop rule, and both are fixed. One low is fixed in the eval text, and two go to T1f. Regression tests are in `runtime/tests/latent_hub/test_review11.py`. Every runtime test passes on Windows; the POSIX tests run in CI (WSL could not start on this machine). CI on 00ee55a also showed that the round-10 link test does not apply on Windows, where `..` is folded before a link is followed, so the path never reaches the library; it is now skipped there.
+
+1. *(medium, blocks: bypasses both rules; repeat of round 10 items 1 and 2)* `read_checkpoint` checked the path before and after reading, but a change that lasted only while the file was opened could hand it a library file with both checks passing. On POSIX the checkpoint is now opened one component at a time, each relative to the folder before it with `O_NOFOLLOW`, and each folder on the way is compared with the library folder by identity, so what is checked is what is opened. Where the OS has no such calls (Windows), `LATENT_MAPPER` and `LATENT_HUB` set together are refused before anything is read. Repeat rule: the API changed (rounds 10 and 11) so the only way to the direct checkpoint's bytes is `read_checkpoint`, which can no longer look a path up twice; no `scripts/check.mjs` rule can see path lookups across calls. Tests: a link on the way that both path observations miss is never followed; the library folder on the way is refused by identity; every component after the root is opened relative and without following links (all POSIX); both settings together are refused on Windows.
+2. *(medium, blocks: bypasses both rules)* A checkpoint outside the library could have a second hard link inside it. With `LATENT_HUB` set, a checkpoint with more than one link is now refused. Tests: an outside checkpoint with a library alias is refused (POSIX); without a library, a hard-linked checkpoint still loads.
+3. *(low)* Pull follows https redirects, so the server can make it request another https address. The eval now says so: the response is still only candidate bytes for that part, checked against the shipped manifest and the header, and never a checksum. A test of a redirect goes to T1f.
+4. *(low)* The read-once test used a fake `TransferPair`, so reverting only the constructor change would pass it. To T1f (a torch-gated test of the real constructor with model loading stubbed).
+5. *(low)* The missing-manifest test takes its expected sentence from the code. To T1f (an independent expected string at both the startup and pull boundaries).
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 
