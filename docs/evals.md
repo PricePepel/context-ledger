@@ -9929,3 +9929,75 @@ Six test contexts at 48k tokens (seeds 60000 to 60005); Astra wrote each memory 
 - **Build cost.** A memory averaged 175 records and about 7,000 output tokens; building it cost $0.726 at list price and took 146 s (Astra). Paid once per project, it is covered after the second hand-off or question round: one hand-off costs $0.80 with the memory against $0.68 with the full log, two cost $0.88 against $1.36.
 - **Reading.** Writing the project state once as structured records keeps every checklist answer for a reader at about a ninth of the per-hand-off cost and in about 60% of the time. Searching the memory, like searching the log, loses facts; the whole memory is small enough (about 6 to 8k tokens) to send.
 - **Limits.** Six contexts, synthetic logs, one writer (Astra) and one reader (Fable), one size (48k). Not yet run: Astra as reader, Fable as writer, 120k logs, a memory updated incrementally as the work happens instead of written once at the end, and a memory larger than a reader should take whole.
+
+### X1 v2: shared memory, reverse direction (2026-11-30)
+
+Fable wrote each memory from the whole log, and Astra answered the checklist. Test seeds 61000 to 61004 at 48k tokens. The Codex usage limit stopped the run before seed 61005 and before the `memory` arm on 61004, so `full` and `memory-all` have 5 contexts and `memory` has 4. The two memory arms of a context read the same memory.
+
+| Arm | Accuracy | Per hand-off cost (list price) | Mean time |
+| --- | --- | --- | --- |
+| `full` | 1.00 | $0.456 | 10.5 s |
+| `memory-all` | **0.97** | **$0.050** | **9.8 s** |
+| `memory` | 0.65 | $0.035 | 19.1 s |
+
+- **`memory-all − full`:** accuracy −0.027 [−0.072, +0.019], cost −$0.406 [−0.408, −0.404] per hand-off, on 5 contexts. The interval includes zero.
+  - Its only misses were open items on 61003 and 61004: Fable's memory left out one pending item each time.
+- **`memory − full`:** accuracy −0.350 [−0.551, −0.149] on 4 contexts, so it loses by the rule. It did worse than in the forward direction (0.78).
+  - By kind: latest 0.38, open items 0.25, history 0.25, conflict 0.25, identifier 0.00, two-hop, verified and count 0.75 each.
+- **Build cost.** A Fable memory averaged 175 records and about 15,400 output tokens, twice Astra's. It cost $1.26 at list price and took 114 s.
+- **Both directions agree.** A structured memory read whole keeps nearly every checklist answer at about a tenth of the per-hand-off cost. Querying it loses facts.
+- **Open question about the 1.00.** `WRITER_SYSTEM` names most of the categories the checklist grades: limits and freezes, failed fixes, release blockers, pending parts, claimed against verified fixes, disagreements, vendors and contacts, tickets, cluster membership and outages. A writer told what will be asked may score higher than one writing a general memory. A fairer test needs held-out question kinds; a separate analysis is checking this.
+
+### X1 exploratory: an open model keeping the memory (2026-11-30, not under the pass rule)
+
+**Question:** can a small open model hold the shared memory, in its KV cache or behind an L5 mapper, and answer for a closed model?
+
+**Setup:**
+- One context: Fable's memory for seed 61000, 174 records, 5,795 tokens.
+- The records were cut into 17 chunks of at most 384 tokens, the length the L5 mappers were trained on.
+- Torch on the 16 GB GPU, under the GPU lock.
+- Each question was asked with the L5 answer suffix.
+- Answers were coerced to the item's type and graded with `gradeOne`.
+
+| Arm | Accuracy (18 items) | Memory KV | Per answer | Peak GPU |
+| --- | --- | --- | --- | --- |
+| Astra reads the text memory (above) | 1.00 | n/a | about 9 s | n/a |
+| Qwen2.5-3B reads the memory once, answers from its cache | 0.50 | 204 MiB | 0.60 s | 10.8 GiB |
+| Qwen2.5-1.5B, the same | 0.17 (0.22 lenient) | 159 MiB | 0.46 s | 10.8 GiB |
+| Qwen2.5-3B → L5 mapper (`d78fb9b0b57fb8c2`) chunk by chunk → Qwen2.5-1.5B | 0.22 | 159 MiB | 0.14 s | 9.4 GiB |
+| The same with zeroed sender caches | 0.00 | 159 MiB | n/a | 9.4 GiB |
+
+- **The mapper hop carries the memory.** It equals the receiver reading the text, even over 17 chunks joined after mapping, which the mapper never saw in training. Zeroed senders give nonsense.
+- **The small receivers are the limit.** Even Qwen2.5-3B reading the text gets half the items. They copy record lines and fail yes/no, count and list items.
+- **GPU cost.** Both models in bf16 hold 8.9 GiB of weights, and the memory's KV is only 160 to 200 MiB.
+- **Not a measurement.** This is one context, so there are no intervals.
+
+### X1 exploratory: graph sync with embeddings in the middle (2026-11-30, not under the pass rule)
+
+**Question:** two agents each keep a project graph, and only the missing or changed facts should travel, as exact text. Can embeddings match the two graphs well enough?
+
+**Setup:**
+- Offline, CPU only. Qwen2.5-1.5B last-token embeddings with a PromptEOL prompt.
+- The sender graphs are the 11 memories above: 6 written by Astra, 5 by Fable.
+- Each sender graph has 3 seeded receiver copies. In each copy:
+  - 25% of facts are missing;
+  - 20% of the rest are stale (the previous value);
+  - attributes are renamed to variant names the writers really used;
+  - services are named by role instead of code name.
+- Every arm requires the same scope and status, and matches one to one.
+
+| Arm | Facts right after sync | Duplicates | Wrong record overwritten | Data sent |
+| --- | --- | --- | --- | --- |
+| Send the whole graph | 1.00 | 0 | 0 | 1.00 (about 2,700 tokens) |
+| Exact entity and attribute names | 0.57 | 0.43 | 0 | 0.66 |
+| Embeddings of "entity: attribute", τ = 0.85 | 0.75 | 0.09 | 0.16 | 0.38 |
+| The same, entities extended with the graph's own alias facts | 0.87 | 0.05 | 0.075 | 0.33 |
+| **Hybrid:** entity exact or by alias, embeddings for attribute names only, τ = 0.7 | **0.973** | 0.022 | **0.005** | **0.32** |
+| Hybrid, τ = 0.8 | 0.95 | 0.045 | 0.005 | 0.34 |
+
+- **Embeddings must not decide which thing a fact is about.** Matching whole facts by embedding overwrote another service's setting in 16% of facts. Fixing the entity by name or alias and comparing only attribute names keeps 97% right with 0.5% overwrites, while sending a third of the graph.
+- **Limits:**
+  - The receiver graphs are synthetic variations, and τ was chosen on the same data.
+  - The synonym table was hand-written from the writers' variants.
+  - The real test (Astra and Fable each writing a memory of the same project, then syncing them) is scheduled after the Codex reset.
+  - A separate analysis is comparing the sync with simply appending every fact.
