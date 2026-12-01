@@ -18,6 +18,7 @@ Checkpoints hold only the LoRA factors (lora.pt) and the config (lora.json), nev
 base weights; load_lora() injects the same modules into a freshly loaded model and loads
 the factors into them.
 """
+import contextlib
 import fnmatch
 import json
 import math
@@ -46,6 +47,8 @@ class LoRALinear(nn.Module):
         self.lora_B = nn.Parameter(torch.zeros(base.out_features, self.rank, dtype=torch.float32, device=device))
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
+        # C17's reader LoRA is switched off while the thinking agents write (lora_switched).
+        self.enabled = True
         for parameter in self.base.parameters():
             parameter.requires_grad_(False)
 
@@ -68,6 +71,8 @@ class LoRALinear(nn.Module):
 
     def forward(self, x):
         result = self.base(x)
+        if not self.enabled:
+            return result
         # Mixed precision as autocast does it: the fp32 factors are cast to the input dtype
         # for the matmuls, so backward keeps the same x the base layer saved instead of an
         # fp32 copy (with dropout 0) and the factors' gradients land in fp32.
@@ -123,6 +128,21 @@ def set_lora_training(model, training):
     """Only the LoRA dropout reacts to train mode; the base model stays in eval mode."""
     for _, module in lora_modules(model):
         module.train(training)
+
+
+@contextlib.contextmanager
+def lora_switched(model, enabled):
+    """Turn every injected LoRA module on or off for the block, then restore each one.
+    Off, a module computes its base layer exactly."""
+    modules = [module for _, module in lora_modules(model)]
+    before = [module.enabled for module in modules]
+    for module in modules:
+        module.enabled = enabled
+    try:
+        yield
+    finally:
+        for module, state in zip(modules, before):
+            module.enabled = state
 
 
 def save_lora(model, directory, extra=None):
