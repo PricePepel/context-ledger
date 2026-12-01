@@ -246,48 +246,48 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
   // "7am–"); "Hours: 3pm - evenings 9pm" stays a range, as before D4b.
   // A time that itself ends a range ("7am-11am - 3pm", "7am to 11am - 3pm") is not such a lead:
   // 3pm starts the next.
-  const closingLead = new RegExp(String.raw`(\bclos(e|es|ing)(\s+at)?|(?<!([\p{Pd}\d]|\bto|\buntil|\btill|\bthrough|\bthru)\s*)${clock}\s*(\p{Pd}|to\b))\s*$`, 'u').test(lead);
+  const closingLead = new RegExp(String.raw`(\bclos(e|es|ing)(\s+at)?|(?<!([\p{Pd}\d]|\bto|\buntil|\btill|\bthrough|\bthru)\s*)(?<![:.])${clock}\s*(\p{Pd}|to\b))\s*$`, 'u').test(lead);
   const startsRange = /^\s*(\p{Pd}|to\b|until\b|till\b|through\b)/u.test(trail) && !(closingLead && dashNote.test(trail));
   if (startsRange || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
 });
 // Closed on Tuesdays, but not "Tuesday we are never closed", "not closed on Tuesdays", or a
 // closure on another day next to "open Tuesday" ("Closed Monday, open Tuesday", "Open Tuesday,
-// closed Monday"). D4b, two narrow exceptions to the old reading:
-// - After another day's closure and a comma ("Closed Monday, Tuesday …"; not "Closed Monday and
-//   Tuesday 7am–3pm", which may be a closure during those hours), a
-//   Tuesday with its own opening hours is open: a range that starts at a time of day ("7am–3pm",
-//   "noon–3", "from 8am to 3pm"), "open(s)", or a day range with a time ("Tuesday–Friday 7am…").
-//   A date ("Tuesday 15-16 March") or a single time ("from 8am for a private event") is not.
-// - "Tuesday, closed." counts: only day names and "and" before the comma ("Monday and Tuesday,
-//   closed"), no "open" earlier in the clause, and "closed" ends the clause or starts a bracket or
-//   a spaced dash that is not an exception ("Tuesday, closed (private event)"); not "Tuesday,
-//   closed on holidays", "Tuesday, closed, except 8am to noon" or "Open Wed. and Tuesday, closed".
+// closed Monday"). D4b, two narrow exceptions to the old reading, each allowed only in the plain
+// forms below; anything else after them keeps the old reading:
+// - "Closed Monday, Tuesday 7am–3pm.": after a comma list of other days (no "and"), Tuesday's own
+//   opening hours that end the clause or lead into another day are opening hours: a range from a
+//   time of day ("7am–3pm", "noon–3", "from 8am to 3pm", "7 a.m. to 3 p.m."), "open(s)" with
+//   or without hours, or a day range with a time ("Tuesday–Friday 7am–3pm"). Not a date ("Tuesday
+//   15-16 March"), a single time ("from 8am for a private event") or hours with more words after
+//   them ("7am-3pm (closed for staff training)").
+// - "Tuesday, closed.": only day names and "and" before the comma ("Monday and Tuesday, closed"),
+//   no "open" earlier in the clause, and "closed" ends the clause, alone or with a bracket or a
+//   spaced-dash note that has no digits and no exception ("Tuesday, closed (private event)",
+//   "Tuesday, closed - back Wednesday"). Not "Tuesday, closed on holidays", "Tuesday, closed,
+//   except 8am to noon", "Tuesday, closed (8am-12pm only)" or "Open Wed. and Tuesday, closed".
 const dayList = new RegExp(String.raw`^(\s|[&\p{Pd}]|and\b|${dayName})*,\s*$`, 'u');
-const ownTimes = new RegExp(String.raw`^\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}\s*(from\s+)?${clock}|[:\p{Pd}]?\s*(opens?\b|(from\s+)?${clock}\s*(\p{Pd}|to\b|until\b|till\b)\s*(${clock}|\d{1,2}(?![\d:/]|\.\d))))`, 'u');
-const endsClause = /^(\s*([.|!?]|$)|\s*[([]|\s+\p{Pd}\s*\p{L})/u;
-// Words after "closed" in the same clause that limit the closure ("(except 8am to noon)",
-// "(reopens at noon)", "… but open from noon").
-const exception = /\b(except|but|open|opens|from|until|till)\b|\breopens?\s+(at|from|in)\b/u;
-const restOfClause = (text, end) => text.slice(end).split(/[.|!?](?=\s|$)|\|/u)[0];
+const clauseEnd = String.raw`\s*(\.(\s|$)|[!?|;]|$)`;
+const span = String.raw`(${clock}|\d{1,2}(?![\d:/]|\.\d))`;
+const hoursRange = String.raw`(from\s+)?${clock}\s*(\p{Pd}|to\b|until\b|till\b)\s*${span}`;
+const ownTimes = new RegExp(String.raw`^\s*[:\p{Pd}]?\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}\s*(${hoursRange}|(from\s+)?${clock})|opens?(\s+(at|from))?(\s+${span}(\s*(\p{Pd}|to\b)\s*${span})?)?|${hoursRange})(${clauseEnd}|\s*,\s*${dayName})`, 'u');
+const exception = /\b(except|but|open|opens|reopens?\s+(at|from|in)|from|until|till|only)\b/u;
+const plainNote = /^(\s*[([]([^)\]\d]*)[)\]]|\s+\p{Pd}\s+([^\d.|!?]*))?\s*(\.(\s|$)|[!?|]|$)/u;
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
   .some(({ 0: found, index }) => {
     if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;
     if (/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))) return false;
     const end = index + found.length;
-    // Tuesday's own hours open it only in a plain list of other days ("Closed Monday, Tuesday
-    // 7am–3pm"), not after ", and" or "Closed Tuesday, Tuesday …", nor when the clause calls the
-    // hours a closure ("… 7am-3pm (closed for training)", "(no service)", "(not open …)").
     if (found.startsWith('closed')) {
       const list = /[,;]/u.test(found) && !/\band\b/u.test(found) && found.match(new RegExp(day, 'gu')).length === 1;
-      return !(list && ownTimes.test(p.text.slice(end, end + 24)) && !/\bclos|\bno\b|\bnot\b|n't\b/u.test(restOfClause(p.text, end)));
+      return !(list && ownTimes.test(p.text.slice(end, end + 48)));
     }
     const between = found.replace(new RegExp(`^${day}`, 'u'), '').replace(/closed$/u, '');
     if (!/[,;]/u.test(between)) return true;
-    // A clause ends at a full stop before a space, not inside "8.30am" or after "Wed.".
-    const clause = p.text.slice(0, index).split(/(?<!\b(mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun))[.!?](?=\s)|[|;]/u).pop();
-    return dayList.test(between) && !/\bopen/u.test(clause) && endsClause.test(p.text.slice(end, end + 16))
-      && !exception.test(restOfClause(p.text, end));
+    // A clause ends at a full stop before a space, not inside "8.30am" or after "Wed." or "a.m.".
+    const clause = p.text.slice(0, index).split(/(?<!\b(mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun|a\.m|p\.m))[.!?](?=\s)|[|;]/u).pop();
+    const note = plainNote.exec(p.text.slice(end, end + 60));
+    return dayList.test(between) && !/\bopen/u.test(clause) && Boolean(note) && !exception.test(note[0]);
   });
 
 /** The client's final word: 15 requirements, each a test on the page. */
