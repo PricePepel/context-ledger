@@ -10940,18 +10940,9 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 
 ### R3 results (2026-12-01, Windows, commit 08d281f)
 
-- check: 441 files, no findings: check: 441 files, no findings.
-- : 9 tests, 9 pass, 0 fail.
-- TAP version 13
-1..0
-# tests 0
-# suites 0
-# pass 0
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 8.9972: 1046 tests, 1032 pass, 0 fail, 14 skipped. The R3 cases are 37 tests in ,  and ; each fix from rounds 6 to 9 was checked by removing it and seeing its test fail.
-- : 74 passed, 1 skipped.
-- Runtime Python checks: unchanged by R3 (no file under ); CI runs them.
+- `node scripts/check.mjs`: check: 441 files, no findings.
+- `npm run -s test:graph`: 9 tests, 9 pass, 0 fail.
+- `node --test "tests/**/*.test.mjs"`: 1046 tests, 1032 pass, 0 fail, 14 skipped. The R3 cases are 37 tests in `tests/store/room-sync.test.mjs`, `tests/store/room-sync-history.test.mjs` and `tests/store/room-sync-edges.test.mjs`; each fix from rounds 6 to 9 was checked by removing it and seeing its test fail.
+- `npx playwright test`: 74 passed, 1 skipped.
+- Runtime Python checks: R3 changes no file under `runtime/`; CI runs them.
 - Not run between two real machines: the two ledgers in the tests are two files on one machine, and the relay test uses a loopback relay.
