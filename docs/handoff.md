@@ -8,6 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H22 runtime tests by package (2026-11-30)
+
+Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchanged, from the flat `runtime/tests/` into `runtime/tests/<package>/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. The shared fakes (`helpers.py`, `grade.py`, `chat_template_fixtures.py`) stay in `runtime/tests/`. The command is unchanged: `python -m unittest discover -s tests -t .` from `runtime/`; `-s tests/<package>` runs one package. `runtime/tests/test_layout.py` fails on a flat test file, a folder without `__init__.py` (discovery would skip it silently) or a folder with no matching package. `runtime/AGENTS.md` holds the runtime-only rules. Same 703 tests with the same outcome each before and after, plus 5 layout tests (eval H22 in [the eval log](evals.md)).
+
+Next owner: branches that edit a runtime test (C17 #127, T1b) merge main as usual; git follows the renames. A new test goes in the folder of the package it tests; a test that needs CUDA goes in `runtime/tests/gpu/` and skips without it. Two comments outside `runtime/` still name the old path `runtime/tests/test_rule_conformance.py`: the `about` string in `rules/latent-conformance.json` and a comment in `tests/latent-rules.test.mjs`; H22 left them because those files belong to other cards.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
