@@ -32,7 +32,7 @@ The brand colours are the CTM site's, from its `src/styles/tokens.css`:
 | Quoted mark on its fill | `#1b6e46` on `#e3f4ea`, 5.5:1 | `#7ccf8f` on `#1d3a2a`, 6.6:1 |
 | Inferred mark on its fill | `#8a4f00` on `#fbeed9`, 5.7:1 | `#f2b049` on `#3d2c12`, 7.1:1 |
 
-[The test](../../tests/brand.test.mjs) checks every pair in this table in both sets, and the text pairs on the surface colour too.
+[The test](../../tests/docs/brand.test.mjs) checks every pair in this table in both sets, and the text pairs on the surface colour too.
 
 **Lime is for fills and decoration only.** White on lime is 1.3:1, so lime never sits under white text, which is the site's own rule. Charcoal on lime is 13.6:1. Pip's lime spark is 1.2:1 against Paper, so it is decoration and never carries meaning.
 
