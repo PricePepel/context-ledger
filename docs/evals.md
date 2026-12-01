@@ -10060,8 +10060,22 @@ Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2
 
 ## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
 
-Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand`, `relayServeCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the four commands and calls them as before.
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the three commands and calls them as before.
 
-What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `relay.mjs` and `store.mjs` stay lazy.
+Corrected after the move (2026-11-30): `relayServeCommand` was planned to move too, but stays in `cli.mjs`. `scripts/check.mjs` allows its one `listen(port, host, resolve)` beyond loopback only in `src/cli.mjs`, and changing that security rule (owned by H18, needing Ruslan's review) is not a pure move. A new test fails if the listener leaves `cli.mjs`.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `errors.mjs`, `graph.mjs` and `store.mjs` stay lazy.
 
 Clarifications: none.
+
+### Review of H20c (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on dafd7cb: 1 low.**
+  - Low: this eval and the board row still said `relay serve` moves. In the commit it stays in `cli.mjs`, because `scripts/check.mjs` allows that one listener beyond loopback only in `src/cli.mjs`, and changing that security rule is not a pure move. Fixed: the eval and the board row now give the real scope and the reason. `tests/cli-share-split.test.mjs` already fails if the listener leaves `cli.mjs`.
+  - The reviewer compared the moved hunks line by line and found only the relative import paths and the `export` keyword changed. The lazy imports stay lazy, and `cli.mjs` keeps no stale imports.
+  - Optional: the static-import check reads single-line imports only. Kept: the list is compared exactly, so a new single-line import fails it.
+  - Optional: the listener test matches the literal call. Kept, since it fails safe.
+  - Nit: the sqlite test spawns a child process (about 7 s).
+- Repeated findings: none.
