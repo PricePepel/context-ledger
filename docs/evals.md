@@ -10558,3 +10558,21 @@ Round 2, Codex (`codex exec --sandbox read-only`, on 28c60fc plus the uncommitte
 - Low: `[x](a(b(c)).md)` was skipped, `[id]: <a b.md>` read as `a`, a footnote `[^1]:` read as a link, `doc.md?raw=1` read as the file name, a fence inside a block quote was not blanked, a same-line triple-backtick span opened a fence, and fragments were lowercased before matching explicit anchors. All fixed, each with a self-test case ("link forms", "check"). Multi-line inline code spans are still not blanked; no doc here has one.
 
 Repeat check: the escaping finding is a **repeat**. The review of cycle 1 ("Graph and search JSON passed DEL, C1 controls, bidi/format characters and U+2028/9 to the terminal raw, because `JSON.stringify` only escapes below U+0020") found the same misuse of the same API. AGENTS.md section 4 step 5 asks for a `scripts/check.mjs` rule. That file belongs to card H18, which is open, so this PR does not add the rule. The rule that fits: in `scripts/` and `src/`, a `process.stdout.write` or `console.log` whose argument contains `JSON.stringify(` and no `terminalJson`, `terminalLine` or `terminalLabel` is a finding. It is handed to H18 through the coordinating session and listed as work left in the H23 board row. The other round 2 findings are not repeats.
+
+## H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
+
+Why: H20 split large source files and left one-line re-exports so callers and open branches kept working. H21 removes them once nothing needs them, so each name has one home.
+
+What H20 left (from the H20 session, checked on main): one line, `src/store.mjs` line 21, `export { maxLineBytes, maxMessageBytes } from './store/transcript.mjs'`. Its only importer on main is `tests/import-file.test.mjs` line 8. H20b and H20c moved private CLI functions only and left no re-exports.
+
+Change: `tests/import-file.test.mjs` imports `maxMessageBytes` from `src/store/transcript.mjs`; the re-export and its comment leave `src/store.mjs`; H20a's export test now pins store.mjs's exports without the two limits.
+
+Clarifications:
+- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: nine have the import, all through the same unchanged line 8 of `tests/import-file.test.mjs` that main has, so merging main takes the new import without a conflict. The exception is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line; its session is told, and the fix there is the same one-line import. Recommended default taken: remove now rather than wait, as the coordinator offered.
+- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, importing those names from store.mjs is a SyntaxError at load, which every test run catches; a new test also scans `src/`, `tests/` and `scripts/` for such an import. A general rule belongs with the next re-export, if H20 leaves one.
+- Q: Floorplan or other docs? → A: None mention these names (checked with grep).
+
+Acceptance (synthetic data only):
+- E1. `src/store.mjs` exports exactly ConflictError, InputError, isProjectSlug, isProvider, openStore and projectSlugRule; the limits are still 64 MiB in `src/store/transcript.mjs`.
+- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs.
+- E3. `tests/import-file.test.mjs` passes with the new import, and every other test passes.

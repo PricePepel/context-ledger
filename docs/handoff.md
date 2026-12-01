@@ -8,6 +8,10 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H21 re-exports removed (2026-12-01)
+
+Branch `claude/h21-remove-reexports`. The one re-export H20 left, `maxLineBytes` and `maxMessageBytes` in `src/store.mjs`, is gone; import them from `src/store/transcript.mjs`. A branch that still imports them from store.mjs fails at load. H19 moved `tests/import-file.test.mjs` to `tests/store/`; when it merges main, its line 8 takes the new import.
+
 ## Current checkpoint — H22 runtime tests by package (2026-11-30)
 
 Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchanged, from the flat `runtime/tests/` into `runtime/tests/<package>/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. The shared fakes (`helpers.py`, `grade.py`, `chat_template_fixtures.py`) stay in `runtime/tests/`. The command is unchanged: `python -m unittest discover -s tests -t .` from `runtime/`; `-s tests/<package>` runs one package. `runtime/tests/test_layout.py` fails on a flat test file, a folder without `__init__.py` (discovery would skip it silently) or a folder with no matching package. `runtime/AGENTS.md` holds the runtime-only rules. Against main with C17 merged, the same 740 tests with the same outcome each before and after, plus 7 layout tests (eval H22 in [the eval log](evals.md)).

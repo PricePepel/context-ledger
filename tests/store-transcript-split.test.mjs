@@ -1,23 +1,36 @@
-// Card H20a: the transcript parser moved from src/store.mjs to src/store/transcript.mjs.
-// Every name store.mjs exported before the move is still exported with the same value,
-// and the new module does not import the store back.
+// Card H20a: the transcript parser moved from src/store.mjs to src/store/transcript.mjs,
+// and the new module does not import the store back. Card H21: the one-line re-export of
+// the transcript limits that H20a left in store.mjs is gone; they are imported from
+// store/transcript.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as store from '../src/store.mjs';
 import * as transcript from '../src/store/transcript.mjs';
 
-// The export names of src/store.mjs on main at dfd20e4, before the move.
-const storeExportsBefore = [
-  'ConflictError', 'InputError', 'isProjectSlug', 'isProvider', 'maxLineBytes', 'maxMessageBytes', 'openStore', 'projectSlugRule',
-];
+// The export names of src/store.mjs on main at dfd20e4, before H20a, less the two
+// transcript limits that H21 stopped re-exporting.
+const storeExports = ['ConflictError', 'InputError', 'isProjectSlug', 'isProvider', 'openStore', 'projectSlugRule'];
 
-test('H20a: store.mjs keeps every export it had before the move', () => {
-  assert.deepEqual(Object.keys(store).sort(), storeExportsBefore);
-  assert.equal(store.maxMessageBytes, 64 * 1024 * 1024);
-  assert.equal(store.maxLineBytes, 64 * 1024 * 1024);
-  assert.equal(store.maxMessageBytes, transcript.maxMessageBytes);
-  assert.equal(store.maxLineBytes, transcript.maxLineBytes);
+test('H21: store.mjs exports what it did before H20a, without the transcript limits', () => {
+  assert.deepEqual(Object.keys(store).sort(), storeExports);
+  assert.equal(transcript.maxMessageBytes, 64 * 1024 * 1024);
+  assert.equal(transcript.maxLineBytes, 64 * 1024 * 1024);
+});
+
+test('H21: nothing under src/, tests/ or scripts/ imports the transcript limits from store.mjs', async () => {
+  const { readdirSync } = await import('node:fs');
+  const root = new URL('../', import.meta.url);
+  const importsFromStore = /\bimport\s*\{[^}]*\b(?:maxLineBytes|maxMessageBytes)\b[^}]*\}\s*from\s*['"][./]*(?:src\/)?store\.mjs['"]/u;
+  const found = [];
+  for (const folder of ['src', 'tests', 'scripts']) {
+    for (const entry of readdirSync(new URL(`${folder}/`, root), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
+      const path = `${entry.parentPath ?? entry.path}/${entry.name}`;
+      if (importsFromStore.test(readFileSync(path, 'utf8'))) found.push(path);
+    }
+  }
+  assert.deepEqual(found, []);
 });
 
 test('H20a: the transcript module exports the parser and its limits only', () => {
