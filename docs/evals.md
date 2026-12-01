@@ -10230,4 +10230,13 @@ Codex had hit its usage limit (until 2026-12-01 00:21), so the independent revie
 - *(low)* The layout check looked only one level down, so a nested folder without `__init__.py` was skipped silently. Fixed, with `test_nested_folders_and_lone_rules_are_reported`.
 - *(low)* Leftover folders with no Python file (a `__pycache__` after a branch switch, `.pytest_cache`) failed the suite locally. Fixed, with `test_leftovers_without_python_are_ignored`.
 - Nits, all fixed: the flat-file rule now matches discovery's `test*.py`; `tests/tests` is reported; the package rule is tested on its own; E2 states the `gpu` exception.
-- Optional and FYI, not fixed: the board row still listed the CI job and `tests/gpu/`, which the clarifications drop (the row now says so); the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
+- Optional, fixed: the board row listed the CI job and `tests/gpu/`, which the clarifications drop; the row now says so. FYI, not changed: the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
+
+### H22 review, round 2 (2026-12-01, commit f4fa042)
+
+The same reviewer (Claude Fable 5.2), on the final diff, two parts. It reproduced `Ran 747 tests`, `OK (skipped=188)`, 740 ids unchanged and 7 new `tests.test_layout` ids, and `check: 402 files, no findings`. It confirmed that every round 1 finding is fixed. No high, no medium, three low, so review stops here; the lows go to Backlog card H22b:
+
+- *(low)* `test_every_package_folder_holds_tests` wants a `test_*.py` directly in each top-level folder, so a package split into subfolders fails it although discovery runs those tests.
+- *(low)* A top-level dot-folder holding a `.py` file (`.ipynb_checkpoints`) is still flagged, against the docstring; discovery never imports it.
+- *(low)* The old path `runtime/tests/test_rule_conformance.py` in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` is tracked only by a handoff sentence, and H19 does not name it.
+- Nit (also in H22b): the folder check matches `test_` while the flat-file rule matches `test`.
