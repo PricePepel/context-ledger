@@ -62,13 +62,13 @@
     "tests/perf.test.mjs": 704,
     "tests/project-context.test.mjs": 448,
     "tests/store/projects.test.mjs": 734,
-    "tests/relay.test.mjs": 673,
+    "tests/server/relay.test.mjs": 673,
     "tests/store/review-events.test.mjs": 424,
-    "tests/routes.test.mjs": 474,
+    "tests/server/routes.test.mjs": 474,
     "tests/store/scope.test.mjs": 485,
     "tests/secrets.test.mjs": 1096,
     "tests/sign.test.mjs": 1277,
-    "tests/swarm.test.mjs": 553,
+    "tests/server/swarm.test.mjs": 553,
     "tests/token.test.mjs": 1087
   }
 }
