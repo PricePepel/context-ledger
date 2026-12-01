@@ -21,6 +21,20 @@ Each move is pure: no logic changes, the old file imports the moved code and re-
 
 Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
 
+
+
+## Current checkpoint: K2 project graph in the ledger (2026-11-30)
+
+PR #136, branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.
+
+- **Run.** With the ledger started, `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>]`. Add `--dry-run` to see the plan without a ledger.
+- **What it stores.** The doc files become `file` artifacts of the project. A digest session is imported, one message per map entry. The cards are published as graphs: `docs-open` for cards that are not Done, `docs-done` for Done cards, split every 100 cards.
+- **Reading it.** `graph_list` with the project finds the graphs. Then `context_for` on `docs-open` gives the open work, and `session_read` of a cited line gives the section with its doc file and lines.
+- **Snapshots.** Unchanged docs give the same IDs. Changed docs give a new snapshot beside the old one, and nothing runs the command by itself.
+- **Limits.** A `context_for` question drops words under three letters (G9), so ask with title words, not a two-character ID such as K2. The digest is stored as a `claude` session, and the graphs have no edges.
+
+Next: run it on this repository after merge, and give Codex the project slug.
+
 ## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
 
 Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.
