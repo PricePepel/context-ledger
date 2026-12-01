@@ -21,6 +21,8 @@ Each move is pure: no logic changes, the old file imports the moved code and re-
 
 Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
 
+
+
 ## Current checkpoint: K2 project graph in the ledger (2026-11-30)
 
 PR #136, branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.
