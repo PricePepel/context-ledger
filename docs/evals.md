@@ -10012,11 +10012,23 @@ What is tested, with no transcript data:
 1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
 2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
 3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
-4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass, with one more passing test than before.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass; the only new tests are the five in `tests/adr-numbers.test.mjs`.
 
 Clarifications:
 - Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
 - Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+### Review of H24 (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 39a9060: 1 medium, 2 low.**
+  - Medium: the H15 paragraph of `docs/handoff.md` still cited ADR-10a for the Windows token write, so claim 3 ("`ADR-10a` only P1f ones") was false. Fixed (it now cites ADR-10b), with the regression test `H24 review round 1: the H15 token-write handoff cites ADR-10b`. That test fails on 39a9060.
+  - Low: a definition written without a comma after its number would escape the repeat check. Fixed: a new test fails on any bold ADR list item that is neither a definition nor one of the two known discussion items.
+  - Low: the test file exported helpers that nothing imports. Fixed.
+  - Nit: the place test pins words of the ADR titles. Kept, since a retitle should be looked at.
+  - FYI: the L5 heading in this log now reads "ADR-22 …; ADR-19 until H24", so a grep for ADR-19 also finds that one deliberate mention.
+- Repeated findings: none. No earlier review in this log reported a stale citation after a renumbering.
 
 ## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
 
