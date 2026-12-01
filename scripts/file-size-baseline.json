@@ -59,7 +59,7 @@
     "tests/store/message-rows.test.mjs": 913,
     "tests/mcp/paging.test.mjs": 840,
     "tests/graph/parcel.test.mjs": 1400,
-    "tests/perf.test.mjs": 704,
+    "tests/evals/perf.test.mjs": 704,
     "tests/scripts/project-context.test.mjs": 448,
     "tests/store/projects.test.mjs": 734,
     "tests/server/relay.test.mjs": 673,
