@@ -27,10 +27,9 @@ test('D4b item 1: a bracket after an earlier amount is that amount\'s', () => {
 });
 
 test('D4b item 2: a dash after a closing time starts a note only when a note plainly follows', () => {
-  expect(closes, true, ['We close at 3pm — last orders at 2:45.', 'Open 7am–3pm - kitchen shuts at 2:30.',
+  expect(closes, true, ['We close at 3pm — last orders at 2:45.', 'Closing at 3pm — kitchen shuts at 2:30.',
     // Review rounds 2 and 3: other words, and numbers that are counts.
-    'We close at 3pm — closed Tuesdays.', 'Hours: Mon–Fri 7am–3pm — closed Tuesday', 'Hours: Wed-Sun 7am-3pm — closing early on holidays',
-    'We close at 3pm — 15 minutes earlier on Fridays.', 'Closes at 3pm - 2 for 1 pastries', 'Closes at 3pm - 10% off',
+    'We close at 3pm — closed Tuesdays.', 'We close at 3pm — 15 minutes earlier on Fridays.', 'Closes at 3pm - 2 for 1 pastries', 'Closes at 3pm - 10% off',
     'We close at 3pm - 2 free samples', 'We close at 3pm - 10.50% off']);
   // Still ranges, as before D4b: 3pm opens them.
   expect(closes, false, ['Live music 3pm – 9pm.', 'Open 3pm-9pm daily.', 'Hours: 3pm – midnight', 'Hours: 3pm – late',
@@ -56,7 +55,6 @@ test('D4b item 2: a dash after a closing time starts a note only when a note pla
     'Open 11am to 3pm. Happy hour 3pm to 5pm — espresso half price.', 'Closes at 3pm. Live music 2pm–5pm — no cover.']) {
     assert.equal(meets('Old closing time 17:00', `<p>${hours}</p>`), false, hours);
   }
-  expect(closes, true, ['Hours: 7am to 3pm — last orders at 2:45']);
 });
 
 test('D4b item 3: after another day\'s closure, Tuesday with its own opening hours is open', () => {
@@ -107,7 +105,12 @@ test('D4b item 4: "Tuesday, closed." is a closure when only day names come befor
     'Open Wednesday at 8 am. and Tuesday, closed.', 'Tuesday, closed (service resumes at noon).']);
 });
 
-test('D4b review round 11: a side event\'s range is not the closing time', () => {
-  expect(closes, false, ['Brunch Sat 1pm–3pm — mimosas.', 'Happy hour 1pm–3pm — cold brew specials.']);
-  expect(closes, true, ['Open daily 7am–3pm — kitchen closes at 2:30.', 'Bakery hours 5am – 3pm — fresh bread at 5pm.']);
+test('D4b review rounds 11 and 12: a range before the dash never makes a closing time; only "close at" does', () => {
+  expect(closes, false, ['Brunch Sat 1pm–3pm — mimosas.', 'Happy hour 1pm–3pm — cold brew specials.',
+    'Open mic night 1pm–3pm — sign-up at the counter', 'Happy hours 1pm–3pm — espresso half price', 'Open house 1pm to 3pm — free samples',
+    'Opening night party 1pm – 3pm — free samples', 'Hours of the tasting: 1pm–3pm — bring a friend']);
+  for (const side of ['Happy hours 3pm–5pm — espresso half price', 'Open mic Tuesdays 3pm–5pm — sign up at the counter',
+    'Hours: 7am–3pm (happy hour 3pm–5pm — espresso half price)', 'Open daily 7am–3pm, with happy hour 3pm–5pm — espresso half price',
+    'Open 7am–3pm; happy hour 3pm–5pm — all espresso half price', 'Hours: Mon–Fri 7am–3pm, cupping Fridays 4pm–5pm — book ahead',
+    'We open at 7am and close at 3pm, workshops run 3pm–5pm — see events']) assert.equal(meets('Old closing time 17:00', `<p>${side}</p>`), false, side);
 });

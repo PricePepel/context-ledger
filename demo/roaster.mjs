@@ -243,14 +243,10 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
   const block = p.text.slice(blockStart, blockEnd < 0 ? undefined : blockEnd);
   const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 24);
   // The start of a range ("3pm to 9pm", "open 3pm") is an opening time, not a closing one.
-  // The note reading applies only where the lead already makes it a closing time ("close at",
-  // "7am–"); "Hours: 3pm - evenings 9pm" stays a range, as before D4b.
-  // A time that itself ends a range ("7am-11am - 3pm", "7am to about 11am - 3pm") is not such a
-  // lead: 3pm starts the next.
-  // And a range counts only in a sentence about opening hours ("Open 7am–3pm — …"), not a side
-  // event's ("Happy hour 3pm–5pm — espresso half price").
-  const hoursSentence = /\b(open|opens|opening|hours)\b[^.|!?]*$/u.test(p.text.slice(Math.max(0, match.index - 60), match.index));
-  const closingLead = /\bclos(e|es|ing)(\s+at)?\s*$/u.test(lead) || (hoursSentence && new RegExp(String.raw`(?<!([\p{Pd}\d]|\bto|\buntil|\btill|\bthrough|\bthru)\s*((about|around|approx|approximately|roughly|circa|ca)\.?\s+)?)(?<![:.])${clock}\s*(\p{Pd}|to\b)\s*$`, 'u').test(lead));
+  // The note reading applies only after "close(s) at" or "closing at", which say outright that
+  // the time is a closing time. A range before the dash does not ("Happy hours 3pm–5pm — …",
+  // "Open mic 1pm–3pm — …" are side events), so "7am–3pm — closed Tuesdays" reads as before D4b.
+  const closingLead = /\bclos(e|es|ing)(\s+at)?\s*$/u.test(lead);
   const startsRange = /^\s*(\p{Pd}|to\b|until\b|till\b|through\b)/u.test(trail) && !(closingLead && dashNote.test(trail));
   if (startsRange || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
