@@ -72,15 +72,34 @@ export function cardGroups(graph) {
 const nodeKind = card => (card.state === 'Done' ? { kind: 'action', status: 'completed' }
   : card.state === 'In progress' || card.state === 'In review' ? { kind: 'action', status: 'pending' } : { kind: 'goal' });
 
-/** Node IDs: the lowercased card ID, or card-<line> when it is missing, odd or repeated. */
+/**
+ * Node IDs: the lowercased card ID when it is a slug no other card has; otherwise
+ * card-<line> for the main board and card-<file stem>-<line> for a per-card board file,
+ * with -2, -3 and so on when that is taken too (review round 1: fallbacks repeated).
+ */
 function nodeIds(cards) {
+  const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
   const counts = new Map();
   for (const card of cards) if (card.cardId) counts.set(card.cardId.toLowerCase(), (counts.get(card.cardId.toLowerCase()) ?? 0) + 1);
-  return new Map(cards.map(card => {
+  const ids = new Map();
+  const taken = new Set();
+  for (const card of cards) {
     const id = card.cardId?.toLowerCase();
-    const fits = id && counts.get(id) === 1 && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id);
-    return [card.id, fits ? id : `card-${card.line}`];
-  }));
+    if (id && counts.get(id) === 1 && id.length <= 64 && slug.test(id)) {
+      ids.set(card.id, id);
+      taken.add(id);
+    }
+  }
+  for (const card of cards.filter(card => !ids.has(card.id))) {
+    const stem = card.file === 'docs/delivery-board.md' ? ''
+      : card.file.split('/').at(-1).replace(/\.md$/u, '').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40).replace(/-+$/u, '');
+    const base = stem ? `card-${stem}-${card.line}` : `card-${card.line}`;
+    let id = base;
+    for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+    ids.set(card.id, id);
+    taken.add(id);
+  }
+  return ids;
 }
 
 /** The sections that cite a card: about before mentions, newest first, then file order. */
@@ -113,7 +132,9 @@ export function cardPackets(graph, { sessionId, lineOf, keyAt, artifactOf }) {
         messages.push(keyAt(lineOf.get(section.id)));
         files.add(section.file);
       }
-      const label = cutPoints(visibleLine(`${card.cardId ?? '(no ID)'} ${card.title} — ${card.stateText}, ${card.owner} (${place(card)})`), maxLabel);
+      // Empty cells are left out, so a label never reads ', owner' (review round 1).
+      const who = [card.stateText, card.owner].map(visibleLine).filter(Boolean).join(', ');
+      const label = cutPoints(visibleLine(`${card.cardId ?? '(no ID)'} ${card.title}${who ? ` — ${who}` : ''} (${place(card)})`), maxLabel);
       return {
         id: ids.get(card.id), ...nodeKind(card), label,
         evidence: [...new Set(messages)].map(message => ({ message })).concat([...files].map(path => ({ artifact: artifactOf(path) }))),

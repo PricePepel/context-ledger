@@ -151,6 +151,31 @@ test('K2: groups over 100 cards split in board order; a node cites at most 100 i
   assert.equal(summary.graphs.length, 4);
 });
 
+test('K2 review round 1: fallback IDs never repeat across board files or with a real ID; per-card files are artifacts; empty cells leave no gap', async t => {
+  const head = ['| Card | Owner | Branch or PR | Scope | State |', '| --- | --- | --- | --- | --- |'];
+  const directory = writeDocs(t, {
+    'delivery-board.md': [...head, '| No ID here | Leo | - | Work | Backlog |', '| Also no ID | Leo | - | Work | Backlog |',
+      '| Card-3 Named like a fallback | Ali | - | Work | Backlog |', '| Z5 Nobody owns it |  | - | Work | Backlog |'].join('\n'),
+    'evals.md': evals,
+  });
+  mkdirSync(join(directory, 'docs', 'delivery-board'));
+  writeFileSync(join(directory, 'docs', 'delivery-board', 'x1.md'), [...head, '| Side row | Leo | - | Work | Done |', '| Side row two | Leo | - | Work | Done |'].join('\n'));
+  mkdirSync(join(directory, 'docs', 'evals'));
+  writeFileSync(join(directory, 'docs', 'evals', 'a1.md'), '# A1 per-card eval (2026-01-08)\n\nMore on A1.\n');
+  const graph = graphOf(directory);
+  const { lineOf } = digestTranscript(graph, repo);
+  const packets = cardPackets(graph, { sessionId: 'f'.repeat(64), lineOf, keyAt: line => `l:${line}`, artifactOf: path => path });
+  const ids = packets.flatMap(packet => packet.nodes.map(node => node.id));
+  assert.deepEqual(ids.sort(), ['card-3', 'card-3-2', 'card-4', 'card-x1-3', 'card-x1-4', 'z5'].sort());
+  const z5 = packets[0].nodes.find(node => node.id === 'z5');
+  assert.equal(z5.label, 'Z5 Nobody owns it — Backlog (docs/delivery-board.md:6)');
+  const store = openStore(':memory:');
+  const summary = await publishProject({ root: directory, repo, project: 'orbit', request: storeRequest(store) });
+  assert.deepEqual(store.listArtifacts({ project: 'orbit', limit: 50 }).artifacts.map(artifact => artifact.ref).sort(),
+    ['docs/delivery-board.md', 'docs/delivery-board/x1.md', 'docs/evals.md', 'docs/evals/a1.md', 'docs/handoff.md']);
+  assert.equal(summary.graphs.reduce((sum, graph) => sum + graph.nodes, 0), 6);
+});
+
 test('K2: this repository\'s own docs publish into a store within every bound', async () => {
   const store = openStore(':memory:');
   const summary = await publishProject({ root, repo: 'PricePepel/context-ledger', project: 'context-ledger', request: storeRequest(store) });

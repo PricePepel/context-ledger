@@ -10021,13 +10021,13 @@ Synthetic board, handoff, eval and architecture texts and a made-up repository (
   - The label is the card ID, title, state text, owner and board line, cut to 500 code points.
   - Each node cites its own digest message, then the sections about the card and the sections that mention it (newest first), then the artifacts of the files it cites. At most 100 citations in all.
   - Cards that are not Done go in party `docs-open`; Done cards go in `docs-done`. A group of more than 100 cards is split into `docs-open-2`, `docs-done-2` and so on, in board order.
-  - Node IDs are the lowercased card ID; a missing or repeated ID becomes `card-<line>`.
+  - Node IDs are the lowercased card ID. A missing or repeated ID becomes `card-<line>` (`card-<file stem>-<line>` for a per-card board file), with `-2`, `-3` and so on when that is taken too.
   - Edges are empty: "named together" is not one of the graph's edge types.
 - **Same docs, same IDs.** Running the command twice on the same docs returns the same session ID, graph IDs and artifact IDs, and stores nothing new.
 - **Over MCP.** After a run, through the real stdio adapter:
   - `graph_list` with the project finds the graphs.
   - `context_for` on `docs-open` lists each open card's label, citing digest lines and `file <repo>@<path>`.
-  - `context_for` with words from a card's title gives that card (G9 drops question words under three letters, so a two-character ID such as `K2` alone matches nothing; `P2b` does).
+  - `context_for` with a word from a card's title (the test asks `Reset`) gives that card and not the others. G9 drops question words under three letters, so a two-character ID such as `K2` alone matches nothing..
   - `graph_read` returns the packet.
   - `session_read` of a cited line shows the section entry with its doc file and lines.
 - **Labels are data.** A card title holding a bidi override, a control character and an instruction-like sentence is still published. The packet and the digest have the control and format characters replaced by spaces, and the label survives otherwise unchanged as quoted data. `context_for` output has no raw control, format or bidi character.
