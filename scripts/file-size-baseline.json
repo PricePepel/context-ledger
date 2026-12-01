@@ -58,7 +58,7 @@
     "tests/mcp.test.mjs": 423,
     "tests/store/message-rows.test.mjs": 913,
     "tests/paging.test.mjs": 840,
-    "tests/parcel.test.mjs": 1400,
+    "tests/graph/parcel.test.mjs": 1400,
     "tests/perf.test.mjs": 704,
     "tests/project-context.test.mjs": 448,
     "tests/store/projects.test.mjs": 734,
