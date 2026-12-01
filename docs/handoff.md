@@ -8,6 +8,19 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H20 first wave and H24 (2026-11-30)
+
+Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
+
+- **H24** (`claude/h24-adr-numbers`): L5 mapper training becomes ADR-22 and H15 Windows token write becomes ADR-10b. The earlier decisions keep ADR-19 (R1 parcels) and ADR-10a (P1f). ADR-21 is left for P1g. A test fails on a repeated ADR number.
+- **H20a** (`claude/h20a-store-transcript`): the transcript parser moves from `src/store.mjs` to `src/store/transcript.mjs`.
+- **H20b** (`claude/h20b-cli-common`): the CLI helpers move to `src/cli/common.mjs`.
+- **H20c** (`claude/h20c-cli-share`, stacked on H20b): the parcel commands move to `src/cli/commands/share.mjs`.
+
+Each move is pure: no logic changes, the old file imports the moved code and re-exports any public name by name, and the test counts match before and after. Card H21 (SpaceX session) removes the re-exports later.
+
+Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
