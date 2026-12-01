@@ -39,7 +39,9 @@ class TransferPair:
         self.receiver = load_model(receiver, device)
         state = None
         if checkpoint:
-            state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+            # an already loaded state (latent_pool.transfer reads the file once), or a path
+            state = checkpoint if isinstance(checkpoint, dict) else torch.load(
+                checkpoint, map_location="cpu", weights_only=True)
             if (state["sender"], state["receiver"]) != (sender, receiver):
                 raise ValueError(f"Checkpoint is for {state['sender']} -> {state['receiver']}.")
             mapper_config = state["config"]

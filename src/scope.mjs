@@ -2,7 +2,6 @@
 // the nodes that match it and the nodes one edge away; the budget drops nodes,
 // neighbours first, until the briefing's estimate fits.
 import { InputError } from './errors.mjs';
-import { largest } from './paging.mjs';
 
 export const maxQuestionCharacters = 500;
 export const minBudget = 50;
@@ -107,6 +106,12 @@ export function graphWith(graph, ids) {
     scoped[key] = value.filter(id => shown.has(id));
     scoped.leftOut[key] = value.length - scoped[key].length;
   }
+  // Card G9c: the current decisions and constraints not shown, named so a narrow question
+  // shows which requirements it missed. Constraints cannot be superseded: all are current.
+  const current = new Set(graph.currentDecisionIds ?? []);
+  scoped.leftOutNodes = packet.nodes
+    .filter(node => !shown.has(node.id) && (node.kind === 'constraint' || (node.kind === 'decision' && current.has(node.id))))
+    .map(({ id, kind, label }) => ({ id, kind, label }));
   return scoped;
 }
 
@@ -139,15 +144,18 @@ export function scopedText(graph, { question, budget }, render) {
     }));
   };
   if (budget === undefined) return textFor(order.length);
-  const fits = k => estimateTokens(textFor(k)) <= budget;
-  // G9b review: the whole-graph hint makes every briefing that leaves a node out a little
-  // longer, so the full briefing can be shorter than a cut one. Try it first.
-  if (fits(order.length)) return textFor(order.length);
-  // Review of 103051b: even with no nodes the header and state lines cost tokens. A
-  // budget below that is refused rather than answered over budget.
-  if (!fits(0)) {
-    const smallest = Math.min(estimateTokens(textFor(0)), estimateTokens(textFor(order.length)));
-    throw new InputError(`budget is below the smallest briefing of this graph, about ${smallest} tokens.`);
+  // G9b review: the whole-graph hint makes a cut briefing longer, and card G9c names each
+  // left-out decision and constraint, so fewer nodes can make a longer briefing. The size
+  // is not monotonic in the count, so try every count from the most (a graph has at most
+  // 100 nodes) and keep the first that fits.
+  let smallest = Infinity;
+  for (let count = order.length; count >= 0; count -= 1) {
+    const text = textFor(count);
+    const tokens = estimateTokens(text);
+    if (tokens <= budget) return text;
+    smallest = Math.min(smallest, tokens);
   }
-  return textFor(largest(1, order.length, fits));
+  // Review of 103051b: even with no nodes the header and state lines cost tokens. A
+  // budget below every size is refused rather than answered over budget.
+  throw new InputError(`budget is below the smallest briefing of this graph, about ${smallest} tokens.`);
 }

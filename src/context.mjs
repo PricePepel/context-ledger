@@ -82,6 +82,9 @@ export function contextText(graph, session, { lookupGraph, scope } = {}) {
       : []),
     `session: ${packet.sessionId}`,
     `graph: ${graph.id}`,
+    // Card G9c: name the current decisions and constraints a scoped briefing left out.
+    ...[...(graph.leftOutNodes ?? [])].sort(compareBy('kind', 'id'))
+      .map(node => `left out: ${node.kind} ${node.id}: ${inlineText(node.label)}`),
     // Card G9: a scoped briefing says what it left out, as its last line.
     ...(scope ? [scope] : []),
   ]);
