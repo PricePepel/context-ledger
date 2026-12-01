@@ -87,8 +87,11 @@ def _stage(anchor, folder, before):
     try:
         return os.fdopen(handle, "w+b"), name, staged
     except BaseException:
-        os.close(handle)
+        if anchor is None:
+            os.close(handle)   # Windows cannot remove a file that is still open
         _discard(anchor, folder, before, name, staged)
+        if anchor is not None:
+            os.close(handle)   # POSIX: closed only after cleanup, so its inode cannot be reused meanwhile
         raise
 
 
@@ -118,16 +121,23 @@ def _publish(anchor, folder, before, staging, staged, target_name):
     except FileExistsError:
         raise LibraryError("Another file appeared where the part belongs while it was downloaded; "
                            "it was left alone and the download was not kept.") from None
-    _same_folder(folder, before)
-    placed = os.stat(target, follow_symlinks=False, **where)
+    # From here the part is in place: a failure is reported as such, and the entry is left.
+    try:
+        _same_folder(folder, before)
+        placed = os.stat(target, follow_symlinks=False, **where)
+    except (OSError, LibraryError) as error:
+        raise LibraryError(f"The download was moved into place but could not be checked there ({error}); "
+                           "it was left in the library folder. Check the library folder.") from None
     if _identity(placed) != _identity(staged):
         raise LibraryError("Another file took the downloaded file's place; check the library folder.")
 
 
 def _discard(anchor, folder, before, staging, staged):
     """Remove this download's own staging file, and nothing that took its name since. On
-    Windows, a folder that is no longer the checked one is left untouched. Left open: an entry
-    swapped in between this check and the unlink (see the threat model in docs/evals.md)."""
+    Windows, a folder that is no longer the checked one is left untouched. On POSIX the staging
+    file is still open when this runs, so its inode cannot be reused by a replacement; Windows
+    file IDs carry a sequence number that changes on reuse. Left open: an entry swapped in
+    between this check and the unlink (see the threat model in docs/evals.md)."""
     name, where = _at(anchor, folder, staging)
     try:
         if anchor is None:
@@ -191,11 +201,12 @@ def _fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None)
         with _anchor(folder, before) as anchor:
             out, staging, staged = _stage(anchor, folder, before)
             try:
-                with out:
-                    _download(part, url, out, opener, timeout)
-                    out.flush()
-                    out.seek(0)
-                    data = out.read(part["bytes"] + 1)
+                _download(part, url, out, opener, timeout)
+                out.flush()
+                out.seek(0)
+                data = out.read(part["bytes"] + 1)
+                if anchor is None:
+                    out.close()   # Windows cannot rename a file that is still open
                 if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
                     raise LibraryError(f"{part['file']} changed on disk while it was downloaded; it was not kept.")
                 if validate:
@@ -203,7 +214,11 @@ def _fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None)
                 del data   # the read-back below reads the file again; do not hold two copies
                 _publish(anchor, folder, before, staging, staged, local_name(part))
             finally:
+                if anchor is None:
+                    out.close()
+                # POSIX: the staging file is still open, so its inode cannot be reused before cleanup
                 _discard(anchor, folder, before, staging, staged)
+                out.close()
             # What now stands there must pass every load check, in this same folder (its handle
             # is still open), or the pull did not succeed. It is not removed: not ours any more.
             try:

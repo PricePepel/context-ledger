@@ -26,6 +26,10 @@ REF = re.compile(r"([0-9a-f]{40})(?:\r?\n)?")
 LOAD_DTYPE = "bf16"    # latent_transfer.pair.load_model loads in bfloat16
 KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
+# Layouts whose weights the loader resolves from elsewhere (an adapter naming a base model, a
+# config pointing at other weights): such a snapshot has no key rather than a partial one.
+INDIRECT_FILES = ("adapter_config.json",)
+INDIRECT_KEYS = ("transformers_weights",)
 SKIP_PREFIXES = ("readme", "license", "licence", "notice", "use_policy", ".git")
 SKIP_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".pdf")
 # transformers (4.57, loading from a snapshot folder) picks the checkpoint in this order: the
@@ -170,6 +174,8 @@ def _describe_folder(model, revision, files, kv_dtype):
         if not all(FILE.fullmatch(name) for name in weights + other):
             return None
         config = _config(files)
+        if any(name in names for name in INDIRECT_FILES) or any(key in config for key in INDIRECT_KEYS):
+            return None   # the loader would read weights from outside this snapshot's top level
         return {"model": model, "revision": revision,
                 "weights": {name: file_sha256(os.path.join(files, name)) for name in weights},
                 "quantisation": quantisation_of(config), "kvDtype": kv_dtype,

@@ -10589,7 +10589,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
   - the cache type, `bf16`.
 
-  A model that is not in the cache gets no key, and its routes are refused by name.
+  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7).
 - **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
   - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
   - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
@@ -10601,7 +10601,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the https base address the files are served from, with `--from`;
   - the folder, with `--folder` (default `LATENT_HUB`).
 
-  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails before it is moved into place leaves nothing behind. One that fails the read-back after it was moved into place is reported and its entry is left for the user to remove. A part already in the folder is reported and left alone.
+  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header, before it is moved into place. A download that fails before it is moved into place leaves nothing behind, except a `.fetch-` staging file it can no longer confirm as its own or cannot remove, which is left for the user to delete. One that fails the read-back after it was moved into place is reported and its entry is left for the user to remove. A part already in the folder is reported and left alone.
 
 ### Threat model (added after review round 4, refined after rounds 5 and 6)
 
@@ -10620,6 +10620,7 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - On Windows the standard library has no handle-relative calls. The folder's identity is checked again before staging, before publication and before cleanup, and a folder that changed is left untouched.
 - Left open: the moment between such a Windows check and the call that follows it, and on POSIX the moment between checking that the staging name still holds this download and removing that name. A writer that swaps an entry in at exactly that moment can have it removed. Neither gap lets a writer choose the bytes the runtime accepts.
 - A failure after publication (the read-back fails) leaves the published entry in place and says so: it is no longer only the download's own file.
+- Cleanup recognises its staging file by identity. On POSIX the staging file stays open until cleanup, so a replacement cannot reuse its inode; Windows file IDs change on reuse.
 - A pull reports success only if the published part passes every load check in the same folder.
 
 ### What is tested and the expected result
@@ -10819,3 +10820,13 @@ Verdict: request changes. There were 3 medium and 5 low findings and no high one
 6. *(low)* `fetch` could publish bytes without the safetensors and header checks if a caller left out the validator. It is now the private `_fetch`, and `pull_part` is documented as the checked entry point. Runtime loads refuse such bytes in any case.
 7. *(low)* The part-inspection test failed every `os.fstat`, so it could stop at the folder. It now fails only the part's descriptor and checks that it did.
 8. *(low)* The direct-mapper startup error printed the checkpoint path and the exception verbatim. Both are now escaped with `ascii()`. Test: a path with ESC, a line break and a bidi override prints as printable ASCII.
+
+### T1d review, round 7 (2026-12-01, Codex, read-only, of 42a35ab)
+
+Verdict: request changes. There were 2 medium and 3 low findings and no high one. Codex confirmed that both of Ruslan's rules hold on the production path and that the threat model's split is sound. Regression tests are in `runtime/tests/latent_hub/test_review7.py`. Every runtime test passes on Windows. Linux runs in CI; WSL could not start on this machine during this round.
+
+1. *(medium, repeat of round 5 item 3)* The build key could miss weights the loader resolves from elsewhere: an adapter whose `adapter_config.json` names a base model (PEFT), or a config with `transformers_weights`. A snapshot with either now has no key, so its routes are refused by name. Repeat rule: the API changed so a partial key cannot be produced. `_describe_folder` refuses any layout listed in `INDIRECT_FILES` or `INDIRECT_KEYS` rather than hashing what it can see, and a new indirect layout is one entry in those lists. No `scripts/check.mjs` rule can know which layouts transformers resolves. Test: both layouts give no key.
+2. *(medium, repeat of round 6 item 1)* Cleanup compared a stored device and inode after the staging file was closed, so on POSIX a replacement could reuse the inode and be deleted. On POSIX the staging file now stays open until cleanup has checked and removed it, so its inode cannot be reused meanwhile. On Windows it must be closed to be renamed; NTFS file IDs carry a sequence number that changes on reuse. The threat model says so. Repeat rule: no `scripts/check.mjs` rule can see a file's lifetime across calls; the fix is in the one place that stages and cleans up (`_stage` and `fetch`), and the test below fails if the file is closed early. Test: the staging file is open when cleanup checks it (POSIX), and closed before the rename (Windows).
+3. *(low)* A staging file whose `fstat` fails is left behind. That is the conservative choice and stays. The eval and the design now say that such a file, or one cleanup cannot remove, is left for the user to delete. Test: the pull fails, one `.fetch-` file remains and no part is published.
+4. *(low)* A failure inside `_publish` after the link or rename succeeded was reported as "it was not kept". It is now reported as moved into place but not checked, and the entry is left. Test: the first inspection of the target after publication fails.
+5. *(low)* Several round-6 tests did not tell the fix from the parent. Added: a replacement injected right after `os.link` (POSIX) or `os.rename` (Windows), a replacement during a staging failure (POSIX), a check that the read-back does not open the folder again (POSIX), and an escaping test that finds the escaped path in both places.
