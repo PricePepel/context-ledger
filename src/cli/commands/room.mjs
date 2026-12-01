@@ -112,12 +112,13 @@ async function push(roomId, out, relay, full) {
     secret = client.newSecret();
     await client.sendSealed(origin, secret, client.sealParcel(secret, text));
   }
-  const { update, withheld } = built;
+  const { update, withheld, more } = built;
   console.log(`${origin === undefined ? `Room update written to ${terminalLabel(out)}` : `Room update sent to the relay at ${terminalLabel(origin)}`}\n` +
     `Room: ${roomId}\nIt carries ${plural(update.choices.length, 'choice')} of party ${terminalLabel(update.party)} and ${plural(update.reviews.length, 'review event')}.`);
   if (update.since.choices > 0 || update.since.reviews > 0) {
     console.log('It starts after what the other machine said it holds. To send everything, push with --full.');
   }
+  if (more) console.log('There is more to send: push again once the other machine has pulled this update and pushed back to this one.');
   if (withheld > 0) console.log(`${plural(withheld, 'review event')} whose label or reviewer looks like a credential ${withheld === 1 ? 'was' : 'were'} left out.`);
   if (origin === undefined) {
     console.log('On the other machine, run: ledger room pull <this file>');

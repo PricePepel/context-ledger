@@ -7,6 +7,7 @@
 // Errors are fixed sentences that never echo a value.
 import { InputError } from './errors.mjs';
 import { decisionProblem, eventHash } from './reviews.mjs';
+import { serializeParcel } from './parcel.mjs';
 import { findSecrets } from './secrets.mjs';
 
 export const updateFormat = 'context-ledger-room-update';
@@ -57,6 +58,7 @@ export const roomSyncSchema = `
   ) STRICT;
   CREATE TABLE IF NOT EXISTS synced_review_events (
     origin TEXT NOT NULL,
+    room_id TEXT NOT NULL REFERENCES rooms(id),
     seq INTEGER NOT NULL,
     hash TEXT NOT NULL,
     prev TEXT NOT NULL,
@@ -68,7 +70,8 @@ export const roomSyncSchema = `
     label_json TEXT,
     reviewer TEXT NOT NULL,
     decided_at TEXT NOT NULL,
-    PRIMARY KEY (origin, seq)
+    PRIMARY KEY (origin, room_id, seq),
+    UNIQUE (origin, room_id, hash)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS room_sync_peers (
     room_id TEXT NOT NULL REFERENCES rooms(id),
@@ -77,6 +80,8 @@ export const roomSyncSchema = `
     got_reviews INTEGER NOT NULL DEFAULT 0,
     acked_choices INTEGER NOT NULL DEFAULT 0,
     acked_reviews INTEGER NOT NULL DEFAULT 0,
+    floor_choices INTEGER NOT NULL DEFAULT 0,
+    floor_reviews INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (room_id, origin)
   ) STRICT;
 `;
@@ -85,6 +90,13 @@ const notUpdate = 'This is not a version 1 Context Ledger room update.';
 const historyChanged = 'The other ledger\'s history changed since its last update (it may have been restored from a backup), so this update was not stored. '
   + 'If you trust it, ask for a full update (room push --full) and pull it with --replace.';
 const needsFull = 'Only a full update (room push --full) can replace what another machine sent.';
+const wentBack = 'This update is older than what this ledger already holds from that machine, or that machine went back to a backup, so it was not stored. '
+  + 'If the other machine was restored, ask for a full update (room push --full) and pull it with --replace.';
+const beforeReplace = 'This update starts before what you replaced from that machine, so it may be an old file, and it was not stored. '
+  + 'Ask the other machine to pull an update from this one first, then push again.';
+/** At most this many entries of each kind in one update, so it stays under the 8 MiB limit; the rest follows. */
+export const maxChoicesPerUpdate = 5_000;
+export const maxReviewsPerUpdate = 1_500;
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const exactKeys = (value, required, optional = []) => isObject(value)
   && Object.keys(value).every(key => required.includes(key) || optional.includes(key)) && required.every(key => Object.hasOwn(value, key));
@@ -128,6 +140,8 @@ export function checkRoomUpdate(value) {
   if (choices.some(entry => entry.party !== party)) throw new InputError('A room update may carry only its sender\'s own party\'s choices.');
   if (!reviews.every(reviewOk)) throw new InputError('A review event in this update does not check: its hash, decision, reviewer or label is wrong.');
   if (!ascending(reviews) || reviews.some(event => event.seq <= since.reviews || event.seq > upTo.reviews)) throw new InputError(notUpdate);
+  // An event is one decision: the same hash twice is not.
+  if (new Set(reviews.map(event => event.hash)).size !== reviews.length) throw new InputError(notUpdate);
   const ackOrigins = new Set();
   for (const ack of acks) {
     if (!exactKeys(ack, ['origin', 'choices', 'reviews']) || typeof ack.origin !== 'string' || !originPattern.test(ack.origin)) throw new InputError(notUpdate);
@@ -153,11 +167,11 @@ export function parseRoomUpdate(bytes) {
  * The fold of one party's synced review events, per origin: the latest event on each
  * current node hash. Kept beside the graph's own reviews, never mixed into them.
  */
-export function syncedReviewsOf(database, graph) {
+export function syncedReviewsOf(database, roomId, graph) {
   if (graph?.packet.version !== 3 || !Array.isArray(graph.nodeHashes)) return [];
   const rows = database.prepare(`SELECT origin, seq, hash, node_id AS nodeId, node_sha256 AS nodeSha256, decision, label_json AS labelJson,
-    reviewer, decided_at AS decidedAt FROM synced_review_events WHERE session_id = ? AND party = ? ORDER BY origin, seq`)
-    .all(graph.packet.sessionId, graph.packet.party);
+    reviewer, decided_at AS decidedAt FROM synced_review_events WHERE room_id = ? AND session_id = ? AND party = ? ORDER BY origin, seq`)
+    .all(roomId, graph.packet.sessionId, graph.packet.party);
   const current = new Map(graph.nodeHashes.map(entry => [entry.id, entry.sha256]));
   const latest = new Map();
   for (const row of rows) {
@@ -216,11 +230,22 @@ export function mountRoomSync(database, readGraph, getRoom) {
       }
       const party = local.packet.party;
       const choices = statement(`SELECT seq, proposal_id AS proposalId, party, choice FROM room_choice_log
-        WHERE room_id = ? AND party = ? AND seq > ? ORDER BY seq`).all(roomId, party, since.choices).map(row => ({ ...row }));
+        WHERE room_id = ? AND party = ? AND seq > ? ORDER BY seq LIMIT ${maxChoicesPerUpdate + 1}`).all(roomId, party, since.choices).map(row => ({ ...row }));
+      // At most a bounded number of each kind; when more is left, upTo stops at the last one
+      // sent, so the next push, after the other machine acknowledges this one, goes on from there.
+      const upTo = { ...top };
+      if (choices.length > maxChoicesPerUpdate) {
+        choices.length = maxChoicesPerUpdate;
+        upTo.choices = choices.at(-1).seq;
+      }
       const rows = statement(`SELECT seq, prev, hash, session_id AS sessionId, party, node_id AS nodeId, node_sha256 AS nodeSha256,
         decision, label_json AS labelJson, reviewer, decided_at AS decidedAt FROM review_events
-        WHERE seq > ? AND ((session_id = ? AND party = ?) OR (session_id = ? AND party = ?)) ORDER BY seq`)
+        WHERE seq > ? AND ((session_id = ? AND party = ?) OR (session_id = ? AND party = ?)) ORDER BY seq LIMIT ${maxReviewsPerUpdate + 1}`)
         .all(since.reviews, graphs[0].packet.sessionId, graphs[0].packet.party, graphs[1].packet.sessionId, graphs[1].packet.party);
+      if (rows.length > maxReviewsPerUpdate) {
+        rows.length = maxReviewsPerUpdate;
+        upTo.reviews = rows.at(-1).seq;
+      }
       let withheld = 0;
       const reviews = [];
       for (const { labelJson, ...row } of rows) {
@@ -234,16 +259,22 @@ export function mountRoomSync(database, readGraph, getRoom) {
         reviews.push(event);
       }
       const acks = peers.map(peer => ({ origin: peer.origin, choices: peer.got_choices, reviews: peer.got_reviews }));
-      const update = { format: updateFormat, version: 1, origin: ledgerOrigin(), roomId, graphs: graphIds, party, since, upTo: top, choices, reviews, acks };
-      return { update: checkRoomUpdate(update), withheld };
+      const update = { format: updateFormat, version: 1, origin: ledgerOrigin(), roomId, graphs: graphIds, party, since, upTo, choices, reviews, acks };
+      checkRoomUpdate(update);
+      // The bounds above keep it far below what pull accepts; this is the last guard.
+      if (Buffer.byteLength(serializeParcel(update)) > maxUpdateBytes) throw new InputError('This room update would be over 8 MiB, so nothing was written.');
+      return { update, withheld, more: upTo.choices < top.choices || upTo.reviews < top.reviews };
     },
 
     /**
-     * Card R3: stores a checked update in one transaction, or nothing. Returns what it added.
-     * A sequence number of one origin that comes back with other content means that ledger's
-     * history changed (a restored backup, or a forged update): refused, unless the person
-     * passes replace with a full update, which then stands for all that origin said about
-     * this room.
+     * Card R3: stores a checked update in one transaction, or nothing. Returns what it added
+     * and the room as it now is. Per origin and room, an update is refused when:
+     * - a sequence number or an event hash comes back with other content (that ledger's
+     *   history changed: a restored backup, or a forged update);
+     * - it ends before what this ledger already holds from that origin (an old file, or a
+     *   ledger that went back);
+     * - it starts before what the person last replaced (an old file from before it).
+     * With replace, a full update stands for everything that origin said about this room.
      */
     receiveRoomUpdate(update, { replace = false } = {}) {
       checkRoomUpdate(update);
@@ -263,11 +294,16 @@ export function mountRoomSync(database, readGraph, getRoom) {
         if (!update.reviews.every(event => pairs.has(`${event.sessionId}\0${event.party}`))) {
           throw new InputError('This update carries a review event for a graph that is not in the room.');
         }
+        const fields = ['choices', 'reviews'];
+        const peer = statement('SELECT * FROM room_sync_peers WHERE room_id = ? AND origin = ?').get(update.roomId, update.origin)
+          ?? { got_choices: 0, got_reviews: 0, acked_choices: 0, acked_reviews: 0, floor_choices: 0, floor_reviews: 0 };
         if (replace) {
           if (update.since.choices !== 0 || update.since.reviews !== 0) throw new InputError(needsFull);
           statement('DELETE FROM synced_room_choices WHERE origin = ? AND room_id = ?').run(update.origin, update.roomId);
-          const forget = statement('DELETE FROM synced_review_events WHERE origin = ? AND session_id = ? AND party = ?');
-          for (const graph of graphs) forget.run(update.origin, graph.packet.sessionId, graph.packet.party);
+          statement('DELETE FROM synced_review_events WHERE origin = ? AND room_id = ?').run(update.origin, update.roomId);
+        } else {
+          if (fields.some(field => update.since[field] < peer[`floor_${field}`])) throw new InputError(beforeReplace);
+          if (fields.some(field => update.upTo[field] < peer[`got_${field}`])) throw new InputError(wentBack);
         }
         const storedChoice = statement('SELECT proposal_id AS proposalId, party, choice FROM synced_room_choices WHERE origin = ? AND room_id = ? AND seq = ?');
         const addChoice = statement('INSERT INTO synced_room_choices (origin, room_id, proposal_id, party, choice, seq) VALUES (?, ?, ?, ?, ?, ?)');
@@ -281,37 +317,39 @@ export function mountRoomSync(database, readGraph, getRoom) {
           addChoice.run(update.origin, update.roomId, entry.proposalId, entry.party, entry.choice, entry.seq);
           choices += 1;
         }
-        const stored = statement('SELECT hash FROM synced_review_events WHERE origin = ? AND seq = ?');
-        const addEvent = statement(`INSERT INTO synced_review_events (origin, seq, hash, prev, session_id, party, node_id, node_sha256, decision,
-          label_json, reviewer, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        const storedAt = statement('SELECT hash FROM synced_review_events WHERE origin = ? AND room_id = ? AND seq = ?');
+        const storedHash = statement('SELECT seq FROM synced_review_events WHERE origin = ? AND room_id = ? AND hash = ?');
+        const addEvent = statement(`INSERT INTO synced_review_events (origin, room_id, seq, hash, prev, session_id, party, node_id, node_sha256, decision,
+          label_json, reviewer, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
         let reviews = 0;
         for (const event of update.reviews) {
-          const have = stored.get(update.origin, event.seq);
-          if (have) {
-            if (have.hash !== event.hash) throw new InputError(historyChanged);
-            continue;
-          }
-          addEvent.run(update.origin, event.seq, event.hash, event.prev, event.sessionId, event.party, event.nodeId, event.nodeSha256, event.decision,
-            event.decision === 'edit' ? JSON.stringify(event.label) : null, event.reviewer, event.decidedAt);
+          const have = storedAt.get(update.origin, update.roomId, event.seq);
+          const seen = storedHash.get(update.origin, update.roomId, event.hash);
+          // One decision has one place in its ledger's history.
+          if ((have && have.hash !== event.hash) || (seen && seen.seq !== event.seq)) throw new InputError(historyChanged);
+          if (have) continue;
+          addEvent.run(update.origin, update.roomId, event.seq, event.hash, event.prev, event.sessionId, event.party, event.nodeId, event.nodeSha256,
+            event.decision, event.decision === 'edit' ? JSON.stringify(event.label) : null, event.reviewer, event.decidedAt);
           reviews += 1;
         }
-        const peer = statement('SELECT got_choices, got_reviews, acked_choices, acked_reviews FROM room_sync_peers WHERE room_id = ? AND origin = ?')
-          .get(update.roomId, update.origin) ?? { got_choices: 0, got_reviews: 0, acked_choices: 0, acked_reviews: 0 };
-        // What this ledger now holds without a gap: an update that starts past it leaves it where it was.
-        // After a replace, exactly what the full update covers.
+        // What this ledger now holds without a gap; after a replace, exactly what the full update covers.
         const got = field => (replace ? update.upTo[field]
           : update.since[field] <= peer[`got_${field}`] ? Math.max(peer[`got_${field}`], update.upTo[field]) : peer[`got_${field}`]);
-        // The peer's latest word on what it holds, even when lower: it may have lost data.
-        // An update without an entry for this ledger keeps what the peer said before.
-        const ack = update.acks.find(entry => entry.origin === own);
-        statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews) VALUES (?, ?, ?, ?, ?, ?)
+        // The peer's latest word on what it holds from this ledger, even when lower: it may have
+        // lost data. No entry means it holds nothing from this ledger.
+        const ack = update.acks.find(entry => entry.origin === own) ?? { choices: 0, reviews: 0 };
+        const floor = field => (replace ? update.upTo[field] : peer[`floor_${field}`]);
+        statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews, floor_choices, floor_reviews)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (room_id, origin) DO UPDATE SET got_choices = excluded.got_choices, got_reviews = excluded.got_reviews,
-            acked_choices = excluded.acked_choices, acked_reviews = excluded.acked_reviews`)
-          .run(update.roomId, update.origin, got('choices'), got('reviews'),
-            ack?.choices ?? peer.acked_choices, ack?.reviews ?? peer.acked_reviews);
+            acked_choices = excluded.acked_choices, acked_reviews = excluded.acked_reviews,
+            floor_choices = excluded.floor_choices, floor_reviews = excluded.floor_reviews`)
+          .run(update.roomId, update.origin, got('choices'), got('reviews'), ack.choices, ack.reviews, floor('choices'), floor('reviews'));
+        // Read before the commit, so a pull that reports success has stored exactly this.
+        const room = getRoom(update.roomId);
         database.exec('COMMIT');
         pending = false;
-        return { room: getRoom(update.roomId), choices, reviews };
+        return { room, choices, reviews };
       } finally {
         if (pending) database.exec('ROLLBACK');
       }

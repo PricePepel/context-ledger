@@ -8,6 +8,23 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: R3 room sync between two machines (2026-12-01)
+
+PR #131 (`claude/r3-room-sync-99ba60`). It adds `ledger room push <room-id> --out <file> | --relay <url> [--full]` and `ledger room pull <file> | --from <code> [--replace]` (`src/room-sync.mjs`, `src/cli/commands/room.mjs`). They move one room's choices and review events between the two machines whose parties made its graphs. Schema version 9 adds:
+
+- a choice log, filled by triggers;
+- an origin ID for each ledger;
+- tables that hold pulled data apart from the local review chain.
+
+Decisions are ADR-24 in `docs/architecture.md` §17. User docs are the "Keep a room in step" section of `docs/parcels.md`. A pulled choice counts only for the party whose graph this ledger received, so no update can agree a proposal. A history that changed is refused until the person pulls a full update with `--replace`.
+
+It touches sharing between machines, so Ruslan reviews and merges it himself.
+
+Next owner:
+- Once H20's PRs (#133 to #135) merge, switch `room.mjs` to the helpers in `src/cli/common.mjs`.
+- R3b (Backlog) prunes pulled data.
+- Signing parcels and updates with the P4a key is still a later card.
+
 ## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
 
 Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.

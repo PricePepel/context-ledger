@@ -48,8 +48,8 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
   let selectReceived;
   let selectSynced;
   // Card R3: review events from another machine, beside the graph's own; absent when none.
-  const syncedReviews = graph => {
-    const list = syncedReviewsOf(database, graph);
+  const syncedReviews = (roomId, graph) => {
+    const list = syncedReviewsOf(database, roomId, graph);
     return list.length > 0 ? { syncedReviews: list } : {};
   };
   let selectOtherSession;
@@ -159,7 +159,7 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         readyActionIds: graph.readyActionIds,
         currentDecisionIds: graph.currentDecisionIds,
         openQuestionIds: graph.openQuestionIds,
-        ...syncedReviews(graph),
+        ...syncedReviews(id, graph),
       })),
       proposals,
       // A room across projects points at no newer graph in either (P2a review).
