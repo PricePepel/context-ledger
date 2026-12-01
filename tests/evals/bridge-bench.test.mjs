@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { claudeArgs, codexArgs, parseClaude, parseCodex } from '../evals/bridge/cli.mjs';
-import { ESCALATE, gradeAnswer, gradeReply, parseReply } from '../evals/bridge/grade.mjs';
-import { makeContext, plan, renderAs, renderLog } from '../evals/bridge/items.mjs';
-import { calibrate, message, pilot, report } from '../evals/bridge/run.mjs';
-import { select } from '../evals/bridge/select.mjs';
-import { gates, modelledCost, pairedInterval, verdict } from '../evals/bridge/stats.mjs';
+import { claudeArgs, codexArgs, parseClaude, parseCodex } from '../../evals/bridge/cli.mjs';
+import { ESCALATE, gradeAnswer, gradeReply, parseReply } from '../../evals/bridge/grade.mjs';
+import { makeContext, plan, renderAs, renderLog } from '../../evals/bridge/items.mjs';
+import { calibrate, message, pilot, report } from '../../evals/bridge/run.mjs';
+import { select } from '../../evals/bridge/select.mjs';
+import { gates, modelledCost, pairedInterval, verdict } from '../../evals/bridge/stats.mjs';
 
-const fake = fileURLToPath(new URL('../evals/bridge/fake-cli.mjs', import.meta.url));
+const fake = fileURLToPath(new URL('../../evals/bridge/fake-cli.mjs', import.meta.url));
 const fakeCli = { fable: { command: process.execPath, prefix: [fake, 'claude'], shell: false },
   astra: { command: process.execPath, prefix: [fake, 'codex'], shell: false } };
 

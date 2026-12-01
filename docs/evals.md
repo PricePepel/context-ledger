@@ -9935,7 +9935,7 @@ The receiver takes over a project and must prepare the next production release; 
 
 The Fable-receiver arms (`full`, `pull`, `oracle`, `none`) ran on the 30 test contexts at 48k tokens, 8 calls at a time, in 4 minutes. 36 of the 96 arm runs (11 `full`, 13 `pull`, 12 `oracle`) came back as Claude's subscription notice "You've hit your 5-hour limit" instead of an answer, and the harness scored them as wrong answers. The CLI bills Ruslan's own Claude subscription, the same 5-hour pool as his interactive sessions, so this run and the same day's research workflows exhausted it. The harness now treats such a notice as an infrastructure failure (a test covers it).
 
-On the 54 contexts-and-arms that did answer (not a verdict: every arm is missing 11 to 13 contexts): `full` 1.00 (19), `pull` 0.69 (17), `oracle` 0.75 (18), `none` 0.00. The direction matches the development smoke: the cheap bridges lose about a quarter of the checklist.
+On the 60 arm runs that did answer (54 in `full`, `pull` and `oracle`, plus the 6 `none` runs; not a verdict: `full`, `pull` and `oracle` each miss 11 to 13 contexts): `full` 1.00 (19), `pull` 0.69 (17), `oracle` 0.75 (18), `none` 0.00. The direction matches the development smoke: the cheap bridges lose about a quarter of the checklist.
 
 Ruslan paused the benchmark on 2026-11-30. Not run: the 36 failed calls, the Astra-receiver arms, and the `packet` arm (it needs Astra as the writer). Before any further run: state the expected share of his Claude and Codex limits, get his yes, and run with lower parallelism.
 
@@ -9962,7 +9962,7 @@ Six test contexts at 48k tokens (seeds 60000 to 60005); Astra wrote each memory 
 | `oracle` (selection keyed on the checklist) | 0.73 | $0.110 | 19.8 s |
 
 - `memory-all − full`: accuracy 0.000 [0.000, 0.000], cost −$0.605 [−0.610, −0.601] per hand-off, on 6 contexts.
-- `memory − full` (the primary arm as defined): accuracy −0.222 [−0.294, −0.150]; it **loses** by the rule. Its misses are in the query step: ticket by description (0 of 6), count on a cluster (2 of 6), pending shards (2 of 6), who to call (3 of 6). The records were in the memory, as `memory-all` shows.
+- `memory − full` (the primary arm as defined): accuracy −0.222 [−0.294, −0.150]; it **loses** by the rule. Its misses: ticket by description (0 of 6 right), count on a cluster (2 of 6), pending shards (2 of 6), who to call (3 of 6). `memory-all` answered these items from the same memory, so the memory held enough. That alone does not say whether a miss came from a record the search left out or from a wrong answer with the record in hand; `misses2.mjs` counts those two cases separately.
 - **Build cost.** A memory averaged 175 records and about 7,000 output tokens; building it cost $0.726 at list price and took 146 s (Astra). Paid once per project, it is covered after the second hand-off or question round: one hand-off costs $0.80 with the memory against $0.68 with the full log, two cost $0.88 against $1.36.
 - **Reading.** Writing the project state once as structured records keeps every checklist answer for a reader at about a ninth of the per-hand-off cost and in about 60% of the time. Searching the memory, like searching the log, loses facts; the whole memory is small enough (about 6 to 8k tokens) to send.
 - **Limits.** Six contexts, synthetic logs, one writer (Astra) and one reader (Fable), one size (48k). Not yet run: Astra as reader, Fable as writer, 120k logs, a memory updated incrementally as the work happens instead of written once at the end, and a memory larger than a reader should take whole.
@@ -9984,6 +9984,22 @@ Fable wrote each memory from the whole log, and Astra answered the checklist. Te
 - **Build cost.** A Fable memory averaged 175 records and about 15,400 output tokens, twice Astra's. It cost $1.26 at list price and took 114 s.
 - **Both directions agree.** A structured memory read whole keeps nearly every checklist answer at about a tenth of the per-hand-off cost. Querying it loses facts.
 - **Open question about the 1.00.** `WRITER_SYSTEM` names most of the categories the checklist grades: limits and freezes, failed fixes, release blockers, pending parts, claimed against verified fixes, disagreements, vendors and contacts, tickets, cluster membership and outages. A writer told what will be asked may score higher than one writing a general memory. A fairer test needs held-out question kinds; a separate analysis is checking this.
+
+### X1: review (2026-12-01)
+
+**Codex round 1, read-only, over the `evals/bridge` diff and the X1 sections.** Each finding is fixed with a regression test in `tests/evals/bridge-review.test.mjs`.
+
+| Severity | Finding | Fix |
+| --- | --- | --- |
+| High | A CLI run that failed without a limit notice (empty Codex output, a Claude error result) was graded as a wrong answer and skipped on resume. A failed memory build could be saved and reused. | `failure()` in `cli.mjs` makes every call that did not complete an infrastructure failure, and catches a limit notice in either CLI's reply. A build with fewer than `MIN_RECORDS` (20) records is not saved, and a stored one that small is built again. |
+| Medium | The v2 spend cap left out memory builds and the calls before a failure. v1 lost retry charges on resume. | Rows carry `charged` (v2) or `chargedUsd` (v1): every call billed, failed attempts and the build included. The build is charged to the arm that started it. `cost` is still the per-hand-off cost. |
+| Medium | `"-3"` scored as the count 3, and a reason answer that denied the right reason could score. | A count is a JSON integer or digits alone. A reason answer, without filler words, must be exactly one candidate. |
+| Medium | A `queries` value that was not a list aborted the pilot. | `queriesOf()` returns `[]`, and the arm falls back to the task text; the row records `queriesFallback`. |
+| Medium | v1's futility look could use contexts after each receiver's first ten. | `futilitySample()` limits it to the first ten planned contexts per receiver. |
+| Medium | Provider text reached the terminal and the artifacts raw. Artifact paths could leave the benchmark folder. | Printed lines go through `terminalLine`/`terminalJson`, and saved rows and memories through `jsonLine` (lossless, escaped). The CLIs accept `--dir` only inside `.context-ledger/benchmarks` (v1 allows others only with `--fake-cli`), and `--file` only as a plain `.jsonl` name. `regrade2` refuses a file that is not X1 rows. |
+| Low | The incomplete run's denominator, and a causal claim about the query step. | Both reworded above. |
+
+**Regrading.** Every saved v2 row (148) was regraded with the fixed grader, and no score changed, so the reported numbers stand.
 
 ### X1 exploratory: an open model keeping the memory (2026-11-30, not under the pass rule)
 
@@ -10038,6 +10054,30 @@ Fable wrote each memory from the whole log, and Astra answered the checklist. Te
   - The synonym table was hand-written from the writers' variants.
   - The real test (Astra and Fable each writing a memory of the same project, then syncing them) is scheduled after the Codex reset.
   - A separate analysis is comparing the sync with simply appending every fact.
+
+### X1 exploratory: real two-writer sync (2026-12-01, not under the pass rule)
+
+Astra wrote its own memory of v2-61000-48000 (199 records, one Codex call). Fable's memory of the same log has 174. They were synced with the hybrid rule above at τ = 0.7, with no perturbation.
+
+| Fable's facts against Astra's graph | Count |
+| --- | --- |
+| Same fact, same value | 141 (81%) |
+| Matched, value text differs | 21 |
+| Only in Fable's graph | 12 (Astra has 37 of its own) |
+| Delta that would be sent | 912 of 2,760 tokens (33%) |
+
+- **No real conflicts.** Each of the 21 differing pairs was checked against the log lines both records cite, and all say the same thing in different words. Examples:
+  - prose against a JSON object ("stays on Redis, reason: …" against `{selected: Redis, ruled out: Memcached, …}`);
+  - the blocker name in the attribute against in the value;
+  - "being tried now" against "trial started day 3, no result recorded".
+- **One-sided facts are mostly the same facts split differently.** Examples:
+  - one shard-migration record with migrated and pending lists against three records (required, migrated, pending);
+  - one outage record against two;
+  - cluster member lists against each service's cluster.
+  - Astra also wrote some empty records ("cluster: None").
+- **So a record-level sync overstates the delta on real data.** It would send wording changes as updates and add facts a second time in another shape. Two fixes are needed before the delta is worth sending:
+  - a check of whether two values mean the same thing;
+  - one shared fact schema, so both writers split facts the same way.
 
 ## L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
 

@@ -20,7 +20,12 @@ process.stdin.on('end', () => {
     });
     answers[id] = best ?? 'unknown';
   }
-  const reply = JSON.stringify(answers);
+  // A memory writer gets the log as "Work log:"; it answers with one fact record per log line.
+  const memory = input.includes('Work log:\n')
+    ? [...input.matchAll(/^L(\d+) (.*)$/gm)].map(([, n, text]) => JSON.stringify({ entity: 'log', attribute: `L${n}`,
+      value: text, scope: 'none', status: 'current', history: [], source: [`L${n}`] })).join('\n')
+    : null;
+  const reply = memory ?? JSON.stringify(answers);
   const tokens = Math.ceil(input.length / 4);
   if (kind === 'claude') {
     const overhead = 1000;

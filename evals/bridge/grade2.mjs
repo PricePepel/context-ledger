@@ -19,10 +19,21 @@ function asBoolean(value) {
   return undefined;
 }
 
+// A count is a JSON integer, or a string of digits alone: "-3" is not 3 (Codex review of X1).
 function asInteger(value) {
   if (typeof value === 'number' && Number.isInteger(value)) return value;
-  const t = tokens(value);
-  return t.length === 1 && /^\d+$/u.test(t[0]) ? Number(t[0]) : undefined;
+  const text = typeof value === 'string' ? value.normalize('NFKC').trim() : '';
+  return /^\d+$/u.test(text) ? Number(text) : undefined;
+}
+
+// Words a reason answer may add around the candidate's name ("the Riobrior compliance rules").
+const REASON_FILLER = new Set(['the', 'a', 'an', 'compliance', 'rule', 'rules', 'because', 'of', 'due', 'to', 'reason', 'is', 'are']);
+
+/** The candidate a reason answer names, or null: its words without filler must be exactly one candidate's. */
+function namedReason(value, candidates) {
+  const words = tokens(value).filter(t => !REASON_FILLER.has(t)).join(' ');
+  const named = candidates.filter(c => tokens(c).filter(t => !REASON_FILLER.has(t)).join(' ') === words);
+  return named.length === 1 ? named[0] : null;
 }
 
 function asList(value) {
@@ -36,12 +47,9 @@ const isNull = value => value === null || value === undefined || canon(value) ==
 export function gradeOne(grade, value) {
   switch (grade.type) {
     case 'value': return canon(value) === canon(grade.answer) && canon(grade.answer) !== '' ? 1 : 0;
-    case 'reason': {
-      // Right when the answer names the right reason and no other candidate reason.
-      const words = new Set(tokens(value));
-      const named = grade.candidates.filter(c => tokens(c).every(t => words.has(t)));
-      return named.length === 1 && named[0] === grade.answer ? 1 : 0;
-    }
+    case 'reason':
+      // Right when the answer is the right reason and nothing else: "not Riobrior" names no candidate.
+      return namedReason(value, grade.candidates) === grade.answer ? 1 : 0;
     case 'boolean': return asBoolean(value) === grade.answer ? 1 : 0;
     case 'count': return asInteger(value) === grade.answer ? 1 : 0;
     case 'set': {

@@ -14,7 +14,8 @@ import { LIMIT_REPLY, call } from './cli.mjs';
 import { parseReply } from './grade.mjs';
 import { FORMAT_HELP, gradeReply2 } from './grade2.mjs';
 import { DEV_SEEDS, TEST_SEED_BASE, makeContext2, renderLog2 } from './items2.mjs';
-import { WRITER_SYSTEM, loadMemory, memoryIndex, parseMemory, renderRecord, saveMemory, searchMemory } from './memory.mjs';
+import { MIN_RECORDS, WRITER_SYSTEM, loadMemory, memoryIndex, parseMemory, renderRecord, saveMemory, searchMemory } from './memory.mjs';
+import { benchDir, benchFile, jsonLine, terminalJson, terminalLine } from './safe.mjs';
 import { DIR, USAGE_LIMIT } from './run.mjs';
 import { select } from './select.mjs';
 import { modelledCost, pairedInterval } from './stats.mjs';
@@ -53,7 +54,7 @@ export async function smoke(options) {
         const result = await call(receiver, { system: SYSTEM2, message: text, maxUsd: Math.max(0.5, 3 * ((text.length / 2.6) * 10 / 1e6 + 0.05)), cli: options.cli });
         const row = { receiver, context: context.id, seed, tokens, arm, payloadChars: text.length, ms: result.ms };
         if (result.infra) {
-          appendFileSync(path, JSON.stringify({ ...row, infra: result.infra }) + '\n');
+          appendFileSync(path, jsonLine({ ...row, infra: result.infra }) + '\n');
           if (USAGE_LIMIT.test(result.infra)) throw new Error(`${receiver} hit its usage limit: ${result.infra}`);
           continue;
         }
@@ -62,7 +63,7 @@ export async function smoke(options) {
         const out = { ...row, accuracy: g.accuracy, byKind: g.byKind, fabricated: g.fabricated, failed: !g.parsed,
           input: result.input, netInput, output: result.output, cost: modelledCost(receiver, { netInput, output: result.output }),
           cliCostUsd: result.cliCostUsd, reply: result.reply.slice(0, 6000) };
-        appendFileSync(path, JSON.stringify(out) + '\n');
+        appendFileSync(path, jsonLine(out) + '\n');
         console.log(`${receiver} ${context.id} ${arm} acc=${g.accuracy.toFixed(2)} fab=${g.fabricated} $${out.cost.toFixed(3)} ${result.ms}ms`);
       }
     }
@@ -103,6 +104,26 @@ function costOf(receiver, result, base) {
 
 const cap = text => Math.max(0.5, 3 * ((text.length / 2.6) * 10 / 1e6 + 0.1));
 
+/** Up to 8 search queries from a receiver's reply; [] when the reply has no list of strings. */
+export function queriesOf(reply) {
+  const queries = parseReply(reply)?.queries;
+  return Array.isArray(queries) ? queries.filter(q => typeof q === 'string' && q.trim()).slice(0, 8) : [];
+}
+
+/** The memory build: one writer call, rejected unless it holds a real memory. Returns the memory or { infra }. */
+async function buildMemory(sender, context, base, options) {
+  const result = await call(sender, { system: WRITER_SYSTEM, message: `Work log:\n${renderLog2(context)}\n`,
+    maxUsd: cap(renderLog2(context)) + 1, cli: options.cli });
+  if (result.infra) return { infra: result.infra };
+  const built = costOf(sender, result, base);
+  const records = parseMemory(result.reply);
+  if (records.length < MIN_RECORDS) return { infra: `failed: memory build gave ${records.length} records`, charged: built.cost };
+  const memory = { records, rawLines: result.reply.split('\n').length, buildCost: built.cost, buildMs: result.ms,
+    buildOutput: built.output };
+  saveMemory(options.dir, sender, context.id, memory);
+  return memory;
+}
+
 /**
  * One arm on one context. sender is the model that writes the packet (the other model in a
  * hand-off). Returns the row to save; infra marks an infrastructure failure.
@@ -114,36 +135,35 @@ export async function runArm2(receiver, context, arm, base, options, sender) {
     calls.push({ who, ...result, ...(result.infra ? {} : costOf(who, result, base)) });
     return result;
   };
+  // Everything this arm was billed, failed calls and a memory build included: the spend cap counts it.
+  // `cost` (the per-hand-off cost reported) leaves the one-off build out.
+  let buildCharge = 0;
+  const charged = () => buildCharge + calls.reduce((s, c) => s + (c.cost ?? 0), 0);
+  const stop = infra => ({ infra, calls: calls.length, charged: charged() });
   let shared;
   let label;
   let extra = {};
   if (arm === 'pull') {
     const ask = `${context.task}\n\n${pullIndex(context)}\n\nRelease checklist:\n${checklist(context)}\n`;
     const first = await once(receiver, PULL_SYSTEM, ask);
-    if (first.infra) return { infra: first.infra, calls };
-    const queries = (parseReply(first.reply)?.queries ?? []).filter(q => typeof q === 'string').slice(0, 8);
+    if (first.infra) return stop(first.infra);
+    const queries = queriesOf(first.reply);
     shared = renderLog2(context, select(context.lines, queries.length ? queries : [context.task], 0.10));
     label = 'search results';
-    extra = { queries };
+    extra = { queries, queriesFallback: !queries.length };
   } else if (arm === 'memory' || arm === 'memory-all') {
-    // The memory is built once per context by the sending model and reused; its cost is the build cost.
-    // Two memory arms of one context may run at once: they share one build.
+    // The memory is built once per context by the sending model and reused; its cost is the build cost,
+    // charged to the arm that started the build. Two memory arms of one context may run at once: they share one build.
     options.building ??= new Map();
     const key = `${sender}|${context.id}`;
+    let mine = false;
     if (!loadMemory(options.dir, sender, context.id) && !options.building.has(key)) {
-      options.building.set(key, (async () => {
-        const result = await call(sender, { system: WRITER_SYSTEM, message: `Work log:\n${renderLog2(context)}\n`,
-          maxUsd: cap(renderLog2(context)) + 1, cli: options.cli });
-        if (result.infra) return { infra: result.infra };
-        const built = costOf(sender, result, base);
-        const memory = { records: parseMemory(result.reply), rawLines: result.reply.split('\n').length,
-          buildCost: built.cost, buildMs: result.ms, buildOutput: built.output };
-        saveMemory(options.dir, sender, context.id, memory);
-        return memory;
-      })());
+      options.building.set(key, buildMemory(sender, context, base, options));
+      mine = true;
     }
     const pending = options.building.has(key) ? await options.building.get(key) : null;
-    if (pending?.infra) { options.building.delete(key); return { infra: pending.infra, calls }; }
+    if (mine) buildCharge = pending?.buildCost ?? pending?.charged ?? 0;
+    if (pending?.infra) { options.building.delete(key); return stop(pending.infra); }
     const memory = loadMemory(options.dir, sender, context.id);
     extra = { sender, records: memory.records.length, buildCost: memory.buildCost, buildMs: memory.buildMs };
     if (arm === 'memory-all') {
@@ -153,15 +173,15 @@ export async function runArm2(receiver, context, arm, base, options, sender) {
       const ask = `${context.task}\n\nShared project memory index (entity: attributes):\n${memoryIndex(memory.records)}\n\n` +
         `Release checklist:\n${checklist(context)}\n`;
       const first = await once(receiver, MEMORY_QUERY_SYSTEM, ask);
-      if (first.infra) return { infra: first.infra, calls };
-      const queries = (parseReply(first.reply)?.queries ?? []).filter(q => typeof q === 'string').slice(0, 8);
+      if (first.infra) return stop(first.infra);
+      const queries = queriesOf(first.reply);
       shared = searchMemory(memory.records, queries.length ? queries : [context.task], 40).join('\n');
       label = 'shared project memory, records matching your queries';
-      extra.queries = queries;
+      Object.assign(extra, { queries, queriesFallback: !queries.length });
     }
   } else if (arm === 'packet') {
     const writer = await once(sender, PACKET_SYSTEM, `Shared work log:\n${renderLog2(context)}\n`);
-    if (writer.infra) return { infra: writer.infra, calls };
+    if (writer.infra) return stop(writer.infra);
     shared = writer.reply;
     label = `hand-off note from the previous agent`;
     extra = { packetChars: writer.reply.length, sender };
@@ -169,12 +189,12 @@ export async function runArm2(receiver, context, arm, base, options, sender) {
   const text = shared === undefined ? message2(context, arm)
     : `${context.task}\n\nShared work log (${label}):\n${shared}\n\nRelease checklist:\n${checklist(context)}\n`;
   const answer = await once(receiver, SYSTEM2, text);
-  if (answer.infra) return { infra: answer.infra, calls };
+  if (answer.infra) return stop(answer.infra);
   const g = gradeReply2(context, answer.reply);
   return {
     accuracy: g.accuracy, byKind: g.byKind, fabricated: g.fabricated, failed: !g.parsed, ...extra,
     netInput: calls.reduce((s, c) => s + (c.netInput ?? 0), 0), output: calls.reduce((s, c) => s + (c.output ?? 0), 0),
-    cost: calls.reduce((s, c) => s + (c.cost ?? 0), 0), ms: calls.reduce((s, c) => s + c.ms, 0),
+    cost: calls.reduce((s, c) => s + (c.cost ?? 0), 0), charged: charged(), ms: calls.reduce((s, c) => s + c.ms, 0),
     calls: calls.length, reply: answer.reply.slice(0, 6000),
   };
 }
@@ -193,7 +213,8 @@ export async function pilot2(options) {
   const path = join(options.dir, 'bridge2-test-rows.jsonl');
   // A limit notice that was once graded as an answer is not done either: it runs again.
   const done = new Set(countedRows(load(path)).map(r => `${r.receiver}|${r.context}|${r.arm}`));
-  let spent = load(path).reduce((s, r) => s + (r.cost ?? 0), 0);
+  // Rows written before `charged` existed count their per-hand-off cost.
+  let spent = load(path).reduce((s, r) => s + (r.charged ?? r.cost ?? 0), 0);
   let stopped = null;
   const tasks = [];
   for (const receiver of options.receivers) {
@@ -209,16 +230,16 @@ export async function pilot2(options) {
           if (options.dryRun) { console.log(`${receiver} ${context.id} ${arm}`); return; }
           const row = { receiver, context: context.id, seed: context.seed, tokens: context.tokens, arm,
             ...(await runArm2(receiver, context, arm, base, options, sender)) };
-          spent += row.cost ?? 0;
-          appendFileSync(path, JSON.stringify(row) + '\n');
-          console.log(`${receiver} ${context.id} ${arm} ${row.infra ? 'INFRA ' + row.infra.slice(0, 80) : `acc=${row.accuracy.toFixed(2)} $${row.cost.toFixed(3)} ${row.ms}ms`} total=$${spent.toFixed(2)}`);
+          spent += row.charged ?? row.cost ?? 0;
+          appendFileSync(path, jsonLine(row) + '\n');
+          console.log(terminalLine(`${receiver} ${context.id} ${arm} ${row.infra ? 'INFRA ' + row.infra.slice(0, 80) : `acc=${row.accuracy.toFixed(2)} $${row.cost.toFixed(3)} ${row.ms}ms`} total=$${spent.toFixed(2)}`));
           if (row.infra && (LIMIT_REPLY.test(row.infra.replace(/^infra: /, '')) || /usage limit/i.test(row.infra))) stopped = row.infra;
         });
       }
     }
   }
   await pool(tasks, options.parallel);
-  if (stopped) console.log(`stopped: ${stopped}`);
+  if (stopped) console.log(terminalLine(`stopped: ${stopped}`));
   return { spent, stopped };
 }
 
@@ -264,14 +285,14 @@ export function report2(dir, file = 'bridge2-rows.jsonl') {
 async function main() {
   const args = process.argv.slice(2);
   const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-  const dir = value('--dir') ?? DIR;
+  const dir = benchDir(value('--dir'), DIR);
   mkdirSync(dir, { recursive: true });
-  if (args.includes('--report')) { console.log(JSON.stringify(report2(dir, value('--file') ?? 'bridge2-rows.jsonl'), null, 1)); return; }
+  if (args.includes('--report')) { console.log(terminalJson(report2(dir, benchFile(value('--file') ?? 'bridge2-rows.jsonl')))); return; }
   if (args.includes('--pilot')) {
     const r = await pilot2({ dir, dryRun: args.includes('--dry-run'), receivers: (value('--receivers') ?? 'fable,astra').split(','),
       arms: (value('--arms') ?? 'full,pull,packet,oracle,none').split(','), contexts: Number(value('--contexts') ?? 30),
       tokens: Number(value('--tokens') ?? 48000), parallel: Number(value('--parallel') ?? 8), maxUsd: Number(value('--max-usd') ?? 130) });
-    console.log(JSON.stringify(r));
+    console.log(terminalJson(r));
     return;
   }
   if (args.includes('--smoke')) {
@@ -284,5 +305,5 @@ async function main() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+  main().catch(error => { console.error(terminalLine(String(error.message))); process.exitCode = 1; });
 }

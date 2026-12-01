@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { diagnose } from '../evals/bridge/diagnose2.mjs';
-import { canon, gradeOne, gradeReply2 } from '../evals/bridge/grade2.mjs';
-import { DEV_SEEDS, SERVICES, TEST_SEED_BASE, makeContext2, renderLog2 } from '../evals/bridge/items2.mjs';
-import { message2, pilot2, pullIndex, report2, smoke } from '../evals/bridge/run2.mjs';
+import { diagnose } from '../../evals/bridge/diagnose2.mjs';
+import { canon, gradeOne, gradeReply2 } from '../../evals/bridge/grade2.mjs';
+import { DEV_SEEDS, SERVICES, TEST_SEED_BASE, makeContext2, renderLog2 } from '../../evals/bridge/items2.mjs';
+import { message2, pilot2, pullIndex, report2, smoke } from '../../evals/bridge/run2.mjs';
 
-const fake = fileURLToPath(new URL('../evals/bridge/fake-cli.mjs', import.meta.url));
+const fake = fileURLToPath(new URL('../../evals/bridge/fake-cli.mjs', import.meta.url));
 const contexts = DEV_SEEDS.slice(0, 6).map(s => makeContext2(s, 12000));
 const answerOf = q => (q.grade.type === 'unknown' ? null : q.grade.answer);
 
@@ -116,7 +116,7 @@ test('X1 v2 messages: excerpts are labelled, every arm carries the whole checkli
 });
 
 test('X1 a usage-limit notice from the Claude CLI is an infrastructure failure, not an answer', async () => {
-  const { call, LIMIT_REPLY } = await import('../evals/bridge/cli.mjs');
+  const { call, LIMIT_REPLY } = await import('../../evals/bridge/cli.mjs');
   assert.ok(LIMIT_REPLY.test("You've hit your 5-hour limit · resets 1pm (America/Tijuana)"));
   assert.ok(!LIMIT_REPLY.test('{"q1": "5293"}'));
   // A real answer that mentions a "rate limit" setting is not a limit notice.
@@ -136,7 +136,7 @@ test('X1 a usage-limit notice from the Claude CLI is an infrastructure failure, 
 });
 
 test('X1 shared memory: parse, index without values, search, and reuse of one build by both memory arms', async () => {
-  const { memoryIndex, parseMemory, renderRecord, searchMemory } = await import('../evals/bridge/memory.mjs');
+  const { memoryIndex, parseMemory, renderRecord, searchMemory } = await import('../../evals/bridge/memory.mjs');
   const text = '```json\n{"entity":"billing","attribute":"port","value":"5293","scope":"production","status":"current","history":["4817","4900"],"source":["L12"]},\n' +
     'not json\n{"entity":"search","attribute":"timeout","value":"30","scope":"staging","status":"current"}\n{"broken": \n```';
   const records = parseMemory(text);
@@ -164,7 +164,7 @@ test('X1 shared memory: parse, index without values, search, and reuse of one bu
 });
 
 test('X1 v2 a reply that was a limit notice is not counted and runs again', async () => {
-  const { countedRows } = await import('../evals/bridge/run2.mjs');
+  const { countedRows } = await import('../../evals/bridge/run2.mjs');
   const rows = [{ receiver: 'fable', context: 'c', arm: 'full', reply: "You've hit your 5-hour limit", accuracy: 0 },
     { receiver: 'fable', context: 'c', arm: 'pull', infra: 'timeout' },
     { receiver: 'fable', context: 'd', arm: 'full', reply: '{}', accuracy: 0.5 },

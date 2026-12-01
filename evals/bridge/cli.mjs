@@ -8,6 +8,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../handoff/agents.mjs';
+import { terminalLine } from './safe.mjs';
 
 export const DEFAULT_CLAUDE = process.env.BRIDGE_CLAUDE ??
   'C:/Users/Asus/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330/9424831ad51c/claude.exe';
@@ -90,17 +91,28 @@ export async function call(receiver, { system, message, maxUsd = 2, timeoutMs = 
     const res = await run(tool, claudeArgs({ system, maxUsd, mcpConfig: join(dir, 'empty-mcp.json') }),
       { cwd: dir, input: message, timeoutMs });
     const parsed = parseClaude(res.stdout);
-    // A usage-limit notice comes back as the reply text: it is not an answer.
-    if (LIMIT_REPLY.test(parsed.reply) || LIMIT_REPLY.test(parsed.error ?? '')) {
-      return { ...parsed, ok: false, ms: res.ms, infra: `infra: ${(parsed.error ?? parsed.reply).slice(0, 200)}` };
-    }
-    return { ...parsed, ms: res.ms, infra: res.timedOut || (!parsed.ok && !res.stdout.trim()) ? (res.timedOut ? 'timeout' : `exit ${res.code}: ${res.stderr.slice(-200)}`) : null };
+    return { ...parsed, ...failure(parsed, res) };
   }
   const tool = cli?.astra ?? { command: 'codex', prefix: [], shell: process.platform === 'win32' };
   // Codex has no system-prompt flag: the instructions lead the message.
   const res = await run(tool, codexArgs({ cwd: dir }), { cwd: dir, input: `${system}\n\n${message}`, timeoutMs });
   const parsed = parseCodex(res.stdout);
-  const infra = res.timedOut ? 'timeout' : (!parsed.ok && /limit|rate|quota|network|connect/i.test(`${parsed.error} ${res.stderr}`))
-    ? `infra: ${(parsed.error ?? res.stderr).slice(0, 200)}` : null;
-  return { ...parsed, ms: res.ms, infra };
+  return { ...parsed, ...failure(parsed, res) };
+}
+
+/**
+ * { ok, ms, infra } for one call. Any call that did not complete is an infrastructure failure, never
+ * an answer to grade: a timeout, a provider error, an empty or unparseable output, and a limit notice
+ * in place of the reply. A limit notice keeps the "infra: " prefix the runners stop on.
+ */
+export function failure(parsed, res) {
+  const limit = [parsed.reply, parsed.error ?? ''].find(text => LIMIT_REPLY.test(text));
+  let infra = null;
+  if (res.timedOut) infra = 'timeout';
+  else if (limit) infra = `infra: ${limit.trim().slice(0, 200)}`;
+  else if (!parsed.ok) {
+    const why = `${parsed.error ?? 'failed'} ${res.stderr ?? ''}`;
+    infra = /limit|rate|quota|network|connect/i.test(why) ? `infra: ${why.slice(0, 200)}` : `failed: exit ${res.code}: ${why.slice(-200)}`;
+  }
+  return { ok: parsed.ok && !infra, ms: res.ms, infra: infra && terminalLine(infra) };
 }

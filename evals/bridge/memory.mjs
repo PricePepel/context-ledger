@@ -5,6 +5,7 @@
 // matching records. Every access is text: this is a shared notebook, not a latent link.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { jsonLine } from './safe.mjs';
 import { bm25 } from './select.mjs';
 
 export const STATUSES = ['current', 'superseded', 'proposed', 'open', 'closed', 'failed', 'verified', 'claimed'];
@@ -65,13 +66,21 @@ export function searchMemory(records, queries, limit = 40) {
   return [...keep].sort((a, b) => a - b).map(i => texts[i]);
 }
 
-/** The stored memory of one context by one writer, or null. */
+/** Fewer records than this is a failed build (an error, a refusal, a cut-off reply), not a memory. */
+export const MIN_RECORDS = 20;
+
+/** The stored memory of one context by one writer, or null; a stored memory too small to be one is ignored. */
 export function loadMemory(dir, writer, contextId) {
   const path = join(dir, 'memory', `${writer}-${contextId}.json`);
-  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
+  if (!existsSync(path)) return null;
+  const memory = JSON.parse(readFileSync(path, 'utf8'));
+  return Array.isArray(memory?.records) && memory.records.length >= MIN_RECORDS ? memory : null;
 }
 
 export function saveMemory(dir, writer, contextId, memory) {
+  if (!Array.isArray(memory?.records) || memory.records.length < MIN_RECORDS) {
+    throw new Error(`refusing to save a memory of ${memory?.records?.length ?? 0} records`);
+  }
   mkdirSync(join(dir, 'memory'), { recursive: true });
-  writeFileSync(join(dir, 'memory', `${writer}-${contextId}.json`), JSON.stringify(memory));
+  writeFileSync(join(dir, 'memory', `${writer}-${contextId}.json`), jsonLine(memory));
 }

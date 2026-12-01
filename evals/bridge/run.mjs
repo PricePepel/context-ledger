@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { call } from './cli.mjs';
 import { ESCALATE, gradeReply } from './grade.mjs';
 import { makeContext, plan, renderAs, renderLog, rng } from './items.mjs';
+import { benchDir, jsonLine, terminalJson, terminalLine } from './safe.mjs';
 import { select } from './select.mjs';
 import { gates, modelledCost, pairedInterval, verdict } from './stats.mjs';
 
@@ -106,19 +107,21 @@ export async function pilot(options) {
   const path = join(options.dir, 'bridge-rows.jsonl');
   // An infrastructure failure is not done: a resumed run tries that call again.
   const done = new Set(load(path).filter(r => !r.infra).map(r => `${r.context}|${r.arm}`));
-  const state = { spent: load(path).reduce((s, r) => s + (r.grossUsd ?? 0), 0), calls: 0 };
+  // `chargedUsd` is every attempt's charge, retries included; older rows only have the last attempt's.
+  const state = { spent: load(path).reduce((s, r) => s + (r.chargedUsd ?? r.grossUsd ?? 0), 0), calls: 0 };
   let items = plan();
   if (options.receivers) items = items.filter(i => options.receivers.includes(i.receiver));
   if (options.limit) {
     const per = {};
     items = items.filter(i => { per[i.receiver] = (per[i.receiver] ?? 0) + 1; return per[i.receiver] <= options.limit; });
   }
+  const sample = futilitySample(items);
   const seen = {};
   let goalStopped = new Set();
   for (const item of items) {
     const context = makeContext(item.seed, item.tokens);
     seen[item.receiver] = (seen[item.receiver] ?? 0) + 1;
-    if (seen[item.receiver] === FUTILITY_AFTER + 1) goalStopped = futility(load(path), goalStopped);
+    if (seen[item.receiver] === FUTILITY_AFTER + 1) goalStopped = futility(load(path), goalStopped, sample);
     const arms = [...ARMS].filter(a => !(a === 'goal' && goalStopped.has('all')));
     if (seen[item.receiver] <= NONE_CONTEXTS) arms.push('none');
     const r = rng(item.seed ^ 0x5eed);
@@ -127,20 +130,34 @@ export async function pilot(options) {
       if (done.has(`${context.id}|${arm}`)) continue;
       if (state.spent > options.maxUsd) throw new Error(`Spend cap reached: $${state.spent.toFixed(2)} list-equivalent.`);
       if (options.dryRun) { console.log(`${item.receiver} ${context.id} ${arm} ${message(context, arm).length} chars`); continue; }
-      const row = await runArm(item.receiver, context, arm, base, options, state);
-      appendFileSync(path, JSON.stringify(row) + '\n');
+      const before = state.spent;
+      const row = { ...(await runArm(item.receiver, context, arm, base, options, state)) };
+      row.chargedUsd = state.spent - before;
+      appendFileSync(path, jsonLine(row) + '\n');
       // A usage limit fails every later call too: stop instead of recording them all.
       if (row.infra && USAGE_LIMIT.test(row.infra)) {
         throw new Error(`${item.receiver} hit its usage limit; resume later with the same command. ${row.infra}`);
       }
-      console.log(`${item.receiver} ${context.id} ${arm} acc=${row.accuracy?.toFixed(2) ?? '-'} $${row.cost?.toFixed(4) ?? '-'} ${row.ms}ms${row.infra ? ' INFRA ' + row.infra : ''} total≈$${state.spent.toFixed(2)}`);
+      console.log(terminalLine(`${item.receiver} ${context.id} ${arm} acc=${row.accuracy?.toFixed(2) ?? '-'} $${row.cost?.toFixed(4) ?? '-'} ${row.ms}ms${row.infra ? ' INFRA ' + row.infra : ''} total≈$${state.spent.toFixed(2)}`));
     }
   }
   return state;
 }
 
-function futility(rows, stopped) {
-  const counted = rows.filter(r => !r.infra);
+/** The contexts the futility look may use: each receiver's first FUTILITY_AFTER planned contexts. */
+export function futilitySample(items) {
+  const per = {};
+  const ids = new Set();
+  for (const item of items) {
+    per[item.receiver] = (per[item.receiver] ?? 0) + 1;
+    if (per[item.receiver] <= FUTILITY_AFTER) ids.add(`${item.receiver}|${makeContext(item.seed, item.tokens).id}`);
+  }
+  return ids;
+}
+
+/** Whether to stop the goal arm: both receivers clearly below on their first ten contexts, nothing later. */
+export function futility(rows, stopped, sample) {
+  const counted = rows.filter(r => !r.infra && sample.has(`${r.receiver}|${r.context}`));
   const fable = verdict(counted.filter(r => r.receiver === 'fable'), 'goal');
   const astra = verdict(counted.filter(r => r.receiver === 'astra'), 'goal');
   const bothBelow = [fable, astra].every(v => v.accuracy && v.accuracy.high < -0.05);
@@ -214,7 +231,8 @@ async function main() {
   const args = process.argv.slice(2);
   const flag = name => args.includes(name);
   const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-  const dir = value('--dir') ?? DIR;
+  // Real model replies stay in the Git-ignored benchmark folder; only a fake-CLI run may write elsewhere.
+  const dir = flag('--fake-cli') ? (value('--dir') ?? DIR) : benchDir(value('--dir'), DIR);
   const options = { dir, dryRun: flag('--dry-run'), limit: value('--limit') ? Number(value('--limit')) : undefined,
     maxUsd: Number(value('--max-usd') ?? 75), receivers: value('--receivers')?.split(','), cli: undefined };
   if (flag('--fake-cli')) {
@@ -223,14 +241,14 @@ async function main() {
       astra: { command: process.execPath, prefix: [fake, 'codex'], shell: false } };
   }
   mkdirSync(dir, { recursive: true });
-  if (flag('--report')) { console.log(JSON.stringify(report(dir), null, 1)); return; }
+  if (flag('--report')) { console.log(terminalJson(report(dir))); return; }
   const stage = value('--stage');
-  if (stage === 'calibrate') console.log(JSON.stringify(await calibrate(options), null, 1));
-  else if (stage === 'formats') console.log(JSON.stringify(await formats(options), null, 1));
+  if (stage === 'calibrate') console.log(terminalJson(await calibrate(options)));
+  else if (stage === 'formats') console.log(terminalJson(await formats(options)));
   else if (stage === 'pilot') { const s = await pilot(options); console.log(`done, ≈$${s.spent.toFixed(2)} list-equivalent`); }
   else throw new Error('Use --stage calibrate|formats|pilot or --report.');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+  main().catch(error => { console.error(terminalLine(String(error.message))); process.exitCode = 1; });
 }
