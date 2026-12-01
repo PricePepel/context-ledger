@@ -123,6 +123,11 @@ test('R3: a room with both graphs, or neither, received does not sync', t => {
   // Named, it works, and the first pull records it.
   c.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update), { as: 'ben' });
   assert.equal(c.store.buildRoomUpdate(roomId).update.party, 'ben');
+  assert.equal(c.store.roomSyncStatus(roomId).self, 'ben');
+  // A person who named the wrong party clears it; then it must be named again.
+  assert.equal(c.store.forgetRoomSelf(roomId), true);
+  assert.throws(() => c.store.buildRoomUpdate(roomId), /cannot tell which party[^]*--as/u);
+  assert.equal(c.store.forgetRoomSelf(roomId), false);
   const d = ledger(t, 'd');
   assert.throws(() => d.store.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId).update)), /Room not found/u);
 });
@@ -273,7 +278,8 @@ test('R3: room push and pull take one source and one target', () => {
   assert.deepEqual(roomSyncArgs(['status', id]), { action: 'status', roomId: id });
   assert.deepEqual(roomSyncArgs(['forget', id, '--origin', 'b'.repeat(32)]), { action: 'forget', roomId: id, origin: 'b'.repeat(32) });
   assert.deepEqual(roomSyncArgs(['renew-origin']), { action: 'renew-origin' });
-  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['pull', 'x', '--replace'], ['forget', id], ['forget', id, '--origin', 'B'.repeat(32)], ['renew-origin', id], ['status'], ['push', id, '--out', 'x', '--as', ''], ['push', id, '--out', 'x', '--replace'], ['push', id, '--out', 'x', '--bogus']]) {
+  assert.deepEqual(roomSyncArgs(['forget', id, '--own-party']), { action: 'forget-self', roomId: id });
+  for (const args of [['push', id], ['push', id, '--out', 'x', '--relay', 'y'], ['push', 'nothex', '--out', 'x'], ['pull'], ['pull', 'x', '--from', 'y'], ['pull', 'x', '--full'], ['pull', 'x', '--replace'], ['forget', id], ['forget', id, '--origin', 'B'.repeat(32)], ['forget', id, '--own-party', '--origin', 'b'.repeat(32)], ['renew-origin', id], ['status'], ['push', id, '--out', 'x', '--as', ''], ['push', id, '--out', 'x', '--replace'], ['push', id, '--out', 'x', '--bogus']]) {
     assert.throws(() => roomSyncArgs(args), /^Error: Usage: npm run ledger -- room push/u, JSON.stringify(args));
   }
 });

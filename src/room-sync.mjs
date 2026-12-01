@@ -312,6 +312,7 @@ export function mountRoomSync(database, readGraph, getRoom) {
       if (!statement('SELECT 1 AS yes FROM rooms WHERE id = ?').get(roomId)) throw new InputError('Room not found. Open the room on this machine first.');
       return {
         origin: ledgerOrigin(),
+        self: statement('SELECT party FROM room_sync_self WHERE room_id = ?').get(roomId)?.party ?? null,
         peers: statement(`SELECT origin, got_choices AS choices, got_reviews AS reviews FROM room_sync_peers WHERE room_id = ? ORDER BY heard DESC`)
           .all(roomId).map(row => ({ ...row })),
         forgotten: statement('SELECT origin FROM room_sync_forgotten WHERE room_id = ? ORDER BY origin').all(roomId).map(row => row.origin),
@@ -343,8 +344,27 @@ export function mountRoomSync(database, readGraph, getRoom) {
      */
     renewOrigin() {
       const id = randomBytes(16).toString('hex');
-      statement('UPDATE ledger_origin SET id = ? WHERE one = 1').run(id);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        statement('UPDATE ledger_origin SET id = ? WHERE one = 1').run(id);
+        // What peers acknowledged was held from the old origin; under the new one they hold
+        // nothing yet, so the next push starts from the beginning (review round 6).
+        statement('UPDATE room_sync_peers SET acked_choices = 0, acked_reviews = 0').run();
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
       return id;
+    },
+
+    /**
+     * Card R3: forgets which party of a room this machine recorded as its own, for a person
+     * who named the wrong one with --as. The next pull records it again.
+     */
+    forgetRoomSelf(roomId) {
+      if (!statement('SELECT 1 AS yes FROM rooms WHERE id = ?').get(roomId)) throw new InputError('Room not found. Open the room on this machine first.');
+      return Number(statement('DELETE FROM room_sync_self WHERE room_id = ?').run(roomId).changes) > 0;
     },
   };
 }

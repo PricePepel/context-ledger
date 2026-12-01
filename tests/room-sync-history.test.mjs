@@ -46,7 +46,10 @@ test('R3 review: a peer restored from a backup is refused; it renews its origin 
     assert.notEqual(renewed, first.origin);
     b.store.forgetRoomOrigin(roomId, first.origin);
     assert.equal(state(b.store, roomId, p1).choices.ana, null, 'what the old origin said is gone');
-    b.store.receiveRoomUpdate(viaFile(restored.buildRoomUpdate(roomId, { full: true }).update));
+    // A plain push: what B acknowledged was for the old origin, so it starts from the beginning (review round 6).
+    const renewedUpdate = restored.buildRoomUpdate(roomId).update;
+    assert.deepEqual(renewedUpdate.since, { choices: 0, reviews: 0 });
+    b.store.receiveRoomUpdate(viaFile(renewedUpdate));
     assert.equal(state(b.store, roomId, p1).state, 'rejected');
     assert.deepEqual(state(b.store, roomId, p1).syncedChoices, { ana: 'reject' });
     assert.equal(state(b.store, roomId, p2).choices.ana, null);
@@ -366,4 +369,19 @@ test('R3 Codex round 4: a push cuts its update by size, so it always fits what a
   assert.equal(rest.more, false);
   b.store.receiveRoomUpdate(viaFile(rest.update));
   assert.equal(count(b, 'SELECT count(*) AS n FROM synced_review_events'), 1_100);
+});
+
+test('R3 review round 6: after renew-origin a plain push starts from the beginning', t => {
+  const { a, b, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  const first = a.store.buildRoomUpdate(roomId).update;
+  b.store.receiveRoomUpdate(viaFile(first));
+  sync(b, a, roomId);
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
+  a.store.renewOrigin();
+  b.store.forgetRoomOrigin(roomId, first.origin);
+  const next = a.store.buildRoomUpdate(roomId).update;
+  assert.deepEqual(next.since, { choices: 0, reviews: 0 }, 'B acknowledged the old origin, not the new one');
+  b.store.receiveRoomUpdate(viaFile(next));
+  assert.deepEqual([state(b.store, roomId, p1).choices.ana, state(b.store, roomId, p2).choices.ana], ['confirm', 'confirm']);
 });

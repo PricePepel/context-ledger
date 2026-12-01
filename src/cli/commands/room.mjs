@@ -14,7 +14,7 @@ import { openCurrentStore, plural, readSmallFile } from '../common.mjs';
 const usage = 'Usage: npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full] [--as <party>]\n' +
   '       npm run ledger -- room pull <update-file> | --from <code> [--as <party>]\n' +
   '       npm run ledger -- room status <room-id>\n' +
-  '       npm run ledger -- room forget <room-id> --origin <origin>\n' +
+  '       npm run ledger -- room forget <room-id> --origin <origin> | --own-party\n' +
   '       npm run ledger -- room renew-origin';
 const hex = length => new RegExp(`^[a-f0-9]{${length}}$`, 'u');
 
@@ -23,7 +23,7 @@ export function roomSyncArgs(args) {
   let parsed;
   try {
     parsed = parseArgs({ args: args.slice(1), allowPositionals: true, strict: true, options: {
-      out: { type: 'string' }, relay: { type: 'string' }, full: { type: 'boolean' }, from: { type: 'string' }, as: { type: 'string' }, origin: { type: 'string' },
+      out: { type: 'string' }, relay: { type: 'string' }, full: { type: 'boolean' }, from: { type: 'string' }, as: { type: 'string' }, origin: { type: 'string' }, 'own-party': { type: 'boolean' },
     } });
   } catch {
     throw new Error(usage);
@@ -43,6 +43,9 @@ export function roomSyncArgs(args) {
   if (args[0] === 'status' && only() && positionals.length === 1 && hex(64).test(positionals[0])) return { action: 'status', roomId: positionals[0] };
   if (args[0] === 'forget' && only('origin') && positionals.length === 1 && hex(64).test(positionals[0]) && hex(32).test(values.origin ?? '')) {
     return { action: 'forget', roomId: positionals[0], origin: values.origin };
+  }
+  if (args[0] === 'forget' && only('own-party') && values['own-party'] === true && positionals.length === 1 && hex(64).test(positionals[0])) {
+    return { action: 'forget-self', roomId: positionals[0] };
   }
   if (args[0] === 'renew-origin' && only() && positionals.length === 0) return { action: 'renew-origin' };
   throw new Error(usage);
@@ -151,7 +154,8 @@ async function pull({ filePath, code, as }) {
 
 async function status({ roomId }) {
   const found = await withLedger(await openCurrentStore(ledgerDatabasePath(), 'run room status'), ledger => ledger.roomSyncStatus(roomId), 'Cannot read the room.');
-  const lines = [`This ledger's origin: ${found.origin}`];
+  const lines = [`This ledger's origin: ${found.origin}`,
+    found.self === null ? 'This machine has not recorded its own party here yet.' : `This machine's own party here: ${terminalLabel(found.self)}`];
   if (found.peers.length === 0) lines.push('No updates from another machine yet.');
   for (const [index, peer] of found.peers.entries()) {
     lines.push(`${index === 0 ? 'Heard from last' : 'Earlier'}: origin ${peer.origin}, ${plural(peer.choices, 'choice')} and ${plural(peer.reviews, 'review event')}`);
@@ -166,11 +170,17 @@ export async function roomSyncCommand(args) {
   if (command.action === 'push') return push(command);
   if (command.action === 'pull') return pull(command);
   if (command.action === 'status') return status(command);
+  if (command.action === 'forget-self') {
+    const forgot = await withLedger(await openWritable(), ledger => ledger.forgetRoomSelf(command.roomId), 'Nothing was forgotten.');
+    console.log(forgot ? 'This machine no longer records its own party in this room. The next pull records it again; name it with --as where the parcels cannot tell.'
+      : 'This machine had not recorded its own party in this room.');
+    return;
+  }
   if (command.action === 'forget') {
     const dropped = await withLedger(await openWritable(), ledger => ledger.forgetRoomOrigin(command.roomId, command.origin), 'Nothing was forgotten.');
     console.log(`Forgot origin ${command.origin} in room ${command.roomId} (${plural(dropped, 'row')} removed). Updates from it are refused from now on.`);
     return;
   }
   const id = await withLedger(await openWritable(), ledger => ledger.renewOrigin(), 'The origin was not renewed.');
-  console.log(`This ledger's new origin: ${id}\nOn the other machine, forget the old one: ledger room forget <room-id> --origin <old origin> (ledger room status shows it).`);
+  console.log(`This ledger's new origin: ${id}\nOn the other machine, forget the old one: ledger room forget <room-id> --origin <old origin> (ledger room status shows it). Then push as usual.`);
 }
