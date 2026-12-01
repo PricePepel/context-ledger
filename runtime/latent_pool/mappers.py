@@ -8,7 +8,9 @@ that one trained pair and registers its TransferService here. One pair is traine
 so far (Qwen2.5-0.5B to SmolLM2-360M, docs/m2b-transfer.md).
 
 /latent/transfer answers 501 when no mapper is registered for the requested
-sender and receiver, for example when LATENT_MAPPER is not set.
+sender and receiver, for example when LATENT_MAPPER is not set. T1d: with LATENT_HUB the
+mapper library registers its routes here, and a pair the library refuses is kept as a
+refusal, so the 501 carries the library's own sentence (it names the model and the reason).
 """
 
 import hashlib
@@ -29,6 +31,7 @@ class MapperRegistry:
 
     def __init__(self):
         self._pairs = {}
+        self._refused = {}
         self._lock = threading.Lock()
 
     def register(self, sender_model, receiver_model, mapper, name=None):
@@ -36,6 +39,18 @@ class MapperRegistry:
         key = (model_hash(sender_model), model_hash(receiver_model))
         with self._lock:
             self._pairs[key] = {"mapper": mapper, "name": name or f"{sender_model} -> {receiver_model}"}
+
+    def refuse(self, sender_model, receiver_model, message):
+        """Keep why a pair is not served; transfer answers 501 with this message."""
+        key = (model_hash(sender_model), model_hash(receiver_model))
+        with self._lock:
+            self._refused[key] = {"sender": sender_model, "receiver": receiver_model, "reason": message}
+
+    def listing(self):
+        """GET /latent/mappers: the served pairs, and the refused ones when there are any."""
+        with self._lock:
+            refused = [dict(entry) for key, entry in sorted(self._refused.items()) if key not in self._pairs]
+        return {"pairs": self.pairs(), **({"refused": refused} if refused else {})}
 
     def lookup(self, sender_model, receiver_model):
         with self._lock:
@@ -55,5 +70,7 @@ class MapperRegistry:
             raise ApiError(400, "sender and receiver must be model id strings.")
         mapper = self.lookup(sender, receiver)
         if mapper is None:
-            raise ApiError(501, NO_MAPPER)
+            with self._lock:
+                refused = self._refused.get((model_hash(sender), model_hash(receiver)))
+            raise ApiError(501, refused["reason"] if refused else NO_MAPPER)
         return mapper(body)

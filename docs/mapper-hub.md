@@ -189,12 +189,14 @@ The files themselves are not in the package: 0.6 GB is too large for it.
 
 ### Download and load
 
-- **Download is a command the user runs,** for example `context-ledger mappers pull` for the models they have. The runtime never fetches on its own (AGENTS.md section 6: no background collection).
+- **Download is a command the user runs,** `python -m latent_hub pull` (T1d, run from `runtime/`), for the models they have, and it downloads only with `--yes`. The runtime never fetches on its own (AGENTS.md section 6: no background collection).
 - `fetch` reads over https only, refuses a redirect to anything else, stops when a file exceeds its declared size, and keeps the file only when size and SHA-256 match. A file that fails is deleted.
 - **A part is stored under its SHA-256,** never under a name from the manifest.
 - **Every load checks again.** The library folder is writable by other local programs. `read_verified` opens the file once and returns the bytes it checked, and the loader reads those bytes, not the path.
-- **Format: safetensors.** The file holds tensors and no code. Today's checkpoints are `torch.save` files loaded with `weights_only=True`.
-- **Each file names its hub.** Its header carries the hub id, the role and the build key, and the loader refuses a file whose header does not match the manifest entry. This stops parts of two hubs being mixed. It is specified here and built with the loader in T1d.
+- **Format: safetensors only** (Ruslan, 2026-11-28). The file holds tensors and no code. The runtime parses the format itself and never calls `torch.load` on a library file; a pickle or `torch.save` file is refused even when its checksum matches. Today's direct checkpoints are `torch.save` files, so they must be converted before they ship.
+- **Checksums from our own registry** (Ruslan, 2026-11-28). The sizes and SHA-256s come only from `runtime/latent_hub/manifest.json` in the package, never from the file or the server that hosts it. The package ships no manifest until parts are published.
+- **The folder is hardened** (T1d): a library folder that is a symbolic link or junction is refused, and so is a part that is a link, has a second hard link, or changes between check and open.
+- **Each file names its hub.** Its header carries the hub id, the role and the build key, and the loader refuses a file whose header does not match the manifest entry. This stops parts of two hubs being mixed. T1d built this check (`latent_hub/safetensors_file.py`).
 - **Canary.** After loading a route's parts for the first time, the runtime hands off the manifest's passage and checks the answer. A route that fails is not served. The canary does not say which of the two parts is at fault.
 
 ### How `latent_transfer` picks the parts

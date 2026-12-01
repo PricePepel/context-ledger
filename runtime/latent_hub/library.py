@@ -3,8 +3,8 @@ hand-offs they allow. Standard library only.
 
 A manifest lists model builds, the trained parts and the routes that were measured. The
 runtime asks for a route by the builds it has loaded. It gets the parts to load, or a
-refusal that names what is missing. Nothing here downloads anything unless `fetch` is
-called, and a part's bytes are only ever handed on after their size and SHA-256 matched.
+refusal that names what is missing. Files on disk and downloads are in store.py; the
+manifest the runtime uses is the one shipped in the package (registry.shipped).
 
 What a part is depends on the hub's kind:
   split   an encoder or a decoder of one model (latent_hub.hub.split)
@@ -16,13 +16,7 @@ Design and the reasons: docs/mapper-hub.md, sections 5 and 6.
 import copy
 import hashlib
 import json
-import os
 import re
-import stat
-import tempfile
-import urllib.error
-import urllib.parse
-import urllib.request
 
 SCHEMA = 1
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
@@ -322,98 +316,4 @@ def canary_passes(canary, answer):
     return isinstance(answer, str) and fold(canary["expect"]) in fold(answer)
 
 
-# Files --------------------------------------------------------------------
-def local_name(part):
-    """The name a part is stored under: its SHA-256. Two parts never share it, no manifest
-    text reaches the file system, and a concurrent download of another part cannot replace it."""
-    check_part(part)
-    return part["sha256"] + ".part"
-
-
-def read_verified(folder, part):
-    """The bytes of a stored part, after checking them against the manifest.
-
-    The file is opened once and the bytes that are checked are the bytes returned, so a
-    file swapped on disk after the check cannot reach the loader. Load from these bytes,
-    never from the path.
-    """
-    path = os.path.join(folder, local_name(part))
-    try:
-        handle = open(path, "rb")
-    except OSError:
-        raise LibraryError(f"{part['file']} is not in the library folder.") from None
-    with handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise LibraryError(f"{part['file']} is not a regular file.")
-        if info.st_size != part["bytes"]:
-            raise LibraryError(f"{part['file']} is not the size the manifest gives.")
-        data = handle.read(part["bytes"] + 1)
-    if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
-        raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256.")
-    return data
-
-
-class HttpsOnly(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to another https address."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(newurl).scheme != "https":
-            raise urllib.error.HTTPError(req.full_url, code, "Redirect away from https refused.", headers, fp)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def https_open(url, timeout):
-    return urllib.request.build_opener(HttpsOnly).open(url, timeout=timeout)
-
-
-def part_url(base_url, part):
-    """The address of a part under an https base, or a refusal."""
-    check_part(part)
-    if not isinstance(base_url, str) or any(c.isspace() or not c.isprintable() for c in base_url):
-        raise LibraryError("Mapper files are downloaded over https only.")
-    split = urllib.parse.urlsplit(base_url)
-    if split.scheme != "https" or not split.hostname or split.query or split.fragment or split.username or split.password:
-        raise LibraryError("Mapper files are downloaded over https only, from an address without a query, "
-                           "fragment or credentials.")
-    return urllib.parse.urlunsplit(("https", split.netloc, split.path.rstrip("/") + "/" + part["file"], "", ""))
-
-
-def fetch(part, base_url, folder, opener=https_open, timeout=60):
-    """Download one part into `folder` and keep it only when size and SHA-256 match.
-
-    The bytes go to a temporary file and move into place, under the part's SHA-256, after
-    the check. A part already there and correct is not downloaded again. Only https is
-    read, and a redirect to anything else is refused. The caller decides when to call
-    this: the runtime never does on its own. Returns the verified bytes' path; load with
-    read_verified.
-    """
-    url = part_url(base_url, part)
-    target = os.path.join(folder, local_name(part))
-    try:
-        read_verified(folder, part)
-        return target
-    except LibraryError:
-        pass   # absent or damaged: fetched below
-    os.makedirs(folder, exist_ok=True)
-    digest, size = hashlib.sha256(), 0
-    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".fetch-")
-    try:
-        with os.fdopen(handle, "wb") as out:
-            with opener(url, timeout=timeout) as response:
-                while True:
-                    chunk = response.read(CHUNK)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > part["bytes"]:
-                        raise LibraryError(f"{part['file']} is larger than the manifest says; the download was stopped.")
-                    digest.update(chunk)
-                    out.write(chunk)
-        if size != part["bytes"] or digest.hexdigest() != part["sha256"]:
-            raise LibraryError(f"{part['file']} does not match the manifest's size and SHA-256; it was not kept.")
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.remove(temporary)
-    return target
+# Files on disk and downloads (local_name, read_verified, fetch, ...) moved to store.py in T1d.

@@ -10,8 +10,8 @@ import tempfile
 import unittest
 
 from latent_hub import plan
-from latent_hub.library import (LibraryError, MAX_PART_BYTES, HttpsOnly, Library, NotCovered, build_key,
-                                canary_passes, fetch, local_name, part_url, read_verified)
+from latent_hub.library import LibraryError, MAX_PART_BYTES, Library, NotCovered, build_key, canary_passes
+from latent_hub.store import HttpsOnly, fetch, local_name, part_url, read_verified
 
 try:
     import torch
