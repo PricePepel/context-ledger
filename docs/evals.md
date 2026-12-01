@@ -10937,3 +10937,21 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 | 7 | Codex | b37949f | 0 | 4 | 5 |
 | 8 | Codex | 12238ee | 0 | 4 | 3 |
 | 9 | Codex | 66e181c | 0 | 2 (1 blocking, fixed) | 3 |
+
+### R3 results (2026-12-01, Windows, commit 08d281f)
+
+- check: 441 files, no findings: check: 441 files, no findings.
+- : 9 tests, 9 pass, 0 fail.
+- TAP version 13
+1..0
+# tests 0
+# suites 0
+# pass 0
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 8.9972: 1046 tests, 1032 pass, 0 fail, 14 skipped. The R3 cases are 37 tests in ,  and ; each fix from rounds 6 to 9 was checked by removing it and seeing its test fail.
+- : 74 passed, 1 skipped.
+- Runtime Python checks: unchanged by R3 (no file under ); CI runs them.
+- Not run between two real machines: the two ledgers in the tests are two files on one machine, and the relay test uses a loopback relay.
