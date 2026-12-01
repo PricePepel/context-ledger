@@ -15,6 +15,7 @@ import { createRelay } from '../src/relay.mjs';
 import { eventHash } from '../src/reviews.mjs';
 import { checkRoomUpdate, maxChoicesPerUpdate, maxReviewsPerUpdate, parseRoomUpdate } from '../src/room-sync.mjs';
 import { roomSyncArgs } from '../src/cli/commands/room.mjs';
+import { genesis, linksOf } from '../src/room-update.mjs';
 import { InputError, openStore } from '../src/store.mjs';
 
 const uuid = (n, s = 'a') => `0000000${n}-${s.repeat(4)}-4bbb-8ccc-00000000000${n}`;
@@ -50,6 +51,17 @@ const send = (from, to, graphId) => {
 };
 /** An update through its file form, as `room pull` reads it. */
 const viaFile = update => parseRoomUpdate(Buffer.from(serializeParcel(update)));
+/** A crafted update linked again: its since heads as given (or kept), its upTo heads from its entries. */
+function relink(update, since = {}) {
+  const heads = {};
+  for (const kind of ['choices', 'reviews']) {
+    heads[kind] = { since: since[kind] ?? (update.since[kind] === 0 ? genesis : update.heads[kind].since), upTo: '' };
+  }
+  const draft = { ...update, heads };
+  const links = linksOf(draft);
+  for (const kind of ['choices', 'reviews']) heads[kind].upTo = links[kind].at(-1)?.[1] ?? heads[kind].since;
+  return draft;
+}
 
 /** Ana made GA on A, Ben made GB on B; each received the other's graph and opened the room. */
 function pair(t) {
@@ -131,17 +143,20 @@ test('R3: each push starts after what the peer acknowledged; repeats and reorder
   assert.equal(a.store.buildRoomUpdate(roomId, { full: true }).update.choices.length, logged);
 });
 
-test('R3: an update with a gap does not move the acknowledgement past the gap', t => {
+test('R3: an update that starts after what this ledger holds is refused', t => {
   const { a, b, roomId, p1, p2 } = pair(t);
   a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
   const lost = a.store.buildRoomUpdate(roomId).update;
   a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
   const later = a.store.buildRoomUpdate(roomId).update;
-  // A crafted cursor that skips the lost update: B stores what it carries but acknowledges nothing.
-  const skipping = { ...later, since: { ...later.since, choices: lost.upTo.choices }, choices: later.choices.filter(entry => entry.seq > lost.upTo.choices) };
-  b.store.receiveRoomUpdate(viaFile(skipping));
-  const ack = b.store.buildRoomUpdate(roomId).update.acks.find(entry => entry.origin === lost.origin);
-  assert.equal(ack.choices, 0);
+  // The part after the lost update alone: B holds nothing before it, so nothing is stored.
+  const skipping = relink({ ...later, since: { ...later.since, choices: lost.upTo.choices }, choices: later.choices.filter(entry => entry.seq > lost.upTo.choices) },
+    { choices: lost.heads.choices.upTo });
+  const before = b.dump();
+  assert.throws(() => b.store.receiveRoomUpdate(viaFile(skipping)), /starts after what this ledger holds/u);
+  assert.equal(b.dump(), before);
+  // A hole inside the range an update claims is not an update.
+  assert.throws(() => viaFile({ ...later, choices: later.choices.slice(1) }), /not a version 1/u);
 });
 
 test('R3: no update can confirm for the party whose graph was made here', t => {
@@ -151,7 +166,7 @@ test('R3: no update can confirm for the party whose graph was made here', t => {
   assert.equal(update.party, 'ben', 'a push sends its own party');
   const before = a.dump();
   // A forged update claiming to be Ana's own choice from elsewhere.
-  const forged = { ...update, party: 'ana', choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) };
+  const forged = relink({ ...update, party: 'ana', choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) });
   assert.throws(() => a.store.receiveRoomUpdate(viaFile(forged)), /party whose graph was made on this machine/u);
   // Another party's choice smuggled into Ben's update.
   const smuggled = { ...update, choices: update.choices.map(entry => ({ ...entry, party: 'ana' })) };
@@ -219,21 +234,24 @@ test('R3: anything wrong in an update refuses all of it in fixed words', t => {
     [{ ...good, choices: [{ ...good.choices[0], seq: good.upTo.choices + 1 }] }, /not a version 1/u],
     [{ ...good, reviews: [{ ...good.reviews[0], reviewer: 'Someone else' }] }, /review event in this update does not check/u],
     [{ ...good, since: { ...good.since, reviews: good.upTo.reviews + 1 } }, /not a version 1/u],
+    // Entries that do not link the heads they name.
+    [{ ...good, heads: { ...good.heads, choices: { ...good.heads.choices, upTo: 'a'.repeat(64) } } }, /not a version 1/u],
+    [{ ...good, choices: [] }, /not a version 1/u],
   ];
   for (const [update, words] of refusals) {
     assert.throws(() => b.store.receiveRoomUpdate(update), error => error instanceof InputError && words.test(error.message), JSON.stringify(update).slice(0, 80));
   }
   // Checks that need the ledger.
-  const unknownProposal = { ...good, choices: [{ ...good.choices[0], proposalId: 'f'.repeat(64) }] };
+  const unknownProposal = relink({ ...good, choices: [{ ...good.choices[0], proposalId: 'f'.repeat(64) }] });
   assert.throws(() => b.store.receiveRoomUpdate(unknownProposal), /proposal that is not in the room/u);
   const otherSession = { ...good.reviews[0], sessionId: 'e'.repeat(64) };
-  assert.throws(() => b.store.receiveRoomUpdate({ ...good, reviews: [{ ...otherSession, hash: eventHash(otherSession) }] }), /graph that is not in the room/u);
+  assert.throws(() => b.store.receiveRoomUpdate(relink({ ...good, reviews: [{ ...otherSession, hash: eventHash(otherSession) }] })), /node that is not in the room's graphs/u);
   assert.throws(() => a.store.receiveRoomUpdate(good), /written by this ledger/u);
   assert.equal(b.dump(), before, 'nothing stored');
   // A sequence number that comes back with other content: that ledger's history changed.
   b.store.receiveRoomUpdate(good);
   const rewritten = { ...good.reviews[0], decision: 'reject' };
-  assert.throws(() => b.store.receiveRoomUpdate({ ...good, reviews: [{ ...rewritten, hash: eventHash(rewritten) }] }), /history changed/u);
+  assert.throws(() => b.store.receiveRoomUpdate(relink({ ...good, reviews: [{ ...rewritten, hash: eventHash(rewritten) }] })), /history changed/u);
   assert.throws(() => parseRoomUpdate(Buffer.from('{')), /not a version 1/u);
   assert.throws(() => parseRoomUpdate(Buffer.alloc(8 * 1024 * 1024 + 1)), /at most 8 MiB/u);
   assert.throws(() => checkRoomUpdate(null), /not a version 1/u);
@@ -371,7 +389,7 @@ test('R3 review: the latest acknowledgement counts, even a lower one', t => {
   a.store.receiveRoomUpdate(viaFile(fromB));
   assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 0, 'acknowledged');
   // B lost what it had: its next update acknowledges nothing, so A sends everything again.
-  a.store.receiveRoomUpdate(viaFile({ ...fromB, sentAt: fromB.sentAt + 1, acks: [{ origin: own, choices: 0, reviews: 0 }] }));
+  a.store.receiveRoomUpdate(viaFile({ ...fromB, acks: [{ origin: own, choices: 0, reviews: 0 }] }));
   assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 1);
 });
 
@@ -411,7 +429,7 @@ test('R3 Codex round 2: a receiver restored to before its first pull gets everyt
   // B goes back to before it pulled from A: no peer row, so its update acknowledges nothing from A.
   b.store.close();
   const raw = new DatabaseSync(b.path);
-  raw.exec('DELETE FROM room_sync_peers; DELETE FROM synced_room_choices; DELETE FROM synced_review_events;');
+  raw.exec('DELETE FROM room_sync_peers; DELETE FROM synced_room_choices; DELETE FROM synced_review_events; DELETE FROM synced_links;');
   raw.close();
   const restored = openStore(b.path);
   try {
@@ -451,7 +469,7 @@ test('R3 Codex round 2: a sender that went back is refused, and an old file cann
     b.store.receiveRoomUpdate(viaFile(truncated), { replace: true });
     assert.equal(state(b.store, roomId, p1).state, 'proposed', 'the discarded confirm is gone');
     // The file from before the restore is refused now, so the discarded confirm cannot come back.
-    assert.throws(() => b.store.receiveRoomUpdate(viaFile(old)), /written before the full update you replaced with/u);
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(old)), /repeats part of a history you replaced/u);
     assert.equal(state(b.store, roomId, p1).state, 'proposed');
     // Normal sync goes on once B has told A what it holds.
     restored.receiveRoomUpdate(viaFile(b.store.buildRoomUpdate(roomId).update));
@@ -478,7 +496,8 @@ test('R3 Codex round 2: pulled review events belong to one room, so replacing on
   assert.equal(count(b, 'SELECT count(*) AS n FROM synced_review_events WHERE room_id = ?', other), 1);
   // A full update for the first room that leaves the event out, pulled with --replace.
   const full = a.store.buildRoomUpdate(roomId, { full: true }).update;
-  b.store.receiveRoomUpdate(viaFile({ ...full, reviews: [] }), { replace: true });
+  // The event's content left out and only its hash kept: the same chain, nothing to show.
+  b.store.receiveRoomUpdate(viaFile({ ...full, reviews: [], withheld: full.reviews.map(event => ({ seq: event.seq, hash: event.hash })) }), { replace: true });
   assert.equal(count(b, 'SELECT count(*) AS n FROM synced_review_events WHERE room_id = ?', roomId), 0);
   assert.equal(count(b, 'SELECT count(*) AS n FROM synced_review_events WHERE room_id = ?', other), 1, 'the other room keeps it');
   assert.equal(b.store.getRoom(other).parties.find(party => party.party === 'ana').syncedReviews.length, 1);
@@ -497,30 +516,10 @@ test('R3 Codex round 2: one review event has one place: the same hash at two seq
   assert.throws(() => viaFile({ ...good, upTo, reviews: [approve, reject, moved] }), /not a version 1/u);
   b.store.receiveRoomUpdate(viaFile(good));
   const before = b.dump();
-  assert.throws(() => b.store.receiveRoomUpdate(viaFile({ ...good, since: { ...good.since, reviews: reject.seq }, upTo, reviews: [moved] })),
+  assert.throws(() => b.store.receiveRoomUpdate(viaFile(relink({ ...good, since: { ...good.since, reviews: reject.seq }, upTo, reviews: [moved] }, { reviews: good.heads.reviews.upTo }))),
     /history changed/u);
   assert.equal(b.dump(), before);
   assert.equal(b.store.getRoom(roomId).parties.find(party => party.party === 'ana').syncedReviews[0].decision, 'reject');
-});
-
-test('R3 Codex round 2: a push carries a bounded number of events and the rest follows', t => {
-  const { a, b, ga, roomId } = pair(t);
-  const hash = ga.nodeHashes.find(entry => entry.id === 'port').sha256;
-  for (let index = 0; index <= maxReviewsPerUpdate; index += 1) {
-    a.store.reviewNode(ga.id, { nodeId: 'port', nodeSha256: hash, decision: index % 2 ? 'reject' : 'approve', reviewer: 'Ana Ito' });
-  }
-  const first = a.store.buildRoomUpdate(roomId);
-  assert.equal(first.update.reviews.length, maxReviewsPerUpdate);
-  assert.equal(first.more, true);
-  assert.equal(first.update.complete, false);
-  assert.equal(first.update.upTo.reviews, first.update.reviews.at(-1).seq);
-  b.store.receiveRoomUpdate(viaFile(first.update));
-  sync(b, a, roomId);
-  const rest = a.store.buildRoomUpdate(roomId);
-  assert.equal(rest.update.reviews.length, 1);
-  assert.equal(rest.more, false);
-  b.store.receiveRoomUpdate(viaFile(rest.update));
-  assert.equal(count(b, 'SELECT count(*) AS n FROM synced_review_events'), maxReviewsPerUpdate + 1);
 });
 
 test('R3 Codex round 2: what round 1 left untested', async t => {
@@ -543,7 +542,7 @@ test('R3 Codex round 2: what round 1 left untested', async t => {
   const before = b.dump();
   const fresh = { seq: good.upTo.choices + 1, proposalId: p1, party: 'ana', choice: 'reject' };
   const clash = { ...good.choices[0], choice: 'reject' };
-  const mixed = { ...good, upTo: { ...good.upTo, choices: fresh.seq }, choices: [clash, fresh] };
+  const mixed = relink({ ...good, upTo: { ...good.upTo, choices: fresh.seq }, choices: [clash, fresh] });
   assert.throws(() => b.store.receiveRoomUpdate(viaFile(mixed)), /history changed/u);
   assert.equal(b.dump(), before, 'nothing of it stored');
   // A real parcel file is not a room update.
@@ -593,7 +592,7 @@ test('R3 Codex round 3: an old incremental file cannot undo a replace', t => {
   try {
     b.store.receiveRoomUpdate(viaFile(restored.buildRoomUpdate(roomId, { full: true }).update), { replace: true });
     assert.equal(state(b.store, roomId, p1).state, 'proposed');
-    assert.throws(() => b.store.receiveRoomUpdate(viaFile(incremental)), /written before the full update you replaced with/u);
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(incremental)), /repeats part of a history you replaced/u);
     assert.equal(state(b.store, roomId, p1).state, 'proposed', 'the discarded confirm stays gone');
   } finally {
     restored.close();
@@ -620,20 +619,23 @@ test('R3 Codex round 3: writes in another room cannot hide a sender that went ba
   }
 });
 
-test('R3 Codex round 3: an old acknowledgement pulled again cannot stop a resend', t => {
+test('R3 Codex round 3: an old acknowledgement pulled again leads to a refusal, not a silent gap', t => {
   const { a, b, roomId, p1 } = pair(t);
   a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
   sync(a, b, roomId);
   const acknowledging = b.store.buildRoomUpdate(roomId).update;
   a.store.receiveRoomUpdate(viaFile(acknowledging));
   // B loses what it pulled; its next update acknowledges nothing, and A starts over.
-  const restored = restore(b, 'DELETE FROM room_sync_peers; DELETE FROM synced_room_choices;');
+  const restored = restore(b, 'DELETE FROM room_sync_peers; DELETE FROM synced_room_choices; DELETE FROM synced_links;');
   try {
     a.store.receiveRoomUpdate(viaFile(restored.buildRoomUpdate(roomId).update));
     assert.equal(a.store.buildRoomUpdate(roomId).update.since.choices, 0);
-    // The old acknowledging file again: older than what A last heard, so its acknowledgement is ignored.
+    // The old acknowledging file again: A skips the choice, and B says so instead of missing it silently.
     a.store.receiveRoomUpdate(viaFile(acknowledging));
-    assert.equal(a.store.buildRoomUpdate(roomId).update.since.choices, 0);
+    const skipped = a.store.buildRoomUpdate(roomId).update;
+    assert.throws(() => restored.receiveRoomUpdate(viaFile(skipped)), /starts after what this ledger holds[^]*--full/u);
+    restored.receiveRoomUpdate(viaFile(a.store.buildRoomUpdate(roomId, { full: true }).update));
+    assert.equal(state(restored, roomId, p1).choices.ana, 'confirm');
   } finally {
     restored.close();
   }
@@ -650,12 +652,17 @@ test('R3 Codex round 3: a push follows the peer heard from last, so a stale orig
   assert.equal(a.store.buildRoomUpdate(roomId).update.choices.length, 0, 'the real peer\'s acknowledgement counts');
 });
 
-test('R3 Codex round 3: only a complete full update replaces, and pull keeps the per-update limits', t => {
+test('R3 Codex round 4: a replace in parts counts only once its last part is in, and pull keeps the per-update limits', t => {
   const { a, b, roomId, p1 } = pair(t);
   a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
   const full = a.store.buildRoomUpdate(roomId, { full: true }).update;
   assert.equal(full.complete, true);
-  assert.throws(() => b.store.receiveRoomUpdate(viaFile({ ...full, complete: false }), { replace: true }), /split into parts/u);
+  b.store.receiveRoomUpdate(viaFile({ ...full, complete: false }), { replace: true });
+  assert.equal(state(b.store, roomId, p1).choices.ana, null, 'not counted while the replace waits for its last part');
+  const last = relink({ ...full, complete: true, since: full.upTo, choices: [], reviews: [], withheld: [] },
+    { choices: full.heads.choices.upTo, reviews: full.heads.reviews.upTo });
+  b.store.receiveRoomUpdate(viaFile(last));
+  assert.equal(state(b.store, roomId, p1).choices.ana, 'confirm');
   const many = Array.from({ length: maxChoicesPerUpdate + 1 }, (_, index) => ({ seq: index + 1, proposalId: p1, party: 'ana', choice: 'confirm' }));
   assert.throws(() => checkRoomUpdate({ ...full, upTo: { ...full.upTo, choices: many.length }, choices: many }), /not a version 1/u);
 });
@@ -669,8 +676,61 @@ test('R3 Codex round 3: a fresh choice before a later conflict in the review eve
   b.store.receiveRoomUpdate(viaFile(good));
   const before = b.dump();
   const rewritten = { ...good.reviews[0], decision: 'reject' };
-  const mixed = { ...good, sentAt: good.sentAt + 1, since: { ...good.since, choices: good.upTo.choices }, upTo: { ...good.upTo, choices: good.upTo.choices + 1 },
-    choices: [{ seq: good.upTo.choices + 1, proposalId: p2, party: 'ana', choice: 'confirm' }], reviews: [{ ...rewritten, hash: eventHash(rewritten) }] };
+  const mixed = relink({ ...good, since: { ...good.since, choices: good.upTo.choices }, upTo: { ...good.upTo, choices: good.upTo.choices + 1 },
+    choices: [{ seq: good.upTo.choices + 1, proposalId: p2, party: 'ana', choice: 'confirm' }], reviews: [{ ...rewritten, hash: eventHash(rewritten) }] },
+    { choices: good.heads.choices.upTo });
   assert.throws(() => b.store.receiveRoomUpdate(viaFile(mixed)), /history changed/u);
   assert.equal(b.dump(), before, 'the fresh choice and the cursors are rolled back');
+});
+
+test('R3 Codex round 4: a history rewritten behind an acknowledgement is refused', t => {
+  const { a, b, roomId, p1 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  sync(a, b, roomId);
+  const acknowledging = b.store.buildRoomUpdate(roomId).update;
+  // A goes back, rejects instead at the same position, and then hears B's acknowledgement again.
+  const restored = restore(a, `DROP TRIGGER room_choice_log_keep_rows; DELETE FROM room_choice_log; DELETE FROM room_choices;`);
+  try {
+    restored.decide(roomId, { proposalId: p1, party: 'ana', choice: 'reject' });
+    restored.receiveRoomUpdate(viaFile(acknowledging));
+    const next = restored.buildRoomUpdate(roomId).update;
+    assert.deepEqual(next.choices, [], 'A believes B holds it all');
+    assert.throws(() => b.store.receiveRoomUpdate(viaFile(next)), /history changed/u);
+    assert.equal(state(b.store, roomId, p1).choices.ana, 'confirm', 'unchanged until the person replaces');
+  } finally {
+    restored.close();
+  }
+});
+
+test('R3 Codex round 4: a push exports only events on the nodes of the room\'s graphs', t => {
+  const { a, ga, roomId } = pair(t);
+  // A later graph of Ana's from the same session, never shared, with a node of its own.
+  const packet = a.store.getGraph(ga.id).packet;
+  const later = a.store.publishGraph({ ...packet, nodes: [...packet.nodes,
+    { id: 'private', kind: 'decision', label: 'Private plan', evidence: [{ message: `u:${uuid(2, 'a')}` }] }] });
+  const privateHash = later.nodeHashes.find(entry => entry.id === 'private').sha256;
+  a.store.reviewNode(later.id, { nodeId: 'private', nodeSha256: privateHash, decision: 'edit', label: 'Private plan, revised', reviewer: 'Ana Ito' });
+  const update = a.store.buildRoomUpdate(roomId).update;
+  assert.equal(update.reviews.length, 0);
+  assert.equal(update.withheld.length, 0);
+  assert.ok(!JSON.stringify(update).includes('Private plan'));
+});
+
+test('R3 Codex round 4: a push cuts its update by size, so it always fits what a pull takes', t => {
+  const { a, b, ga, roomId } = pair(t);
+  const hash = ga.nodeHashes.find(entry => entry.id === 'ship').sha256;
+  // One visible character and 499 tag characters: each is written as two \u escapes.
+  const label = 'S' + String.fromCodePoint(...Array.from({ length: 499 }, (_, index) => 0xE0041 + (index % 26)));
+  for (let index = 0; index < 1_100; index += 1) {
+    a.store.reviewNode(ga.id, { nodeId: 'ship', nodeSha256: hash, decision: 'edit', label, reviewer: 'Ana Ito' });
+  }
+  const first = a.store.buildRoomUpdate(roomId);
+  assert.equal(first.more, true);
+  assert.ok(Buffer.byteLength(serializeParcel(first.update)) <= 8 * 1024 * 1024);
+  b.store.receiveRoomUpdate(viaFile(first.update));
+  sync(b, a, roomId);
+  const rest = a.store.buildRoomUpdate(roomId);
+  assert.equal(rest.more, false);
+  b.store.receiveRoomUpdate(viaFile(rest.update));
+  assert.equal(count(b, 'SELECT count(*) AS n FROM synced_review_events'), 1_100);
 });

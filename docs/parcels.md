@@ -108,12 +108,12 @@ npm run --silent ledger -- room pull --from CODE
 
 A push carries this machine's own party's choices and the review events on the room's two graphs, from after what the other machine last said it holds (it says so in its own updates; `--full` sends everything). Pulling the same update twice changes nothing.
 
-If the other machine's ledger was restored from a backup, its history no longer matches what it sent before, and `room pull` refuses the update. If you trust it, ask for `room push ROOM_ID --full` and pull that with `room pull <file> --replace`, which replaces everything that machine sent about the room. After that, any update written before that full one is refused, so an old file cannot bring back what the restore discarded. An update older than what you already hold is refused too. `--replace` takes only a complete full update; a room with very many choices or review events sends them in parts.
+If the other machine's ledger was restored from a backup, its history no longer matches what it sent before, and `room pull` refuses the update. If you trust it, ask for `room push ROOM_ID --full` and pull that with `room pull <file> --replace`, which replaces everything that machine sent about the room. After that, an old file that would bring back what the restore discarded is refused. An update older than what you already hold, or one that starts after it, is refused too; the message says what to ask for. A room with very many choices or review events sends them in parts: push again after the other machine has pulled and pushed back. A replace in parts counts once its last part is in.
 
 - **Only one graph made here.** A room syncs between the two machines whose parties made its graphs. On each machine one graph was made there and the other came in a parcel.
 - **A pulled choice speaks only for the other party.** An update cannot confirm for the party whose graph was made on this machine, so a proposal is agreed here only after someone confirms it in this browser. If this machine records a different choice for a party than the other machine sent, the proposal shows as disputed.
 - **Pulled review events are listed beside your own** in the room's data (the API and the agents' `room_read`), marked as from another machine; the browser does not show them yet. They never enter this ledger's review chain, so `ledger reviews verify` and signed hand-offs are unchanged.
-- **A review event whose label or reviewer looks like a credential stays home,** and push says how many.
+- **A review event whose label or reviewer looks like a credential stays home:** only its hash goes, and push says how many.
 - **An update is not signed,** like a parcel. The same advice about codes and relays applies.
 
 ## Limits

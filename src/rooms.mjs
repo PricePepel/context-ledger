@@ -114,7 +114,8 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
     // Per origin, its latest choice for each proposal and party (the log keeps them all).
     selectSynced ??= database.prepare(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
       WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
-        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party) ORDER BY s.origin`);
+        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party)
+        AND NOT EXISTS (SELECT 1 FROM room_sync_peers p WHERE p.room_id = s.room_id AND p.origin = s.origin AND p.pending = 1) ORDER BY s.origin`);
     const receivedParties = graphs.filter(graph => selectReceived.get(graph.packet.sessionId)).map(graph => graph.packet.party);
     const synced = new Map();
     for (const { proposalId, party, choice } of receivedParties.length === 1 ? selectSynced.all(id) : []) {
