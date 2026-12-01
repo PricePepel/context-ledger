@@ -10267,7 +10267,7 @@ Why: the 2026-11-30 structure research (npm/cli, fastify, the MCP servers repo, 
 What changes:
 
 - `scripts/check-structure.mjs` holds the structure rules: H16's repeated-heading check, moved here unchanged, plus a new size rule. `scripts/check.mjs` imports and re-exports them, so its size drops from 517 lines to 455.
-  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json` with the longest length seen; 70 files. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
+  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json`; 70 files. Each limit is the longest length seen, except `scripts/check.mjs`, which H18 itself shrinks and so starts at its new 455 lines; `tests/fixtures/file-size-pinned.json` keeps the historical lengths (517 for check.mjs) as the ceiling no entry may pass. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
 - `scripts/run-tests.mjs` runs the node:test files under `tests/`, subfolders included. `npm run test:unit` leaves out files named `*.slow.test.mjs`, `test:slow` runs only those, and `test:node` runs all. CI runs every file with `node --test "tests/**/*.test.mjs"` (quoted, so node expands it), and AGENTS.md and the PR template give that command.
 
 Clarifications:
@@ -10331,3 +10331,12 @@ Three medium, two low, no high. It confirmed the 70 entries, the 517-to-455 drop
 - *(medium, fixed)* An unknown `run-tests.mjs` mode was put into the error message with `JSON.stringify`, which keeps format and bidi characters. It now goes through `terminalLabel`; tested with U+202E.
 - *(low, fixed)* `./%2e%2e/` specifiers: no longer applies, since the import rule is gone.
 - *(low, fixed)* Main moved on; it is merged again, keeping both checkpoints in docs/handoff.md.
+
+### H18 review, round 5 (2026-12-01): Codex, read-only, on 986d95c
+
+One medium, three low, no high. It confirmed that the import rule, its enforcement and its tests are gone, that the eval, board and handoff all defer it to H18b, and that the quoted glob picks every file the flat one did (71 at this commit).
+
+- *(medium, fixed)* The eval said every baseline limit is the longest length seen; `scripts/check.mjs` starts at its new 455, with 517 kept in the pinned fixture. The wording now says so.
+- *(low, fixed)* A lone CR did not end a line, so a CR-only file of 401 lines passed. CRLF, LF and lone CR all count now; tested.
+- *(low, fixed)* Options passed through `run-tests.mjs` to `node --test` went out verbatim, so node's error could echo a raw bidi character. An option holding a control or format character is refused with an escaped message; tested.
+- *(low, fixed)* Two moved files sharing a name (`run.py`, `report.py`) could trade limits. A shared name is no longer matched by name: moving one of those files updates the pinned fixture in the same commit, where review sees it. No test file shares a name, so H19 and H22 moves are unaffected.

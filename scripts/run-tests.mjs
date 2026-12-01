@@ -24,11 +24,21 @@ export function testFiles(root, mode) {
     .sort();
 }
 
+// An option passed on to node --test is refused if it holds a raw control or format
+// character, so node's own error cannot echo one to the terminal (H18 round 5).
+export function unsafeOption(options) {
+  return options.find(option => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(option));
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const [mode = 'unit', ...options] = process.argv.slice(2);
   const files = testFiles(root, mode);
-  if (files.length === 0) {
+  const unsafe = unsafeOption(options);
+  if (unsafe !== undefined) {
+    console.log(`run-tests: option ${terminalLabel(unsafe)} holds a control or format character; type it again`);
+    process.exitCode = 2;
+  } else if (files.length === 0) {
     console.log(`run-tests: no ${mode} test files`);
     if (mode !== 'slow') process.exitCode = 1;
   } else {

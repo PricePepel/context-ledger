@@ -17,7 +17,8 @@ const sizedFile = /\.(?:mjs|cjs|js|py)$/u;
 const knownSizes = new Map(Object.entries(JSON.parse(readFileSync(new URL('./file-size-baseline.json', import.meta.url), 'utf8')).files));
 
 export function lineCount(text) {
-  const lines = text.split('\n');
+  // CRLF, LF and a lone CR each end a line (H18 round 5).
+  const lines = text.split(/\r\n|\n|\r/u);
   if (lines.at(-1) === '') lines.pop();
   return lines.length;
 }

@@ -19,6 +19,16 @@ test('card H18: lines are counted without a final empty line, with LF or CRLF', 
   assert.equal(lineCount('a\nb'), 2);
   assert.equal(lineCount('a\r\nb\r\n'), 2);
   assert.equal(lineCount('a\n\n'), 2, 'one blank line still counts');
+  assert.equal(lineCount('a\rb\r'), 2, 'a lone CR ends a line too');
+  assert.ok(sizeFinding('src/a.mjs', 'x\r'.repeat(401), new Map()), 'a CR-only file over the budget is found');
+});
+
+test('card H18 round 5: run-tests refuses an option with a raw control or format character', async () => {
+  const { unsafeOption } = await import('../scripts/run-tests.mjs');
+  assert.equal(unsafeOption(['--test-timeout=300000', '--test-name-pattern=a b']), undefined);
+  const bidi = `--x${String.fromCodePoint(0x202e)}`;
+  assert.equal(unsafeOption(['--ok', bidi]), bidi);
+  assert.equal(unsafeOption([`--x${String.fromCodePoint(7)}`]).length, 4);
 });
 
 test('card H18: a new code file over the budget is a finding; at the budget it passes', () => {
@@ -110,37 +120,34 @@ test('card H18: the size baseline only shrinks, and a moved entry cannot claim a
   assert.equal(baselineProblems({ 'tests/brand-new.test.mjs': 500 }, pinned).length, 1);
   assert.equal(baselineProblems({ 'src/store.mjs': 955 }, pinned).length, 1);
   assert.equal(baselineProblems({ 'src/store.mjs': 300 }, pinned).length, 1, 'an entry under the budget is removed instead');
-  // H18 round 1: one pinned entry covers one file, so a split cannot keep the old entry
-  // and add a copy, and a moved run.py takes the smallest matching limit, not the largest.
+  // H18 round 1: one pinned entry covers one file, so a split cannot keep the old entry and
+  // add a copy. H18 round 5: a name two pinned files share (run.py, report.py) cannot be
+  // matched by name at all, so two such files cannot trade limits; moving one updates the
+  // pinned fixture in the same commit, where review sees it.
   assert.equal(baselineProblems({ 'src/store.mjs': 954, 'src/store/store.mjs': 954 }, pinned).length, 1);
-  assert.deepEqual(baselineProblems({ 'runtime/tests/pairs/run.py': 452 }, pinned), []);
-  assert.equal(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/tests/pairs/run.py': 453 }, pinned).length, 1, 'with the other run.py still in place, a moved one may not grow');
-  assert.deepEqual(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/x/run.py': 452 }, pinned), [], 'the other run.py is still free');
-  assert.deepEqual(baselineProblems({ 'a/run.py': 575, 'b/run.py': 452 }, pinned), [], 'both run.py files moved, in either order');
-  assert.deepEqual(baselineProblems({ 'b/run.py': 452, 'a/run.py': 575 }, pinned), []);
+  assert.equal(baselineProblems({ 'runtime/tests/pairs/run.py': 452 }, pinned).length, 1);
+  assert.equal(baselineProblems({ 'a/run.py': 440, 'b/run.py': 500 }, pinned).length, 2);
+  assert.deepEqual(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/latent_pairs/run.py': 452 }, pinned), [], 'at their own paths they are fine');
 });
 
 function baselineProblems(baseline, pinned) {
   const problems = [];
   const claimed = new Set();
   const entries = Object.entries(baseline);
+  const named = name => Object.keys(pinned).filter(key => key.split('/').at(-1) === name);
   // Entries at their own path claim their pinned entry first; a moved entry then takes the
-  // smallest unclaimed pinned entry with the same file name.
+  // one pinned entry with its file name, if that name is unique and the entry is unused.
   for (const [path] of entries) if (path in pinned) claimed.add(path);
   for (const [path, count] of entries) {
     let limit = pinned[path];
     if (limit === undefined) {
-      const name = path.split('/').at(-1);
-      const free = Object.keys(pinned).filter(key => !claimed.has(key) && key.split('/').at(-1) === name).sort((a, b) => pinned[a] - pinned[b]);
-      // The smallest free limit that still fits this entry, so the order of entries does
-      // not matter (H18 round 2); with none that fits, the smallest, which then fails.
-      const pick = free.find(key => pinned[key] >= count) ?? free[0];
-      if (pick) {
-        claimed.add(pick);
-        limit = pinned[pick];
+      const same = named(path.split('/').at(-1));
+      if (same.length === 1 && !claimed.has(same[0])) {
+        claimed.add(same[0]);
+        limit = pinned[same[0]];
       }
     }
-    if (limit === undefined) problems.push(`${path} was not over the budget when H18 landed, or its pinned entry is already used`);
+    if (limit === undefined) problems.push(`${path} was not over the budget when H18 landed, its pinned entry is already used, or its file name is shared and the move must update the pinned fixture`);
     else if (!Number.isInteger(count) || count <= sizeBudget || count > limit) problems.push(`${path}: ${count} (limit ${limit})`);
   }
   return problems;
