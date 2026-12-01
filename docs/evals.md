@@ -10227,7 +10227,7 @@ E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and 
 
 ### H18 review, round 1 (2026-11-30): Claude Fable 5.2, read-only
 
-Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on this machine is too old for Fable, so round 1 ran as a read-only Fable 5.2 subagent: a different model from the one that wrote H18 (Opus 5.5). Codex runs again once it resets. Two medium, six low, no high. It confirmed the 70 baseline lengths against each branch, the 517-to-455 drop, the CI glob on Windows with Node 22.14, and that H16's code moved unchanged.
+Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on this machine is too old for Fable, so round 1 ran as a read-only Fable 5.2 subagent: a different model from the one that wrote H18 (Opus 5.5). Codex runs again once it resets. Two medium, six low, no high. It confirmed 69 baseline lengths against main, C17, T1b, W2 and W3 (P1g has no remote branch, so it was not checked; the 70th, X1, was added after this round), the 517-to-455 drop, the CI glob on Windows with Node 22.14, and that H16's code moved unchanged.
 
 - *(medium)* An active branch outside the five, X1 `claude/x1-bridge-pilot`, has `evals/bridge/items2.mjs` at 417 lines and would have turned red. Fixed: it is in the baseline and the pinned list (70 files). Two old branches about 1,000 commits behind main (`vuek0/subagent-graphs`, `wizardly-pasteur`) are not covered; they would need a fresh merge of main anyway.
 - *(medium)* The pinning test let one pinned entry cover two baseline entries, so a split could keep the old entry and add a copy, and a moved `run.py` took the larger of two limits. Fixed: entries at their own path claim first, a moved entry takes the smallest unclaimed pinned entry with its file name, and each pinned entry covers one file; tested.
@@ -10238,3 +10238,12 @@ Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on th
 - *(low, noted)* H22 moves ten listed runtime tests; whichever of H18 and H22 lands second renames those keys (agreed through the coordinator).
 
 Evidence, 2026-11-30: the full Node run had 9 files cancelled at the 5-minute timeout (install, list-api, mcp-live, mcp, npx-entry, paging, sign, signed-review-head, token), and Playwright had 2 failures (auth, handoff). With other sessions running suites on this machine, `tests/token.test.mjs` alone also times out on the H16 tree before H18 (6 pass, 1 cancelled, about 120 s each way), so these are the known Windows load timeouts, not H18; CI is the check that counts.
+
+### H18 review, round 2 (2026-11-30): Claude Fable 5.2, read-only, on 1066d58
+
+No high or medium finding. It confirmed the round 1 fixes, X1's 417 lines, and that the merge of main kept every heading of both sides with no markers. Four low findings, all fixed with tests:
+
+- *(low, fixed)* Blanking block comments first let a `/*` inside a string or a line comment swallow a real import after it. Strings, template literals and both comment forms are now read in one left-to-right scan, and only comments are blanked.
+- *(low, fixed)* `require('.')` in `src/lib/`, or `require('..')` one folder down, resolved to `src/lib` without a slash and was a false finding.
+- *(low, fixed)* A moved entry took the smallest free pinned entry with its name whatever its own count, so two moved `run.py` files passed or failed by order. It now takes the smallest free limit that fits it.
+- *(low, fixed)* Round 1's record said it confirmed 70 lengths on every branch; it confirmed 69, without P1g.

@@ -41,10 +41,11 @@ const libRoot = 'src/lib/';
 // `import` or `require(` (H18 round 1).
 const relativeSpecifier = /(?:\b(?:import|export)\b[^'"`;]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(['"`])(\.{1,2}(?:\/[^'"`]*)?)\1/gu;
 // Comments are blanked out, keeping every offset, so an import written in a comment or a
-// JSDoc type is not a finding. "//" after a colon or a quote is left alone (a URL).
-const blankComments = text => text
-  .replace(/\/\*[\s\S]*?\*\//gu, comment => comment.replace(/[^\n]/gu, ' '))
-  .replace(/(^|[^:'"`\\])(\/\/[^\n]*)/gmu, (whole, before, comment) => before + ' '.repeat(comment.length));
+// JSDoc type is not a finding. One left-to-right scan reads strings, template literals and
+// both comment forms, so a "/*" or "//" inside a string or a line comment opens nothing
+// (H18 round 2).
+const codeToken = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/gu;
+const blankComments = text => text.replace(codeToken, token => (token.startsWith('//') || token.startsWith('/*') ? token.replace(/[^\n]/gu, ' ') : token));
 
 export function libBoundaryFindings(path, text) {
   if (!path.startsWith(libRoot) || !/\.(?:mjs|cjs|js)$/u.test(path)) return [];
@@ -52,7 +53,8 @@ export function libBoundaryFindings(path, text) {
   for (const match of blankComments(text).matchAll(relativeSpecifier)) {
     const target = match[2];
     const resolved = posix.normalize(posix.join(posix.dirname(path), target));
-    if (!resolved.startsWith(libRoot)) found.push({ index: match.index, target });
+    // "src/lib" itself ("." in src/lib/, ".." one folder down) is inside the boundary.
+    if (!`${resolved}/`.startsWith(libRoot)) found.push({ index: match.index, target });
   }
   return found;
 }

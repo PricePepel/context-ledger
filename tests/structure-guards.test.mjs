@@ -64,6 +64,18 @@ test('card H18: src/lib/ imports only from src/lib/', () => {
   for (const line of ["/** @param {import('../store').Store} s */", "// was: import { a } from '../store'", "/* import '../x.mjs' */ const u = 'https://example.com/a';"]) {
     assert.deepEqual(libBoundaryFindings('src/lib/x.mjs', line), [], line);
   }
+  // H18 round 2: a "/*" or "//" inside a string or a line comment does not hide the import
+  // after it, and src/lib itself is inside the boundary.
+  for (const code of [
+    "// covers src/*.mjs\nimport { s } from '../store.mjs';\n/** doc */",
+    "const g = 'src/*.mjs';\nconst s = require('../store');\n/* note */",
+    "const d = 'a//b'; const s = require('../store');",
+    'const t = `x /* y`;\nimport "../a.mjs";',
+  ]) {
+    assert.equal(libBoundaryFindings('src/lib/x.mjs', code).length, 1, code);
+  }
+  assert.deepEqual(libBoundaryFindings('src/lib/x.mjs', "const i = require('.');"), []);
+  assert.deepEqual(libBoundaryFindings('src/lib/sub/y.cjs', "const i = require('..');"), []);
 });
 
 test('card H18: the test runner finds files in subfolders and splits slow ones out', async () => {
@@ -115,6 +127,8 @@ test('card H18: the size baseline only shrinks, and a moved entry cannot claim a
   assert.deepEqual(baselineProblems({ 'runtime/tests/pairs/run.py': 452 }, pinned), []);
   assert.equal(baselineProblems({ 'runtime/tests/pairs/run.py': 453 }, pinned).length, 1);
   assert.deepEqual(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/x/run.py': 452 }, pinned), [], 'the other run.py is still free');
+  assert.deepEqual(baselineProblems({ 'a/run.py': 575, 'b/run.py': 452 }, pinned), [], 'both run.py files moved, in either order');
+  assert.deepEqual(baselineProblems({ 'b/run.py': 452, 'a/run.py': 575 }, pinned), []);
 });
 
 function baselineProblems(baseline, pinned) {
@@ -129,9 +143,12 @@ function baselineProblems(baseline, pinned) {
     if (limit === undefined) {
       const name = path.split('/').at(-1);
       const free = Object.keys(pinned).filter(key => !claimed.has(key) && key.split('/').at(-1) === name).sort((a, b) => pinned[a] - pinned[b]);
-      if (free.length) {
-        claimed.add(free[0]);
-        limit = pinned[free[0]];
+      // The smallest free limit that still fits this entry, so the order of entries does
+      // not matter (H18 round 2); with none that fits, the smallest, which then fails.
+      const pick = free.find(key => pinned[key] >= count) ?? free[0];
+      if (pick) {
+        claimed.add(pick);
+        limit = pinned[pick];
       }
     }
     if (limit === undefined) problems.push(`${path} was not over the budget when H18 landed, or its pinned entry is already used`);
