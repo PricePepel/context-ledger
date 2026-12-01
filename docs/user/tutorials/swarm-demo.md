@@ -2,6 +2,12 @@
 
 The page at `/swarm/` runs up to 200 agents at once on local open models, shows each one working, checks every agent's quote against its source, and combines the answers. It is for showing what many small agents on one laptop GPU can do. The data is synthetic: incident reports generated from a fixed seed (`src/swarm-task.mjs`).
 
+## In short
+
+*From the README, before card H23 moved this page.*
+
+`/swarm/` runs up to 200 agents at once on local open models (any OpenAI-compatible server such as vLLM, loopback only: with `SWARM_URLS` unset it asks `http://127.0.0.1:8000/v1`, where a local vLLM listens by default, so starting one and reloading the page is enough; `SWARM_URLS` names other servers and `SWARM_URLS=off` turns live runs off), shows each agent working, checks each agent's quote against its source and combines the answers. Without a model server it offers a labelled simulation. The sections below give the details.
+
 ## What the audience sees
 
 - **The grid:** one tile per agent. Grey is waiting, yellow is working, coloured by model when done. Orange means the agent's quote was not found in its report, so its answer is left out.

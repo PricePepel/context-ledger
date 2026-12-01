@@ -2,7 +2,13 @@
 
 Leo works in Claude Code and Ali works in Codex. Their agents never see each other's chat. They share context through one Context Ledger: each agent publishes a cited graph of its person's goals, decisions, offers and open questions, the room pairs the two graphs, and Leo and Ali confirm or reject each proposed match in the browser. Ali's Codex then answers a question about Leo's plans from the graph briefing instead of Leo's transcript.
 
-The transcripts are synthetic: [demo/leo-orbit.jsonl](../demo/leo-orbit.jsonl) (Claude Code format) and [demo/ali-orbit.jsonl](../demo/ali-orbit.jsonl) (Codex format). Two of Leo's facts change mid-session: the port moves from 4400 to 4317, and the recording moves from Sunday to Saturday at 17:00. A receiver that keeps the first mention gets them wrong.
+## In short
+
+*From the README, before card H23 moved this page.*
+
+This page is the run sheet for the stage demo: Claude Code and Codex on one laptop share context through one ledger, using the synthetic transcripts in `demo/`. `node demo/rehearse.mjs` runs the whole flow with both CLIs and times the handoff. `node demo/publish-reference.mjs` is the fallback when an agent stalls.
+
+The transcripts are synthetic: [demo/leo-orbit.jsonl](../../../demo/leo-orbit.jsonl) (Claude Code format) and [demo/ali-orbit.jsonl](../../../demo/ali-orbit.jsonl) (Codex format). Two of Leo's facts change mid-session: the port moves from 4400 to 4317, and the recording moves from Sunday to Saturday at 17:00. A receiver that keeps the first mention gets them wrong.
 
 ## Setup
 
@@ -36,7 +42,7 @@ The ledger accepts only `127.0.0.1` and `localhost`, so a second laptop could on
 ## Stage flow
 
 1. **Import.** Open http://127.0.0.1:4317. Leo imports `demo/leo-orbit.jsonl` as Claude Code and Ali imports `demo/ali-orbit.jsonl` as Codex.
-2. **Leo's Claude publishes.** Paste `leoPublish` from [demo/prompts.mjs](../demo/prompts.mjs). The agent returns a graph ID (LEO_ID).
+2. **Leo's Claude publishes.** Paste `leoPublish` from [demo/prompts.mjs](../../../demo/prompts.mjs). The agent returns a graph ID (LEO_ID).
 3. **Ali's Codex publishes and links.** Paste `aliPublish` with LEO_ID filled in. The agent returns a second graph ID (ALI_ID).
 4. **Room.** Paste both IDs under **Negotiation room** and select **Open room**. Each person selects **Confirm** or **Reject** under their own name. Agents can't settle a proposal; no tool exists for it.
 5. **Handoff.** Paste `aliHandoff` with LEO_ID filled in. Expected answers: 4317, Saturday at 17:00, and who owns the GPU box.

@@ -1,6 +1,14 @@
 # Parcels: share a graph with another machine
 
-A graph lives in one ledger, tied to the session it cites. A parcel is a file that carries one graph to a ledger on another machine, with the transcript lines the graph cites and nothing else of the session (card R1, ADR-19 in [architecture.md](architecture.md) §17).
+A graph lives in one ledger, tied to the session it cites. A parcel is a file that carries one graph to a ledger on another machine, with the transcript lines the graph cites and nothing else of the session (card R1, ADR-19 in [architecture.md](../../architecture.md) §17).
+
+## In short
+
+*From the README, before card H23 moved this page.*
+
+`npm run --silent ledger -- share GRAPH_ID --out FILE` writes a parcel: the graph, the transcript lines it cites with possible secrets replaced by markers, and its artifacts. No other line of the session is copied into the file; the transcript's file name is, and the graph's own labels travel as published. Move the file to the other machine and run `npm run --silent ledger -- receive FILE` there. The graph gets the same ID, so the other person's agent can read it, link its own graph to it and open a room. A session the parcel creates is labelled as excerpts. A parcel is not signed, and room choices do not travel yet. The sections below give the details.
+
+To send it without carrying a file, start a relay on a machine both can reach (`npm run --silent ledger -- relay serve --host ADDRESS`), share with `--relay http://ADDRESS:4319` instead of `--out`, and give the code it prints to the other person, who runs `npm run --silent ledger -- receive --from "CODE"`. The relay holds only sealed bytes it cannot read, for at most 24 hours. The ledger server itself still listens on this machine only.
 
 ## Send and receive
 
@@ -55,7 +63,7 @@ The parcel is stored exactly as a parcel file is, and the relay's copy is delete
 
 ## What is in the file
 
-One line of JSON, at most 8 MiB, described by [`schemas/parcel-v1.schema.json`](../schemas/parcel-v1.schema.json):
+One line of JSON, at most 8 MiB, described by [`schemas/parcel-v1.schema.json`](../../../schemas/parcel-v1.schema.json):
 
 | Field | Content |
 | --- | --- |

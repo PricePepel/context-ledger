@@ -1,0 +1,75 @@
+# Docs map
+
+Two halves: what a person needs to install and use Context Ledger, and what a contributor or coding agent needs to change it. The user half is grouped the [Diátaxis](https://diataxis.fr/) way: tutorials to learn by doing, how-to guides for one task, reference to look things up, explanation to understand why. The [README](../README.md) is the entry point for users.
+
+## For users
+
+Start with [Install](../README.md#install) in the README.
+
+### Tutorials
+
+- [Two-agent demo](user/tutorials/two-agent-demo.md): Leo on Claude Code and Ali on Codex share context through one ledger, with the synthetic transcripts in `demo/`. `node demo/rehearse.mjs` runs the whole flow with both CLIs.
+- [Swarm demo](user/tutorials/swarm-demo.md): `/swarm/` runs up to 200 agents on local open models, checks each quote against its source and combines the answers; without a model server it offers a labelled simulation.
+
+### How-to guides
+
+- [Run from a checkout of the repository](user/how-to/run-from-source.md): sign in, import (also files over 8 MiB and T3 Code threads), search, projects, hand-offs, signing and review chains from `npm` scripts.
+- [Exchange a semantic graph](user/how-to/exchange-a-graph.md): version 1 packets, version 2 parties and links, version 3 citations and artifacts, approving nodes, graph context and the savings meter.
+- [Negotiation room](../README.md#negotiation-room): two people confirm or reject the links between their agents' graphs.
+- [Share a graph with another machine](user/how-to/share-a-graph.md): parcels, by file or through a relay.
+- [Sign a hand-off](signed-handoff.md): a folder the receiver can check with the ledger or with OpenSSL alone.
+- [Put decisions beside code with Graphify](user/how-to/graphify.md).
+- [Ask about files with a local model](user/how-to/local-model.md) (`latent_read`, M2a).
+- [Context Ledger in T3 Code](integrations/t3code.md), [importing T3 Code threads](integrations/t3code-import.md) and [Context Ledger in Capy](integrations/capy.md).
+
+### Reference
+
+- [Connect an agent over MCP](../README.md#connect-an-agent-over-mcp): setup by `install` or by hand.
+- [MCP server](user/reference/mcp.md): the tools, paging of long results, and what `install` changes.
+- [Console](user/reference/console.md): every feature of `/console/`, in the user's words. The machine-readable list is [features.json](features.json).
+- [Benchmarks](../BENCHMARKS.md): the handoff benchmark, transcript against graph.
+
+### Explanation
+
+- [Your data, sign-in and the access token](user/explanation/data-and-security.md): where the data lives, who can reach the server, and what the token does and does not protect.
+- [For judges](user/explanation/for-judges.md): what was built at the 2026-11-07 hackathon and what the latent features measured.
+
+## For contributors and agents
+
+Read [AGENTS.md](../AGENTS.md) first. `node scripts/project-context.mjs` maps the three large process files below by card. `npm test` runs the Node and Playwright suites (run `npx playwright install chromium` once first), and `node scripts/doc-links.mjs` checks every relative link in the Markdown files.
+
+Playwright uses synthetic records and a separate test database. See [the handoff notes](handoff.md) and [eval log](evals.md) for decisions and checkpoints.
+
+### Process
+
+- [Delivery board](delivery-board.md): who owns which card.
+- [Eval log](evals.md): each card's acceptance eval, results and review rounds.
+- [Handoff](handoff.md): the current checkpoints and what the next owner should do.
+- [Semantic graph delivery board](graph-delivery.md): the board of the 2026-11 semantic graph wave.
+- [G6 product and eval review](reviews/g6-2026-11-17.md).
+
+Card H17 moves the board, the eval log and the handoff into one folder per card; card H23's second half then moves the process files into `docs/contributing/`.
+
+### Architecture and contracts
+
+- [Architecture](architecture.md): the target architecture and the ADRs.
+- [Latent read contract](latent-read.md) (M2a), [cross-family latent transfer](m2b-transfer.md) (M2b) and [the latent agent team](m2c-latent-team.md) (M2c).
+- [Mapper hub](mapper-hub.md) (T1a).
+- [Watchdogs for the latent team](watchdog-security.md).
+- [Runtime](../runtime/README.md): the Python side of the latent features.
+
+### Research and direction
+
+- [Many agents on one small GPU](latent-gpu-plan.md).
+- [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
+- [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
+- Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
+
+### Brand and video
+
+- [CTM brand](brand/brand.md): palette, type and Pip. The console serves `brand/tokens.css`, the logo and the fonts from this folder.
+- [The 60-second demo script](video/u3-script.md).
+
+### Moved pages
+
+These old paths keep a stub that links to the new page: `docs/demo.md`, `docs/swarm-demo.md`, `docs/parcels.md` and `docs/feature-map.md`.
