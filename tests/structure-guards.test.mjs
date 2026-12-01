@@ -115,7 +115,10 @@ test('card H18 round 3: node expands the quoted CI glob to flat and nested test 
       await mkdir(join(root, dirname(path)), { recursive: true });
       await writeFile(join(root, path), "import { test } from 'node:test';\ntest('one', () => {});\n");
     }
-    const run = spawnSync(process.execPath, ['--test', 'tests/**/*.test.mjs'], { cwd: root, encoding: 'utf8' });
+    // Without NODE_TEST_CONTEXT the child reports on stdout instead of to this test runner.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'tests/**/*.test.mjs'], { cwd: root, encoding: 'utf8', env });
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.match(run.stdout, /^# tests 3$/mu, 'all three files ran');
   } finally {
