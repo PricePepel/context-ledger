@@ -10843,3 +10843,39 @@ Local suites at this round: `npm run -s test:graph` passed, `node --test tests/*
 ### W2 review, where the automated rounds stopped (2026-11-22)
 
 A 26th Codex round, of PR #71 at 3871c43, did not run: the provider refused the request as a possible cybersecurity risk (the review asks how secrets can leak through shell syntax and text transforms). The automated review stops at 25 rounds. Over rounds 6 to 25 each round found zero to two more ways a copy of a secret can change on its way between the gateway and a reader (escapes, invisible characters, quoting, line structure, shell syntax, word boundaries hidden or made by substitution, prompt fitting, the time budget); rounds 16 and 17 found no high-severity issue, and rounds 24 and 25 one each. Every finding is fixed with a regression test, but the family is open: the gateway can refuse only the forms it knows. That boundary, and the shared scanner's value extraction in `src/secrets.mjs` and `runtime/latent_team/secret_scan.py`, are where the human security review should look first.
+
+### W2 resumed without the GPU: main merged, P4d and P4e kept (2026-11-30 to 2026-12-01)
+
+Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merged in three times, bringing W1, P4d, P4e and the H series through H22.
+
+- **`src/secrets.mjs` kept both sides.**
+  - From W2: the shared rule table (`rules/secret-rules.json`), the free-text candidates that read every lead on a line, the values each span identified, and the canonical forms.
+  - From `main`: P4d's scanner name and version, the quote P4d keeps on each free-text candidate, and P4d's and P4e's copy search with its budgets.
+- **One interaction, fixed.** P4d's copy search builds entries from every raw candidate before they merge. Because W2 reads every lead, a line of N assignments gave N tails, each running to the line end, so a long line could pass P4e's entry budget and the session would be refused. The copy search again keeps one free-text tail per rule per line, as on `main`.
+- **Review W2-26.** The independent review below found that the first version of this fix kept one tail per line across both rules, so a `Bearer` value more than 64 Ki characters after a `password=` value lost its copies. It now keeps one tail per rule per line.
+- **Regression tests.** `tests/secret-merge.test.mjs` holds the other side's rules on the merged scanner:
+  - the quote on a free-text candidate;
+  - copies of two values on one line;
+  - 4,000 assignments on one line, redacted rather than refused;
+  - a `Bearer` value far into a `password=` line, in both orders;
+  - the scanner name on the session module.
+
+  The tests for the quote, the 4,000 assignments and the `Bearer` value each fail without their fix.
+- **The scanner finds the same spans.** The conformance cases regenerated from the merged scanner are identical, so the version stays `context-ledger-secrets/2`.
+- **Speed.** P4d's 40,000-line test ran about 15% slower on the merged scanner and once failed its 3 s bound under load. W2's free-text pass now keeps each candidate's long-value flag apart instead of deleting a property from the candidate, and the same workload now times like `main`'s: 1.2 to 2.0 s for each, on a loaded machine.
+- **H18's size budget.** The merged `src/secrets.mjs` was 1,065 lines against the 792 H18 allows. The code moved unchanged:
+  - P4d's and P4e's copy search to `src/secret-copies.mjs` (334 lines);
+  - `redactSession` to `src/redact-session.mjs` (89 lines), which re-exports `findSecrets` and `scannerName`.
+
+  `src/secrets.mjs` is now 663 lines, and the imports run one way.
+- **H22's layout.** W2's tests `test_gateway.py`, `test_gateway_squad.py` and `test_secret_rules.py` moved to `runtime/tests/latent_team/`, with their size-list keys renamed.
+- **Not rerun, pending.** Evals 7 to 10 run the guarded squad on a tiny CPU model, and the torch checks run in WSL. Neither was rerun for this merge, since Ruslan asked for no model runs. The suites below run without torch.
+
+**Review W2-26 (2026-12-01, of the merge).** Codex hit its usage limit partway through. Before stopping, it confirmed that the moved copy search matches the original apart from `export` keywords, and that without the one-tail rule the 4,000-assignment session is refused. A fresh Claude reviewer on another model (Fable 5.2, read-only) then reviewed the whole merge. It found one medium, the cross-rule tail above, now fixed with its test, and three lows:
+- the scanner version should stay, once the medium is fixed;
+- the quote test checked the candidate only, so it now says so, and the two-values test guards behaviour rather than the merge;
+- importers on `main` of `redactSession` from `secrets.mjs` should be checked after the next merge. There were none.
+
+It found no import cycle and nothing else lost from either side.
+
+**Repeated findings (AGENTS.md section 4, step 5).** The medium is not a repeat: no earlier review in this log reported the copy search dropping a second rule's tail. It comes from combining two cards' changes, not from a rule broken before.
