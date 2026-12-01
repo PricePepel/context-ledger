@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { constants, lstat, open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { handoffMarkdown } from './handoff.mjs';
 import { setupAgents } from './install.mjs';
@@ -11,6 +10,8 @@ import {
 } from './sign.mjs';
 import { inlineText, terminalJson, terminalLabel, terminalLine } from './text.mjs';
 import { clientToken } from './token.mjs';
+import { openCurrentStore, readSmallFile } from './cli/common.mjs';
+import { receiveCommand, receiveFromCommand, shareCommand } from './cli/commands/share.mjs';
 
 const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--project <slug>] [query]\n' +
   '       npm run ledger -- import --provider claude|codex <file.jsonl>\n' +
@@ -33,7 +34,6 @@ const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--proj
   '       npm run ledger -- login\n' +
   '       npm run ledger -- import-t3 <copy-of-statev2.sqlite> [--thread <id>] [--list]\n' +
   '       npm run ledger -- install|uninstall [--agent claude|codex] [--dry-run]';
-const maxGraphPacketBytes = 8 * 1024 * 1024;
 
 // parseArgs errors quote the user's argument, so they are replaced by the usage text.
 function options(args, spec) {
@@ -171,33 +171,6 @@ function command(argv) {
     }
   }
   throw new Error(usage);
-}
-
-/** The bytes of a regular file of at most 8 MiB; `name` starts the error sentences. */
-async function readSmallFile(path, name) {
-  let file;
-  try {
-    file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error(`${name} must be a regular file.`);
-    if (stat.size > maxGraphPacketBytes) throw new Error(`${name} exceeds 8 MiB.`);
-
-    // Keep the limit if the file grows between stat and read.
-    const buffer = Buffer.allocUnsafe(maxGraphPacketBytes + 1);
-    let size = 0;
-    while (size < buffer.length) {
-      const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
-      if (bytesRead === 0) break;
-      size += bytesRead;
-    }
-    if (size > maxGraphPacketBytes) throw new Error(`${name} exceeds 8 MiB.`);
-    return buffer.subarray(0, size);
-  } catch (error) {
-    if (error.code) throw new Error(`Cannot read ${name.toLowerCase()} file.`);
-    throw error;
-  } finally {
-    await file?.close();
-  }
 }
 
 const readGraphPacket = packetPath => readSmallFile(packetPath, 'Graph packet');
@@ -410,40 +383,6 @@ async function verifyCommand(dir, fingerprint) {
   }
 }
 
-// Read one session straight from the ledger database, in this process (design ADR-2: one
-// core behind CLI, HTTP and MCP). Signing never asks whatever answers on PORT for the
-// content it signs.
-/**
- * Opens the ledger database read-only, only if it is already at this build's schema. It
- * never creates, migrates or writes the file, and the schema check and every read share
- * the one connection, so a file swapped in afterwards is never read instead (card P3c).
- */
-async function openCurrentStore(databasePath, upgradeHint) {
-  try {
-    await lstat(databasePath);
-  } catch (error) {
-    // Never create an empty database just to find no session in it.
-    if (error.code === 'ENOENT') throw new Error('No ledger database. Import a session first, or set CONTEXT_LEDGER_DB.');
-    throw new Error('Cannot open the ledger database.');
-  }
-  // Loaded only here: node:sqlite prints an experimental warning when it loads.
-  const { openStore } = await import('./store.mjs');
-  const { schemaVersion } = await import('./migrate.mjs');
-  try {
-    return openStore(databasePath, { readOnly: true });
-  } catch (error) {
-    if (error.code === 'LEDGER_SCHEMA' && error.version > schemaVersion) {
-      throw new Error(`This ledger database was written by a newer Context Ledger (schema ${error.version}). ` +
-        'Use that version or another CONTEXT_LEDGER_DB.');
-    }
-    if (error.code === 'LEDGER_SCHEMA') {
-      throw new Error('This ledger database has an older schema. Start Context Ledger once with npm start ' +
-        `to upgrade it, then ${upgradeHint} again.`);
-    }
-    throw new Error('Cannot open the ledger database.');
-  }
-}
-
 /** Card P3b review: the review chain, read on the one read-only connection that checks the schema. */
 async function readReviewChain(databasePath, trustedHead) {
   const store = await openCurrentStore(databasePath, 'verify');
@@ -520,112 +459,6 @@ async function reviewsVerifyCommand(trustedHead, bundleDir, fingerprint) {
   console.log(`Review chain verified: ${count}, with the trusted head at event ${result.trustedAt} (${since} added since).\nHead: ${result.head}`);
 }
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-/**
- * Card R1 (ADR-19): write a parcel for one stored graph: the packet, the lines it cites
- * after the secret scanner, and its artifacts. The ledger is read on one read-only
- * connection, and the file is new and for its owner only.
- */
-async function shareCommand(graphId, out, relay) {
-  // Card R2: the relay is asked first, so nothing is read for a relay that is not there.
-  let client;
-  let origin;
-  if (relay !== undefined) {
-    client = await import('./relay-client.mjs');
-    origin = client.relayOrigin(relay);
-    await client.checkRelay(origin);
-  }
-  const store = await openCurrentStore(ledgerDatabasePath(), 'share');
-  const { buildParcel } = await import('./parcel.mjs');
-  const { InputError } = await import('./errors.mjs');
-  let built;
-  let total;
-  try {
-    let graph;
-    let session;
-    try {
-      graph = store.getGraph(graphId);
-      session = graph && store.get(graph.packet.sessionId);
-    } catch {
-      throw new Error('Cannot read the ledger database.');
-    }
-    if (!graph || !session) throw new Error('Graph not found.');
-    total = session.messages.length;
-    try {
-      built = buildParcel(graph, session);
-    } catch (error) {
-      // The parcel's own messages are fixed sentences; anything else may carry content.
-      throw error instanceof InputError ? error : new Error('Cannot build a parcel for this graph.');
-    }
-  } finally {
-    store.close();
-  }
-  let secret;
-  if (origin === undefined) {
-    let file;
-    try {
-      // wx: never replace a file, and never write through a link someone left at the path.
-      file = await open(out, 'wx', 0o600);
-    } catch (error) {
-      if (error.code === 'EEXIST') throw new Error('The output file already exists. Choose a new file.');
-      if (error.code === 'ENOENT') throw new Error('The folder of the output file does not exist.');
-      throw new Error('Cannot create the output file.');
-    }
-    try {
-      await file.writeFile(built.text);
-      await file.sync();
-    } catch {
-      throw new Error('Cannot write the output file. Delete what was written and try again.');
-    } finally {
-      await file.close();
-    }
-  } else {
-    // Card R2 (ADR-20): sealed here with a key the relay never gets.
-    secret = client.newSecret();
-    await client.sendSealed(origin, secret, client.sealParcel(secret, built.text));
-  }
-  const lines = built.parcel.session.messages.length;
-  console.log(`${origin === undefined ? `Parcel written to ${terminalLabel(out)}` : `Parcel sent to the relay at ${terminalLabel(origin)}`}\nGraph: ${graphId}\n` +
-    `It carries the ${plural(lines, 'line')} the graph cites, of ${total} in the session.`);
-  if (built.redacted > 0) {
-    console.log(`${plural(built.redacted, 'possible secret')} in what it carries ${built.redacted === 1 ? 'was' : 'were'} replaced by [REDACTED] markers.`);
-  }
-  if (built.links > 0) {
-    console.log(`This graph links to ${plural(built.links, 'other graph')}. The receiving ledger needs ${built.links === 1 ? 'it' : 'them'} first.`);
-  }
-  if (origin === undefined) {
-    console.log('On the other machine, run: ledger receive <this file>');
-    return;
-  }
-  // The code is the last line, alone, so it can be copied whole.
-  console.log('Give this code to the other person over a channel you trust. Anyone who has it can read the parcel, so keep it secret.\n' +
-    'On the other machine, run: ledger receive --from <code>\n' + client.formatCode(origin, secret));
-  if (client.isLoopback(origin)) console.error('Note: the relay address is a loopback address, so only this machine can use this code.');
-}
-
-/** Card R1 (ADR-19): check a parcel file and store its graph and lines, all or nothing. */
-async function receiveCommand(filePath) {
-  const { parseParcel } = await import('./parcel.mjs');
-  await storeParcel(parseParcel(await readSmallFile(filePath, 'Parcel')));
-}
-
-/**
- * Card R2 (ADR-20): fetch the sealed parcel a code names, open it with the code's secret,
- * and store it as a parcel file is stored. The relay's copy is deleted only once the
- * parcel is stored, so a parcel this ledger refuses can be tried again.
- */
-async function receiveFromCommand(code) {
-  const client = await import('./relay-client.mjs');
-  const { origin, secret } = client.parseCode(code);
-  const sealed = await client.fetchSealed(origin, secret);
-  const { parseParcel } = await import('./parcel.mjs');
-  await storeParcel(parseParcel(client.openParcel(secret, sealed)));
-  console.log(await client.deleteSealed(origin, secret)
-    ? 'The relay says it deleted its sealed copy.'
-    : 'The relay did not confirm that it deleted its sealed copy. A Context Ledger relay deletes a copy after 24 hours; a relay that is not one may keep it.');
-}
-
 /** Card R2: run the relay until the process is stopped. */
 async function relayServeCommand(host, port) {
   const { createRelay, listeningNotice } = await import('./relay.mjs');
@@ -636,32 +469,6 @@ async function relayServeCommand(host, port) {
     server.listen(port, host, resolve);
   });
   console.log(listeningNotice(server.address()));
-}
-
-/** A checked parcel into the ledger database: all of it, or nothing. */
-async function storeParcel(parcel) {
-  const { GraphInputError } = await import('./graph.mjs');
-  const { openStore, InputError, ConflictError } = await import('./store.mjs');
-  let store;
-  try {
-    store = openStore(ledgerDatabasePath());
-  } catch (error) {
-    // A newer file is refused in words that name no path; any other error may name one.
-    throw new Error(error?.code === 'LEDGER_SCHEMA' ? error.message : 'Cannot open the ledger database.');
-  }
-  try {
-    const { graph, session, added } = store.receiveParcel(parcel);
-    const party = typeof graph.packet.party === 'string' ? ` of party ${terminalLabel(graph.packet.party)}` : '';
-    console.log(`Received graph ${graph.id}${party} into project ${terminalLabel(session.project)}.`);
-    console.log(session.excerpts === true
-      ? `Session ${session.id}: ${plural(added, 'line')} added; it holds ${plural(session.messageCount, 'excerpt line')} received from another machine.`
-      : `Session ${session.id} was already imported here, so no line was added.`);
-  } catch (error) {
-    // Store, parcel and graph messages are fixed sentences; anything else may carry content.
-    throw error instanceof InputError || error instanceof ConflictError || error instanceof GraphInputError ? error : new Error('The parcel was not stored.');
-  } finally {
-    try { store.close(); } catch { /* the result or error above is what matters */ }
-  }
 }
 
 async function signCommand(sessionId, signDir) {

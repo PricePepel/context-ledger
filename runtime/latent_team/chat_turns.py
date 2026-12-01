@@ -31,7 +31,7 @@ it. It is None when a past assistant turn does not extend the generation prompt 
 whose prompt opens a reasoning block that history does not show).
 
 Every template is derived and checked. When the derived strings equal the hard-coded ChatML
-strings every measured result used (Qwen2.5, SmolLM2: tests/test_chat_templates.py), those
+strings every measured result used (Qwen2.5, SmolLM2: tests/latent_team/test_chat_templates.py), those
 strings are returned, marked chatml. A template that only resembles ChatML (other
 separators, a reasoning opener) gets its own strings, or is refused.
 

@@ -1,7 +1,7 @@
 // Schema versions of ledger.sqlite, kept in PRAGMA user_version. A file written before
 // versions existed is version 0 and is upgraded in place when a store opens it.
 import { appendEvent } from './reviews.mjs';
-import { roomSyncSchema } from './room-sync.mjs';
+import { laterSteps } from './migrate-steps.mjs';
 
 export const schemaVersion = 9;
 
@@ -410,20 +410,8 @@ export function migrate(database, bootstrap = () => {}) {
       }
       database.exec('PRAGMA user_version = 7;');
     }
-    if (version < 8) {
-      // Card R1 (ADR-19): a session received in a parcel holds only the lines a shared
-      // graph cites. A side table, so sessions and its triggers stay as they are; the row
-      // goes with its session when that is deleted.
-      database.exec(`
-        CREATE TABLE IF NOT EXISTS session_excerpts (
-          session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-          received_at TEXT NOT NULL
-        ) STRICT;
-        PRAGMA user_version = 8;
-      `);
-    }
-    // Card R3 (ADR-24): a log of room choices, and what other machines sent, kept apart.
-    if (version < 9) database.exec(`${roomSyncSchema} PRAGMA user_version = 9;`);
+    // Version 8 and later live in src/migrate-steps.mjs (card H18 size budget).
+    laterSteps(database, version);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');
