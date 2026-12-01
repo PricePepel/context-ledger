@@ -61,6 +61,13 @@ Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review recor
   - The text-notes baseline at 8 tokens was weak (8 of 300). It needs a longer budget or a stricter note prompt before it can serve as a ceiling.
 - Machine note: a GPU run started from a session dies with that session. Start long runs inside WSL with `setsid nohup` so they survive, and have the script release the lock on exit.
 
+## Current checkpoint — H23 user docs apart from contributor docs, first half (2026-11-30)
+
+- `README.md` is a short user-first page (Install, guides, MCP setup, Negotiation room, privacy, contributing). Its other sections moved whole into `docs/user/{tutorials,how-to,reference,explanation}/`; `docs/README.md` maps every doc in a user half and a contributor half.
+- `docs/demo.md`, `docs/swarm-demo.md`, `docs/parcels.md` and `docs/feature-map.md` moved with `git mv`; each old path keeps a stub, so old links in the eval log and the handoff still resolve.
+- `node scripts/doc-links.mjs` checks every relative link and fragment, stub links from user pages, and the map; `--readme-from REF` checks that nothing taken out of the README was lost; `--self-test` runs its unit cases. It is not in CI yet.
+- Next: the three follow-ups in the H23 board row (contributing folder after H17, signed hand-off and integration guides after H19, CI after H18). When you add a doc, link it from `docs/README.md` or the check fails.
+
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 
 Branch `claude/h16-review-process`. AGENTS.md section 4 now asks for a `Clarifications:` list under each eval (up to five `Q: → A:` items, or none), a review in two parts (spec against the eval and recorded results, then code), reviewer prompts without chat history or "don't flag" hints, `Nit`/`Optional`/`FYI` items logged but not blocking, and evidence from commands run after the last change. The PR template gains Walkthrough and Evidence sections. `node scripts/check.mjs` rejects a new repeated `## ` heading in docs/evals.md; the 26 old repeats are in `scripts/evals-duplicate-headings.json`, which may only shrink.
