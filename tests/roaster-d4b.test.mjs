@@ -18,7 +18,9 @@ test('D4b item 1: a bracket after an earlier amount is that amount\'s', () => {
   expect(club, true, ['Bean Club: $5 (one-time signup fee), then $18 per month.', 'Bean Club: $5 [one-time fee], then $18 a month.',
     // Review rounds 3 and 4: an amount or a full stop inside the bracket.
     'Bean Club: $5 (fee of $2 plus a one-time signup fee), then $18 per month.',
-    'Bean Club: $5 (introductory fee. One-time signup only), then $18 per month.']);
+    'Bean Club: $5 (introductory fee. One-time signup only), then $18 per month.',
+    // Review round 10: a bracket with monthly wording is not the earlier amount's.
+    'Bean Club: $5 (deposit. Monthly membership price: ) $18.']);
   expect(club, false, ['Bean Club: $18 (one-time signup fee).', 'Bean Club: $5 (monthly), then $18 (one-time).',
     // Review round 3: words after the bracket are not the earlier amount's.
     'Bean Club: $5 (intro fee) one-time $18 per month.']);
@@ -44,9 +46,11 @@ test('D4b item 2: a dash after a closing time starts a note only when a note pla
     // Review round 8: the first range may end with "to" or "until".
     'Hours: 7am to 11am - 3pm - closing at 9pm', 'Hours: 7am until 11am - 3pm - closing at 9pm',
     // Review round 9: minutes in the first range's end.
-    'Hours: 7am-11:30am - 3pm - closing at 9pm', 'Hours: 7am to 11:30am - 3pm - closing at 9pm']);
+    'Hours: 7am-11:30am - 3pm - closing at 9pm', 'Hours: 7am to 11:30am - 3pm - closing at 9pm',
+    // Review round 10: a word between "to" and the first range's end.
+    'Hours: 7am to about 11am - 3pm - closing at 9pm.']);
   for (const hours of ['Hours: 5pm - 21.00', 'Hours: 7am-11am - 5pm - sundown', 'Hours: 7am to 11am - 5pm - closing at 9pm',
-    'Hours: 7am-11:30am - 5pm - closing at 9pm']) {
+    'Hours: 7am-11:30am - 5pm - closing at 9pm', 'Hours: 7am to about 11am - 5pm - closing at 9pm.']) {
     assert.equal(meets('Old closing time 17:00', `<p>${hours}</p>`), false, hours);
   }
   expect(closes, true, ['Hours: 7am to 3pm — last orders at 2:45']);
@@ -72,7 +76,9 @@ test('D4b item 3: after another day\'s closure, Tuesday with its own opening hou
     'Closed Monday, Tuesday 7am-3pm (not open to the public).',
     // Review round 9: any words after the hours keep the old reading.
     'Closed Monday, Tuesday 7 a.m. to 3 p.m. (closed for staff training).',
-    'Closed Monday, Tuesday 7am-3pm (staff training only; customers turned away).']);
+    'Closed Monday, Tuesday 7am-3pm (staff training only; customers turned away).',
+    // Review round 10: the next day must have hours too; a semicolon does not end the hours' clause.
+    'Closed Monday, Tuesday 7am-3pm, Wednesday all day for staff training.', 'Closed Monday, Tuesday 7am-3pm; both days for maintenance.']);
   expect(tuesday, false, ['Closed Monday, Tuesday 7 a.m. to 3 p.m.', 'Closed Monday, Tuesday 7am-3pm, Wednesday 8am-2pm.']);
 });
 
@@ -93,5 +99,7 @@ test('D4b item 4: "Tuesday, closed." is a closure when only day names come befor
     // Review round 7: an exception anywhere later in the clause.
     'Tuesday, closed ( except 8am to noon)', 'Tuesday, closed (reopens at noon)', 'Tuesday, closed (staff training) but open from noon',
     // Review round 9: "a.m." does not end the clause; an ellipsis or a time-only bracket qualifies "closed".
-    'Open from 8 a.m. Tuesday, closed.', 'Tuesday, closed... except from 8am to noon.', 'Tuesday, closed (8am-12pm only).']);
+    'Open from 8 a.m. Tuesday, closed.', 'Tuesday, closed... except from 8am to noon.', 'Tuesday, closed (8am-12pm only).',
+    // Review round 10: "am." does not end the clause; a reopening note limits the closure.
+    'Open Wednesday at 8 am. and Tuesday, closed.', 'Tuesday, closed (service resumes at noon).']);
 });
