@@ -10003,6 +10003,195 @@ This card does not touch security, export or signing, so no human review is requ
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
 
+## C17 — Train the latent team on split facts (defined 2026-11-29, before the code and any run)
+
+Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no better than the Solver alone, and on Phi-3.5-mini the thoughts were no better than random vectors (C12 to C14). The likely reason is that nothing ever trained the model to put facts into its thoughts, or to read them back. This cycle trains the hand-off on a task where the Solver never sees a fact, only what the thinking agents leave in the shared memory. It asks whether trained thoughts then let the Solver answer better than random thoughts do.
+
+### Task (synthetic only)
+
+`runtime/latent_team/split_facts.py` makes the questions from a seed. No GSM8K text, no transcripts. Each question has three fact sentences and one ask, and the answer needs all three facts:
+
+| Family | Facts (one per thinking agent) | Ask | Answer |
+|---|---|---|---|
+| sum | `Ann has 14 shells.` `Ben has 27 shells.` `Cal has 9 shells.` | How many shells do Ann, Ben and Cal have together? | 14 + 27 + 9 |
+| price | `A pen costs $6.` `A cap costs $13.` `Dee buys 4 pens and one cap.` | How many dollars does Dee pay? | 4 × 6 + 13 |
+| chain | `Eve has 40 cards.` `Fay has 12 fewer cards than Eve.` `Gus has 7 more cards than Fay.` | How many cards does Gus have? | 40 − 12 + 7 |
+
+- The numbers are drawn at random for each question: 2 to 60 in sum; prices 2 to 30 and a count of 2 to 9 in price; a start of 20 to 60, a decrease of 2 to 30 (at most two below the start) and an increase of 2 to 30 in chain. So no question can be memorised. Answers do repeat across questions: 250 of seed 1's 300 answers are also an answer in seed 0's set (188 when each is matched once), and no question occurs in both.
+- **Held out:** the training questions and the test questions use disjoint lists of names and objects, and different seeds. The test set is 300 questions, 100 per family. A dev set of 150 questions comes from the training lists with a third seed. It is used only to check that training runs, never to pick a result on the test set.
+- **Who sees what:** fact k goes to thinking agent k, with the ask (C15's `deal`). The Solver sees only the ask. The team is **sealed** (C15's `team.chain(sealed=True)`): every agent's prompt is hidden from the later agents and from the Solver. So the facts can reach the Solver only through what each agent leaves visible: its latent steps and its turn-closing tokens. The keys and values of both were computed while the agent read its fact (see the review record; the design missed the closing tokens).
+
+### Setup
+
+- Model: Qwen2.5-3B-Instruct, bf16, as in C15. Three thinking agents (Planner, Critic, Refiner) and the Solver, with C15's prompts.
+- m = 8 latent steps per thinking agent, in training and in the eval. Greedy decoding, at most 256 new tokens.
+- **What trains** (the base weights stay frozen):
+  - the thought adapter of C13 (`adapter.py`), rank 64, which changes the soft thoughts the thinking agents feed back;
+  - a LoRA of rank 16 on the attention projections, switched on **only while the Solver reads and answers** (a "reader LoRA"). The thinking agents run on the frozen model. So on the writing side only the thought vectors change, and the random control below is written by exactly the same frozen weights.
+- Training target: the worked answer, for example `14 + 27 + 9 = 50.` then `The answer is 50.` and the chat template's close. Cross-entropy on the target tokens only (`team.target_loss`), with gradients flowing back through the Solver's reading of the latent memory into every latent step and into the adapter.
+- 3,000 training questions, one epoch, batch 4, one batch per optimizer step (750 steps), AdamW at 2e-4. These are fixed before the test set is run; the dev set may be used to check that the loss falls.
+- Changed before any test-set run, after a 200-question probe on the dev set: the plan said 6,000 questions and at most 64 new tokens. Training measured 2.4 s per question at a 14.6 GiB peak, so 6,000 would take about 4 hours per run, and there are two runs; 3,000 with one batch per step gives the same 750 optimizer steps as 6,000 at the code's defaults then (batch 4, two batches per step). At 64 tokens the base model was cut off before it answered on all 30 probe questions (single_full scored 0 of 30), so every system now gets 256.
+
+### Systems, all on the same 300 test questions
+
+| System | Weights | What reaches the Solver |
+|---|---|---|
+| single_full | base | the whole question (the ceiling) |
+| alone | base | the ask only (the floor) |
+| text_notes@3 | base | each thinking agent writes a note of at most 8 tokens from its fact; the Solver reads the ask and the three notes. A text hand-off with the same budget, 8 positions per agent |
+| latent_sealed | base | untrained soft thoughts (C15's system) |
+| random_sealed | base | random thoughts at the soft norm |
+| **trained_latent** | adapter + reader LoRA | trained soft thoughts |
+| **trained_random** | the same adapter + reader LoRA | random thoughts at the soft norm. The same reader, with noise for thoughts. The noise's norm still comes from the agent's own state, which has read the fact (review round 2) |
+| random_reader | a reader LoRA trained the same way but on random thoughts | random thoughts. Tells "the reader learned to read the facts out of any latent step's keys and values" apart from "the thought vectors carry them" |
+
+### What counts
+
+- **Primary test (the gate):** trained_latent against trained_random, exact McNemar on the same questions. C17 **passes** if trained_latent is right on at least 10 points more of the questions and p < 0.001.
+- Secondary, reported and not gated: trained_latent against random_reader, text_notes@3, latent_sealed and alone; each family on its own; and accuracy on the 150 dev questions.
+- A negative result is recorded as one.
+- **Not for shipping as is.** The watchdog (W1) treats a loaded thought adapter as opaque mode, for research only, and its configuration check flags one (`faults.py`). A team trained this way would fail W1's legibility and configuration checks, so shipping it would need a design decision from Ruslan. Production teams use untrained soft thoughts.
+
+Predictions, written before the run:
+- The untrained sealed systems stay at the floor, as in C15.
+- text_notes@3 is close to the ceiling, because 8 tokens hold one short fact.
+- The gate is the open question. If it passes, the reader may still learn to read facts from random_reader's keys and values, so random_reader may also rise above the floor.
+
+Clarifications (added 2026-11-30 under the AGENTS.md rule that came in with H16. The owner was away, so these are the recommended answers the design took):
+- Q: Which model? → A: Qwen2.5-3B-Instruct, as in C15, so the floor and ceiling compare with C15's split-fact results.
+- Q: Adapter only, or a LoRA too? → A: both, with the LoRA on only while the Solver reads, so the writing side changes only through the thought vectors (the card names either).
+- Q: Does a GSM8K transfer test belong here? → A: no. Synthetic only, as the card says; GSM8K split facts stay C15's.
+
+### Acceptance for the code
+
+- Standard-library unit tests (no torch): the generator is reproducible by seed; every question has three facts, one ask and the right integer answer; train and test name and object lists are disjoint; the hands follow `deal`.
+- Tiny-model tests (skip without torch):
+  - the reader LoRA is off during the thinking agents' turns and on during the Solver's, and switching it off gives the base model exactly;
+  - the training loss runs through the sealed split chain and its gradient reaches the adapter and the LoRA factors but no base weight;
+  - a short training run lowers the loss and saves a checkpoint that loads back with the same scope;
+  - the default three-agent path and `latent_loss` with its default arguments are unchanged;
+  - text_notes passes each agent's note to the Solver and caps each note at its budget;
+  - the eval runner writes every system and the McNemar comparisons.
+- The full runtime suite still passes.
+
+### Run 1 results (2026-11-29, reader LoRA, test seed 0): the gate fails
+
+The raw reports and checkpoints stay outside the repository (`~/c17/run1` in WSL). Every system answered the same 300 test questions in the same order (`combine` checks this). Qwen2.5-3B-Instruct, bf16, RTX 4090 Laptop, under the shared GPU lock.
+
+| System | Accuracy | sum / price / chain | Mean tokens | s / question |
+|---|---|---|---|---|
+| single_full (ceiling) | 1.000 | 1.00 / 1.00 / 1.00 | 166.7 | 2.07 |
+| alone (floor) | 0.000 | 0 / 0 / 0 | 64.8 | 1.15 |
+| text_notes@3 (8 tokens per note) | 0.027 | 0 / 0.08 / 0 | 182.9 | 2.42 |
+| base_latent (latent_sealed, untrained) | 0.000 | 0 / 0 / 0 | 103.5 | 2.31 |
+| base_random (random_sealed, untrained) | 0.000 | 0 / 0 / 0 | 129.6 | 2.61 |
+| **trained_latent** | **0.007** | 0 / 0 / 0.02 | 21.9 | 0.55 |
+| **trained_random** | **0.007** | 0 / 0 / 0.02 | 32.3 | 1.40 |
+| rreader_random (random_reader) | 0.013 | 0 / 0.02 / 0.02 | 21.6 | 0.57 |
+
+| Test | Only first right / only second right | Exact p | Verdict |
+|---|---|---|---|
+| **Gate:** trained_latent vs trained_random | 2 / 2 | 1.00 | **fails** (difference 0.0 points) |
+| trained_latent vs random_reader | 2 / 4 | 0.69 | |
+| trained_latent vs text_notes | 2 / 8 | 0.11 | |
+| trained_latent vs alone | 2 / 0 | 0.50 | |
+| trained_latent vs latent_sealed (base_latent) | 2 / 0 | 0.50 | |
+| base_latent vs base_random | 0 / 0 | 1.00 | |
+
+Training (750 optimizer steps each):
+
+| Run | Trainable | Loss, first 20 batches to last 20 | Dev accuracy (60) | Time | Peak GiB |
+|---|---|---|---|---|---|
+| soft: adapter + reader LoRA | 262,144 + 7,372,800 | 3.57 to 0.474 | 0.000 | 66 min | 14.58 |
+| random: reader LoRA only | 7,372,800 | 1.79 to 0.460 | 0.033 | 32 min | 7.67 |
+
+Reading:
+- **The run detected no advantage for trained thoughts over random thoughts read by the same reader.** The trained team, with its thoughts or with random ones, answers 2 of 300, no better than the Solver with the ask alone (0 of 300). The trained Solver learned the answer's form. In the raw answers (read outside the repository) all 300 have the trained form `a + b + c = s.` then `The answer is s.`, in the family the ask names, at 21.9 tokens on average. Their numbers look made up. 65 of the 900 operands are one of the question's fact numbers, against 75 of 831 operands with random thoughts.
+- **No benefit from the adapter was seen.** The loss, logged every 25 steps, stayed between 0.45 and 0.57 from step 150 to step 750 in both runs (apart from one 0.86 at step 575 in the soft run). The reader trained on random thoughts scored as well as the one trained with the adapter. This does not show that the thoughts hold no trace of a number. The gate scores whole answers, so a Solver that recovered some facts, or recovered all three and then added wrongly, would also score zero. The operand counts above have no chance baseline either; they only compare the two arms.
+- **The text hand-off was weak too** (8 of 300), so it is not a ceiling for the latent team. At 8 tokens, 547 of the 900 notes held no number at all. Many began "The team needs the…" or "The given fact…" and was cut off. A longer budget or a stricter note prompt would be a fairer text baseline. It was not run.
+- Scope: one model, one training size, m = 8, a reader LoRA of rank 16 on the attention projections.
+
+### Run 2 plan (written 2026-11-29 after run 1's negative result, before run 2)
+
+Run 1 failed the gate (results above). Both of its training runs levelled off at about the same loss, 0.45 to 0.57 from step 150, with the thinking agents frozen. So the second attempt lets the thinking agents learn to write:
+
+- **The LoRA is on in every turn** (`train --lora-scope all`): the thinking agents write with it and the Solver reads with it. The adapter still trains with soft thoughts. The random control trains the same LoRA, everywhere, on random thoughts.
+- Learning rate 5e-4 (run 1: 2e-4). Everything else as in run 1: 3,000 questions, batch 4, 750 steps, m = 8, 256 new tokens.
+- **A fresh test set:** seed 1 (run 1 used seed 0), so nothing about run 2's design was chosen on its test questions. Base systems on it: single_full and alone. text_notes and the untrained latent systems are not rerun; run 1 measured them.
+- **The gate is unchanged:** trained_latent against trained_random from one eval run, at least 10 points and p < 0.001.
+- What run 2 can and cannot show: with the LoRA in the writers, the keys and values of any latent step (random ones too) can learn to carry the facts. If that happens, trained_random and random_reader rise above alone, and the gate then measures what changing the thought mode adds, not by which route the facts arrive.
+- Known channel in both runs (Codex review, high): each thinking agent's turn-closing tokens stay visible to the Solver, and they were computed while the agent read its fact. Every arm has it, but its states depend on each arm's thoughts. So a pass would show an effect of the thought mode, not that the latent steps themselves carry the facts. "Beats alone" would not show it either.
+
+### Run 2 outcome (2026-11-30): stopped by Ruslan, no result
+
+- Stage 1 finished on 2026-11-29 on test seed 1: single_full 298 of 300 (0.993), alone 0 of 300.
+- The training stage started twice and finished neither time:
+  - The first start (2026-11-29 18:00) died with the session that launched it, and left this card's lock in place until 2026-11-30 09:08.
+  - It restarted at 09:08, detached. Ruslan asked to stop all training, and the coordinating session stopped it (SIGTERM to the run's process group). The script released the lock and its queue file itself.
+- No checkpoint was written. No trained system ran on seed 1. **Run 2 has no result**: it neither passes nor fails the gate, and nothing in it bears on whether trained thoughts carry facts.
+- Restart only on Ruslan's word, as planned above: `train --mode soft --lora-scope all --lr 5e-4` and `train --mode random --lora-scope all --lr 5e-4`, each into a new folder, then `eval --seed 1 --checkpoint <soft folder> --systems latent,random --out trained.json` and `eval --seed 1 --checkpoint <random folder> --tag rreader --systems random --out rreader.json`, and `combine` with stage 1's report. Stage 1's report is `~/c17/run2/base.json` in WSL.
+
+### C17 outcome
+
+- **The card's gate failed in the one run that finished** (run 1: 2 of 300 against 2 of 300, p = 1). On this task, a thought adapter with a reader LoRA gave trained thoughts no measurable advantage over random ones. Whether any fact got through in part is not measured.
+- Run 2's question was whether thinking agents that also learn to write could do it. It was stopped before a result, so that stays open.
+- **C16 is not unblocked.** Its choice remains between one agent and a vote of N samples.
+
+### Code review (Codex, read-only)
+
+**Round 1** (commit 96c49e5, before run 1's results were read). No leak was found in the trained_latent against trained_random comparison: one checkpoint, one eval run, the same questions and prompts. The reader LoRA is off for the whole of every thinking turn, closing tokens included. The train and test vocabularies share no word, and the default three-agent path and `latent_loss` are unchanged. Findings:
+
+1. *(high, recorded, not changed)* The turn-closing tokens of each thinking agent are a channel besides the latent steps. They were computed while the agent read its fact, they stay visible to the Solver, and their positions reveal the prompt's length. Every arm has the channel, but its states depend on each arm's thoughts (round 2). Round 2 also found that the design and the handoff said the facts could reach the Solver only through the latent steps. Both now name the closing tokens too. Hiding the closing tokens would change `team.chain`, which W1's watchdog also uses, so it is left for whoever reruns this with a result to explain.
+2. *(medium, recorded, not changed)* The random arm takes its norm from its own trajectory's soft thought, as in C13 and C15. After the first step the two arms' norms can differ. The norm is kept as it was so that C17 compares with those cycles. A positive result would need a fixed-norm control.
+3. *(medium, fixed)* `combine` could compute the gate from two reports (different checkpoints or step counts) or from a training split. It now refuses reports whose model, split, count, seed, steps or token budget differ. It takes the gate's two arms from one eval run, and it marks whether the gate is on the held-out protocol (`heldOut`). Tests: `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`, `test_combine_reports_the_gate_families_and_comparisons`.
+4. *(medium, fixed)* A non-finite last batch skipped the only flush of the window, and a finite loss with a non-finite gradient reached AdamW. The window is now flushed after the loop, and an update whose gradient norm is not finite is skipped and counted. Tests: `test_the_last_window_is_applied_when_its_last_batch_is_skipped`, `test_an_update_with_a_non_finite_gradient_is_skipped`.
+5. *(medium, fixed)* Training into a used folder could leave one run's adapter beside another run's LoRA. `train` now refuses a folder that is not empty, and `eval` loads only checkpoints that `split_facts train` wrote. Tests: `test_a_used_output_folder_is_refused`, `test_eval_refuses_a_lora_that_split_facts_did_not_train`.
+6. *(low, fixed)* The dev eval used 60 questions and 64 tokens. It now uses 150 questions and 256 tokens, as the eval says. Run 1's dev figures are from the old setting and are labelled so.
+7. *(low, fixed)* Random draws depended on the `--tag` label. They are now seeded by the system's kind. Test: `test_each_kind_runs_its_own_thought_mode_and_random_draws_do_not_depend_on_the_tag`.
+8. *(low, fixed)* Some tests would survive the regressions they guard. New tests check that the split loss is the sealed team with the ask only, and that each eval kind runs its own thought mode. The flush and the gradient check have their own tests (item 4).
+
+Not a repeat of an earlier entry: none of these is the same rule or API misuse as a finding recorded for C13 to C15.
+
+**Round 2** (commit 681f56e). It checked the spec and the code. The run 1 arithmetic reproduced: the counts out of 300, the five p-values, the gate's 0-point difference, and run 2's 298 of 300. Findings, all fixed in the next commit:
+
+1. *(high)* The design and the handoff said the facts could reach the Solver only through the latent steps, but the turn-closing tokens (round 1, item 1) are a route too. Their states depend on each arm's thoughts, so the gate measures an effect of the thought mode, not the route. The design, the run 2 plan and the handoff now say so. The code is unchanged (see round 1).
+2. *(medium)* Calling the random arm's thoughts "carrying nothing" overstated it: their norm comes from the agent's own state, which has read the fact. The systems table says so now.
+3. *(medium)* Some run 1 readings went past the recorded figures. "The adapter added nothing" and "flattened" are now the logged loss range. "Makes up the numbers" and the notes' wording are now counts from the raw answers: 65 of 900 operands against 75 of 831, and 547 of 900 notes with no number.
+4. *(medium, code)* `combine` took the gate's arms on their names alone, and `heldOut` checked only the split and the declared count. The gate now needs the eval run to have loaded a checkpoint that `split_facts train` wrote, and it reports that checkpoint's run id and scope. `heldOut` needs the test split, 300 answered questions, m = 8 and 256 tokens. `eval` with a checkpoint now refuses the base systems, which would otherwise keep their base names on trained weights. Tests: `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`, `test_held_out_means_the_whole_protocol`, `test_a_checkpoint_runs_only_the_latent_systems`.
+5. *(medium, code)* Two runs started at once into one empty folder could still mix their parts, and a soft checkpoint missing its adapter loaded as LoRA-only. `train` now claims its folder with an exclusively created file and writes a run id into every part. `eval` refuses a LoRA and an adapter from different runs, and a soft run without its adapter. Tests: `test_two_runs_cannot_claim_one_folder`, `test_a_mixed_or_partial_checkpoint_is_refused`.
+6. *(low, code)* The log could repeat a step number or show step 0 after a skipped update, and it left out the last partial window. A run with no applied update still saved a checkpoint. Log lines now follow applied updates only, the last one included, and a run with none raises before saving. Tests: `test_the_log_has_each_applied_step_once_and_the_last_one`, `test_a_run_with_no_applied_update_saves_nothing`.
+7. *(low, code)* The eval's progress line printed `--tag` raw (AGENTS.md section 6). It is now JSON with ASCII escapes. Test: `test_printed_lines_escape_what_a_tag_contains`.
+8. *(low, tests)* The gate test did not try each condition on its own. The protocol test did not try another split. The tag test compared decoded text, not the seed. The split-loss test did not check `hide` on the Solver's forward. Each now does: the gate test, `test_held_out_means_the_whole_protocol`, the tag test (it compares `torch.manual_seed` arguments), and `test_the_sealed_loss_hides_the_prompts_from_the_solver_forward`.
+9. *(low, docs)* The value ranges were incomplete and the answers do repeat across sets. The `latent_sealed` comparison was missing from the run 1 table. The 750-step equivalence did not name the original batch, and the run 2 restart line gave `eval` training flags. All four are corrected above.
+
+Repeat check: item 7 breaks the section 6 rule on terminal output. No earlier C-cycle entry reports it for the Python runtime. `scripts/check.mjs` reads JavaScript sinks only, and a Python print of a user value cannot be told from a safe one by pattern, so no check rule is added.
+
+**Round 3** (commit 8d1cae6, after main was merged in). The figures reproduced again, including the answer overlap across the two test seeds. Findings, all fixed in the next commit:
+
+1. *(medium, docs)* The reading still said the Solver "could not recover all three facts" and that training "did not make the hand-off carry facts". The gate scores whole answers. The reading and the outcome now say the run detected no advantage over random thoughts, and they note that partial recovery is not measured and that the operand counts have no chance baseline.
+2. *(medium, code)* A checkpoint trained on random thoughts could run as `trained_latent`, and `combine` accepted a report with no run id. `eval` now refuses the latent system on a checkpoint not trained with soft thoughts. Every eval run records the checkpoint's provenance: run id, scope, mode, whether an adapter loaded. The gate needs a soft run with its adapter and a run id, or the legacy mark below. Tests: `test_a_random_reader_checkpoint_cannot_run_the_trained_latent_system`, `test_combine_refuses_a_gate_from_two_runs_or_two_protocols`.
+3. *(medium, code)* Round 2's run id check refused run 1's own checkpoints, which were written before run ids. A checkpoint with no run id in either part now loads, marked `legacy`. One with a run id in one part only is refused. Run 1's two checkpoints load as legacy (checked outside the repository). Test: `test_a_run_1_checkpoint_without_run_ids_loads_as_legacy`.
+4. *(low, docs)* The module description still said facts reach the Solver only through the latent steps, and the cycle's opening framed the thoughts as the only route. Both now name the closing tokens and the state-derived norm of random thoughts.
+5. *(low, docs)* The run 2 restart line lacked `--systems` and `--out`. It now gives both eval commands and the `combine`.
+6. *(low, code)* The last applied update could be missing from the log when the batches after it were skipped. It is logged now. Test: `test_the_last_applied_update_is_logged_when_later_batches_are_skipped`.
+7. *(low, code)* An error could print the output path raw (section 6). The message no longer includes it.
+8. *(low, tests)* The held-out test did not try a report that declares 300 questions but answers 299. It does now.
+
+Repeat check: item 7 repeats round 2's item 7 (the section 6 terminal rule, in this module). The fix removes the path from the message. As round 2 says, no `scripts/check.mjs` pattern can tell a Python message carrying user text from a safe one. The module's printed lines all go through `json.dumps` now. Round 4 found that this sentence was wrong: two `combine` errors still print a system key, which carries `--tag` (round 4, item 1).
+
+**Round 4, the last** (commit 6727558, after main's board edits were merged in). Codex hit its usage limit three times on this round, and the local Claude CLI was too old for another model. So this round was a read-only subagent on Claude Fable 5.2, a different model from the one that wrote the code (Opus 5.5). It was given the eval, the diff and AGENTS.md, not the chat history.
+
+It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and `check.mjs` (393 files, no findings). It recomputed every figure with the module's own code: the accuracies, the family splits, the six p-values, the trainable sizes, 750 steps and the seed overlap. All match. It found no duplicate question within a set and no dev question among the training ones. Every round 3 finding is fixed; it confirmed by reverting items 2, 3 and 6 that their tests then fail.
+
+**No high or medium finding.** As AGENTS.md section 4 says, the four low findings go to Backlog card C17b without a new round:
+
+1. *(low, a repeat of round 2's and round 3's item 7)* Two `combine` errors interpolate a system key read back from a report, and the key carries `--tag` raw. A tag with an escape sequence or a bidi character reaches the terminal unescaped. Under the repeat rule, the fix should be a single helper that every message with a variable goes through, plus a test. The sentence in round 3's repeat check that said otherwise is corrected above.
+2. *(low, tests)* Since round 3 refuses a random checkpoint for the latent system, the mixed-checkpoint test no longer guards the run-id comparison. Two soft runs' parts would still be refused, but no test shows it.
+3. *(low, code)* Only the gate checks provenance. `--tag base` or `--tag rreader` on the wrong checkpoint gives secondary systems misleading names.
+4. *(low, reproducibility)* `combine` needs a `provenance` field that run 1's retained reports, written before round 2, do not have. So run 1's table cannot be rebuilt by `combine` from those reports without rerunning its eval on the GPU from the legacy checkpoints. The figures above came from run 1's own `combine` at the time.
+
+It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
+
 ## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
 
 `docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
@@ -10057,6 +10246,12 @@ Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2
 - Nit: the 8 MiB "exceeds" paths have no new test. Unchanged moved code, covered as before.
 - FYI: the moved comment "Read one session straight from the ledger database…" reads a little oddly above `openCurrentStore`.
 - Repeated findings: none.
+
+#### CI fix after round 1 (2026-12-01)
+
+CI failed one existing test on all three systems: `P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper` (`tests/readonly-store.test.mjs`). It reads the source of `src/cli.mjs` to check how the CLI opens the ledger, and `openCurrentStore` now lives in `src/cli/common.mjs`. So the eval's "every existing test keeps working without edits" did not hold for this source-reading test.
+
+The test now reads `src/cli.mjs` together with every module under `src/cli/`. What it asserts is unchanged: one read-only open in `openCurrentStore`, which signing and verifying use, and no `new DatabaseSync(` anywhere. It also covers H20c's `src/cli/commands/` and later CLI splits. The local suite run that was going at the time had not yet reached this test, because Windows ran out of processes when four suites ran at once; the runs are now one at a time.
 
 ## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
 

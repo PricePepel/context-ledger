@@ -2,7 +2,7 @@
 // creates, migrates or writes the ledger. Synthetic transcripts and names only.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,7 +109,11 @@ test('P3c: signing a current ledger still makes a bundle that verifies with its 
 });
 
 test('P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper', () => {
-  const source = readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
+  // Card H20b: the CLI is cli.mjs and the modules split out of it under src/cli/.
+  const cliFolder = new URL('../src/cli/', import.meta.url);
+  const source = [new URL('../src/cli.mjs', import.meta.url),
+    ...readdirSync(cliFolder, { recursive: true }).filter(name => name.endsWith('.mjs')).sort().map(name => new URL(name.split('\\').join('/'), cliFolder))]
+    .map(file => readFileSync(file, 'utf8')).join('\n');
   // The body of a top-level function: from its header to the next line that closes one,
   // in a checkout with either kind of line ending (card R1: receive opens the store to write).
   const body = name => {
