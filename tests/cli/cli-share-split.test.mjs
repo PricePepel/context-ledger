@@ -7,9 +7,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import * as share from '../src/cli/commands/share.mjs';
+import * as share from '../../src/cli/commands/share.mjs';
 
-const shareUrl = new URL('../src/cli/commands/share.mjs', import.meta.url);
+const shareUrl = new URL('../../src/cli/commands/share.mjs', import.meta.url);
 
 test('H20c: share.mjs exports the three parcel commands', () => {
   assert.deepEqual(Object.keys(share).sort(), ['receiveCommand', 'receiveFromCommand', 'shareCommand']);
@@ -27,7 +27,7 @@ test('H20c: the relay client, parcel, graph and store modules stay lazy imports'
 });
 
 test('H20c: the relay listener is still in cli.mjs, where the loopback check allows it', () => {
-  const cli = readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
+  const cli = readFileSync(new URL('../../src/cli.mjs', import.meta.url), 'utf8');
   assert.match(cli, /server\.listen\(port, host, resolve\)/u);
 });
 
