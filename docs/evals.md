@@ -8964,3 +8964,7 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 - `npx playwright test`: 74 passed, 1 skipped.
 - Runtime Python checks: R3 changes no file under `runtime/`; CI runs them.
 - Not run between two real machines: the two ledgers in the tests are two files on one machine, and the relay test uses a loopback relay.
+
+### R3 human review and merge (2026-12-01)
+
+Ruslan approved the change, including ADR-24's restore design (a restored machine runs `room renew-origin`, the other runs `room forget`; no in-place replace), with the words "approve everything that's green", relayed by the coordinating session. PR #131 was merged as f5affbd, with all 16 CI checks passing on a3506fd. Card R3b holds the non-blocking findings.
