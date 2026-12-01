@@ -14,6 +14,19 @@ Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports 
 
 Next owner (H19, H20): when you move a listed file, rename its key in `scripts/file-size-baseline.json` in the same commit (for `run.py` or `report.py`, whose names two listed files share, also rename it in `tests/fixtures/file-size-pinned.json`); new files from a split must be 400 lines or fewer. When a listed file drops to 400 or fewer, remove its entry. H19 marks the slow test files.
 
+## Current checkpoint — H20 first wave and H24 (2026-11-30)
+
+Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
+
+- **H24** (`claude/h24-adr-numbers`): L5 mapper training becomes ADR-22 and H15 Windows token write becomes ADR-10b. The earlier decisions keep ADR-19 (R1 parcels) and ADR-10a (P1f). ADR-21 is left for P1g. A test fails on a repeated ADR number.
+- **H20a** (`claude/h20a-store-transcript`): the transcript parser moves from `src/store.mjs` to `src/store/transcript.mjs`.
+- **H20b** (`claude/h20b-cli-common`): the CLI helpers move to `src/cli/common.mjs`.
+- **H20c** (`claude/h20c-cli-share`, stacked on H20b): the parcel commands move to `src/cli/commands/share.mjs`.
+
+Each move is pure: no logic changes, the old file imports the moved code and re-exports any public name by name, and the test counts match before and after. Card H21 (SpaceX session) removes the re-exports later.
+
+Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
+
 ## Current checkpoint: K2 project graph in the ledger (2026-11-30)
 
 PR #136, branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.

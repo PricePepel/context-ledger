@@ -10258,6 +10258,68 @@ It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and 
 
 It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
 
+## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+
+`docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
+
+What is tested, with no transcript data:
+
+1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
+2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
+3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass, with one more passing test than before.
+
+Clarifications:
+- Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
+- Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
+
+The plan for the first wave of card H20, recorded here and in the H20a PR description: measured on `main` at dfd20e4, the longest files in `src/` are `store.mjs` (954 lines), `cli.mjs` (860), `secrets.mjs` (792), `latent.mjs` (752), `sign.mjs` (710), `token.mjs` (566), `install.mjs` (564) and `server.mjs` (468). `secrets.mjs` and `latent.mjs` are edited by the open W2 and W3 branches, and `sign.mjs`, `token.mjs` and `secrets.mjs` belong under `security/`, which needs Ruslan's review, so they wait. `server.mjs` routes read module-level state (the store, the token, the swarm), so splitting them needs a refactor PR first. The first wave is three pure moves: H20a (this one), H20b (CLI helpers) and H20c (CLI parcel commands).
+
+H20a moves the JSONL transcript parser out of `src/store.mjs` into `src/store/transcript.mjs`: the Codex context filter, agent messages, `messageAt`, line keys, the size limits, `transcriptParser`, `parseTranscript`, `parseTranscriptFile` and `titleFor`. The code moves without edits. `store.mjs` imports what it uses and re-exports `maxMessageBytes` and `maxLineBytes` by name (no `export *`), so every existing import keeps working.
+
+What is tested, with the existing synthetic fixtures:
+
+1. The same `node --test tests/*.test.mjs` result before and after: the same numbers of tests, passes, skips and failures.
+2. `npm run -s test:graph` and `node scripts/check.mjs` pass. `src/` has no raw control or format characters (the check's rule).
+3. The moved code is byte-for-byte the code removed from `store.mjs`, apart from the import lines: a script compares the removed lines with the new file's body.
+4. Every name `store.mjs` exported before is still exported, with the same value: a test imports the module and compares its export names with the list taken on `main`.
+5. `src/store/transcript.mjs` is under H18's 400-line budget and imports nothing from `store.mjs`, so there is no import cycle.
+
+Clarifications:
+- Q: H20 depends on H18, which has not merged. Wait? → A: No (recommended): the new files stay under 400 lines and nothing goes in `src/lib/`, so H18's guards pass whichever merges first. The coordinator assigned this work in parallel.
+- Q: Keep the name `isProvider` and `isProjectSlug` in the store? → A: Yes. They check request input for the server and the MCP tools, not transcript lines, so they stay where their callers import them.
+
+
+### Review of H20a (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on e354747: no defects.**
+  - The reviewer cut the four ranges from `store.mjs` at dfd20e4 and diffed them against the new file. The only differences were the new import lines, the `export` keyword on three functions, and blank lines at the seams.
+  - It found the export list of `store.mjs` unchanged against dfd20e4, no moved name still referenced in `store.mjs`, no import cycle, and 293 lines, under the budget.
+  - Nit: the cut leaves runs of two blank lines in `store.mjs` where blocks left. Kept, so the PR stays a pure move; a later refactor can tidy them.
+  - Nit: the header says "without changes" although imports and `export` keywords were added. Kept: the eval says what was added.
+  - FYI: the Windows worktree copy has mixed line endings. The index and commit are LF, so CI sees LF.
+- Repeated findings: none.
+
+## H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
+
+Moves `readSmallFile` (with its 8 MiB limit), `openCurrentStore` and `plural` from `src/cli.mjs` into `src/cli/common.mjs`, without edits apart from the relative paths of the lazy imports (`./store.mjs` becomes `../store.mjs`). `cli.mjs` imports them. They are internal to the CLI, so no re-export is needed. This lets later command modules import the helpers without importing `cli.mjs`, which runs the CLI when loaded.
+
+What is tested: the same `node --test` counts before and after; `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; `store.mjs` and `migrate.mjs` are still imported lazily inside `openCurrentStore`, so `node:sqlite` loads only when a command opens the store (a new test imports `src/cli/common.mjs` in a child process and checks that `node:sqlite` is not among the loaded built-in modules); `src/cli/common.mjs` does not import `cli.mjs`.
+
+Clarifications: none.
+
+## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand`, `relayServeCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the four commands and calls them as before.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `relay.mjs` and `store.mjs` stay lazy.
+
+Clarifications: none.
+
 ## H18 — Structure guards before any move (defined 2026-11-30)
 
 Order, stated plainly: the line counts on main and the open branches came first, then the guards and their tests, written alongside this section.
