@@ -12,7 +12,7 @@ import unittest
 from tests.grade import grade_slice
 from tests.helpers import FakeVllm, Service
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 EVALS = os.path.join(REPO, "evals", "latent")
 
 
