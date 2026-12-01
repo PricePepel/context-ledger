@@ -8,6 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
+
+Branch `claude/g9c-scoped-briefing-a6be6d`. A `context_for` briefing scoped to a question now ends its state section with one `left out: <kind> <id>: <label>` line per current decision and constraint it did not show, so an agent that asked a narrow question sees which requirements it missed (D4 round 1). Labels pass through `inlineText`. The lines count toward the budget. Because they can make a briefing with fewer nodes longer, `scopedText` tries every node count from the most down and refuses with the smallest size seen. Unscoped briefings are unchanged byte for byte. The eval, results and three review rounds (Sonnet, since Codex was rate-limited) are in the G9c section of [the eval log](evals.md).
+
+Next owner: rerun the D4 website build with the round 1 setup to see whether builders that make a scoped call now keep the requirements. If small budgets on graphs with many constraints are refused too often in practice, revisit the eval's "no cap" answer.
+
 ## Current checkpoint — H22 runtime tests by package (2026-11-30)
 
 Branch `claude/h22-runtime-tests-41102e`. The runtime tests moved, names unchanged, from the flat `runtime/tests/` into `runtime/tests/<package>/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. The shared fakes (`helpers.py`, `grade.py`, `chat_template_fixtures.py`) stay in `runtime/tests/`. The command is unchanged: `python -m unittest discover -s tests -t .` from `runtime/`; `-s tests/<package>` runs one package. `runtime/tests/test_layout.py` fails on a flat test file, a folder without `__init__.py` (discovery would skip it silently) or a folder with no matching package. `runtime/AGENTS.md` holds the runtime-only rules. Against main with C17 merged, the same 740 tests with the same outcome each before and after, plus 7 layout tests (eval H22 in [the eval log](evals.md)).
