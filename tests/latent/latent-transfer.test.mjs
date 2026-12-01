@@ -51,6 +51,28 @@ test('a text transfer returns the unverified answer and a cleaned receipt', asyn
   assert.deepEqual(result.suspiciousLines, []);
 });
 
+test('a mapper-library route keeps its hub id, kind and part checksums in the receipt (T1d)', async () => {
+  // A split route names two different parts; a pivot route has none at the pivot's end.
+  for (const hub of [
+    { hub: 'hub-test-1', hubLibrary: 'test-library 0.0.1', routeKind: 'split',
+      encoderSha256: 'a'.repeat(64), decoderSha256: 'b'.repeat(64) },
+    { hub: 'hub-test-2', hubLibrary: 'test-library 0.0.1', routeKind: 'pivot',
+      encoderSha256: 'c'.repeat(64), decoderSha256: null },
+  ]) {
+    const kept = await latentTransfer({ sender, receiver, question: 'Who won?', text: 'The Broncos won.' },
+      { fetchImpl: fakeRuntime(200, { ...runtimeOk, receipt: { ...runtimeOk.receipt, ...hub } }) });
+    for (const [key, value] of Object.entries(hub)) assert.equal(kept.receipt[key], value, key);
+  }
+  const bad = { hub: 'bad hub' + String.fromCodePoint(0x1b), hubLibrary: 'no-version', routeKind: 'direct',
+    encoderSha256: 'A'.repeat(64), decoderSha256: 'a'.repeat(63) };
+  const cleaned = await latentTransfer({ sender, receiver, question: 'Who won?', text: 'The Broncos won.' },
+    { fetchImpl: fakeRuntime(200, { ...runtimeOk, receipt: { ...runtimeOk.receipt, ...bad } }) });
+  for (const key of Object.keys(bad)) assert.equal(cleaned.receipt[key], null, key);
+  const plain = await latentTransfer({ sender, receiver, question: 'Who won?', text: 'The Broncos won.' },
+    { fetchImpl: fakeRuntime(200, runtimeOk) });
+  assert.equal('hub' in plain.receipt, false, 'a direct mapper receipt gains no hub fields');
+});
+
 test('paths are checked and read by the ledger first, and instruction-like lines are flagged', async t => {
   const dir = await root(t);
   const calls = [];

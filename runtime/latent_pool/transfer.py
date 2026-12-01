@@ -9,6 +9,9 @@ answer field.
 Body: {"sender", "receiver", "question", and exactly one of "text" or "paths"}.
 Paths follow the M2a rules (under LATENT_ROOT, no secrets, size limits).
 """
+import io
+import os
+import stat
 import threading
 import time
 
@@ -91,6 +94,73 @@ class TransferService:
         return result
 
 
+INSIDE = ("LATENT_MAPPER points into the LATENT_HUB library folder. Library files load only "
+          "through the hub's checks; keep direct mapper checkpoints in a folder of their own.")
+TOGETHER = ("LATENT_MAPPER and LATENT_HUB cannot be set together: nothing could prove that the direct "
+            "checkpoint is not a library file (a link, a hard link or a mount can make it one). Set only one of them.")
+READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+
+
+def _resolved(path):
+    """The path with every link followed in traversal order (realpath; never abspath first,
+    which would fold `..` before a link is followed)."""
+    return os.path.realpath(os.path.expanduser(path))
+
+
+def _library(folder):
+    """The library folder as the store uses it (latent_hub.store._folder: abspath, which folds
+    `..` first, then a path the store has checked holds no link), resolved for comparison. Using
+    the store's reading keeps both guards on the one folder the hub actually loads from."""
+    return os.path.realpath(os.path.abspath(os.path.expanduser(folder)))
+
+
+def inside_library(path, library):
+    """Whether `path` resolves to somewhere inside the `library` folder: links, junctions, `..`
+    after a link, and case or short names (by comparing folder identities) are all followed."""
+    if not path or not library:
+        return False
+    target, folder = _resolved(path), _library(library)
+    try:
+        if os.path.commonpath([os.path.normcase(target), os.path.normcase(folder)]) == os.path.normcase(folder):
+            return True
+    except ValueError:   # different drives
+        pass
+    try:
+        held = os.stat(folder)
+    except OSError:
+        return False
+    if not held.st_ino:
+        return False   # no identities here; the path comparison above is all there is
+    parent = os.path.dirname(target)
+    while True:
+        try:
+            info = os.stat(parent)
+            if (info.st_dev, info.st_ino) == (held.st_dev, held.st_ino):
+                return True
+        except OSError:
+            pass
+        up = os.path.dirname(parent)
+        if up == parent:
+            return False
+        parent = up
+
+
+def read_checkpoint(path, library):
+    """The bytes of the direct mapper checkpoint, read once; nothing opens the path again, and the
+    caller parses only these bytes. With LATENT_HUB also set it is refused before anything is
+    opened (rounds 9 to 14 found a new way for a library file to pose as the direct checkpoint
+    each time: links, `..`, case, races, hard links, mounts). A path that points into the
+    library gets its own message, so the setting can be fixed."""
+    if inside_library(path, library):
+        raise SystemExit(INSIDE)
+    if library:
+        raise SystemExit(TOGETHER)
+    with os.fdopen(os.open(_resolved(path), READ_FLAGS), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("not a regular file")
+        return stream.read()
+
+
 def register_from_env(registry, root, env):
     """LATENT_MAPPER=<checkpoint> loads one trained pair at startup (needs torch).
 
@@ -102,12 +172,22 @@ def register_from_env(registry, root, env):
     from latent_transfer.pair import TransferPair
     import torch
     try:
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        data = read_checkpoint(checkpoint, env.get("LATENT_HUB"))   # refuses the library before reading
+        state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+        del data
         sender, receiver = state["sender"], state["receiver"]
     except (OSError, RuntimeError, KeyError, TypeError) as error:
-        raise SystemExit(f"LATENT_MAPPER is not a usable mapper checkpoint: {checkpoint} ({error})") from None
+        # ascii() escapes control, format and bidi characters in the path and the message
+        raise SystemExit(f"LATENT_MAPPER is not a usable mapper checkpoint: {ascii(checkpoint)} "
+                         f"({ascii(str(error))})") from None
+    if registry.decided(sender, receiver):   # before any model is loaded
+        raise SystemExit("LATENT_MAPPER and LATENT_HUB both decide this model pair; set only one of them for it.")
     device = env.get("LATENT_MAPPER_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
-    pair = TransferPair(sender, receiver, device=device, checkpoint=checkpoint)
+    pair = TransferPair(sender, receiver, device=device, checkpoint=state)   # the state read above, not the path
     service = TransferService(root, pair)
-    registry.register(sender, receiver, service, name=f"{sender} -> {receiver} ({pair.checkpoint_id})")
+    try:
+        registry.register(sender, receiver, service, name=f"{sender} -> {receiver} ({pair.checkpoint_id})",
+                          exclusive=True)
+    except ValueError:
+        raise SystemExit("LATENT_MAPPER and LATENT_HUB both decide this model pair; set only one of them for it.") from None
     return service

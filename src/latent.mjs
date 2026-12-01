@@ -591,6 +591,22 @@ function cleanTransferReceipt(receipt) {
     senderMs: ms(receipt.senderMs),
     mapperMs: ms(receipt.mapperMs),
     totalMs: ms(receipt.totalMs),
+    // T1d: a mapper-library route names its hub, its library, its kind and both parts' SHA-256.
+    ...hubFields(receipt),
+  };
+}
+
+const sha256 = value => (typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value) ? value : null);
+
+function hubFields(receipt) {
+  if (!('hub' in receipt)) return {};
+  const name = /^[A-Za-z0-9][\w./-]{0,127}$/u;
+  return {
+    hub: typeof receipt.hub === 'string' && name.test(receipt.hub) ? receipt.hub : null,
+    hubLibrary: typeof receipt.hubLibrary === 'string' && /^[A-Za-z0-9][\w./-]{0,127} [A-Za-z0-9][\w./-]{0,127}$/u.test(receipt.hubLibrary) ? receipt.hubLibrary : null,
+    routeKind: ['split', 'pivot', 'self'].includes(receipt.routeKind) ? receipt.routeKind : null,
+    encoderSha256: sha256(receipt.encoderSha256),
+    decoderSha256: sha256(receipt.decoderSha256),
   };
 }
 
