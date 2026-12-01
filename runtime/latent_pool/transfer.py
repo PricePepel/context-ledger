@@ -182,6 +182,8 @@ def _open_anchored(target, library):
     except OSError:
         library_id = None   # no library folder: the hub refuses to start anyway
     parts = [p for p in target.split(os.sep) if p]
+    if not parts:
+        raise OSError("the root folder is not a checkpoint file")
     folder = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for name in [None, *parts[:-1]]:

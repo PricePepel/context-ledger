@@ -50,7 +50,7 @@ class TokenizerFilesOutside(Direct):
         with open(outside, "w", encoding="utf-8") as handle:
             handle.write("{}")
         for value, keyed in ((outside, False), ("../tokenizer.json", False), ("missing.json", False), (7, False),
-                             (None, True), ("tokenizer.json", True)):
+                             (None, True), ("tokenizer.json", False)):   # round 13: even a snapshot name is opened as given
             with self.subTest(value=value):
                 files = make_model(cache, MODEL_C, revision="c" * 40)
                 with open(os.path.join(files, "tokenizer_config.json"), "w", encoding="utf-8") as handle:

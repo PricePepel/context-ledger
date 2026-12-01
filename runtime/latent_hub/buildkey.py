@@ -26,6 +26,12 @@ REF = re.compile(r"([0-9a-f]{40})(?:\r?\n)?")
 LOAD_DTYPE = "bf16"    # latent_transfer.pair.load_model loads in bfloat16
 KV_DTYPE = "bf16"      # and the transformers cache keeps that type
 MAX_CONFIG_BYTES = 1 << 20
+# Every top-level name the loader opens by its canonical spelling. A snapshot holding one of them
+# in another case has no key: a case-insensitive volume (Windows) would open it under that name.
+LOADER_NAMES = ("model.safetensors", "model.safetensors.index.json", "pytorch_model.bin",
+                "pytorch_model.bin.index.json", "config.json", "generation_config.json",
+                "tokenizer_config.json", "chat_template.jinja", "chat_template.json", "adapter_config.json",
+                *TOKENIZER_FILES)
 # Layouts whose weights the loader resolves from elsewhere (an adapter naming a base model, a
 # config pointing at other weights): such a snapshot has no key rather than a partial one.
 INDIRECT_FILES = ("adapter_config.json",)
@@ -127,9 +133,9 @@ def _split(files, names):
              weights files ... (only documentation, licences and images are left out)
     """
     exact = set(names)
-    if any(name.lower() in {c.lower() for c, _ in CHECKPOINTS} and name not in {c for c, _ in CHECKPOINTS}
-           for name in names):
-        return None   # a case-insensitive volume would let the loader open it as a checkpoint name
+    canonical = {c.lower(): c for c in LOADER_NAMES}
+    if any(name.lower() in canonical and name != canonical[name.lower()] for name in names):
+        return None   # a case-insensitive volume would let the loader open it under the canonical name
     for name, is_index in CHECKPOINTS:
         if name not in exact:
             continue
@@ -176,7 +182,9 @@ def _tokenizer_files_inside(files, names):
     if not isinstance(config, dict):
         return False
     for key, value in config.items():
-        if key.endswith("_file") and value is not None and (not isinstance(value, str) or value not in names):
+        # Any explicit file setting (tokenizer_file, vocab_file, fast_tokenizer_files, ...): transformers
+        # opens it as given, relative to the process or in a subfolder, never bound to these bytes.
+        if (key.endswith("_file") or key.endswith("_files")) and value is not None:
             return False
     return True
 

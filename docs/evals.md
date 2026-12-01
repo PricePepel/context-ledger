@@ -10640,7 +10640,7 @@ Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/
   - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
   - the cache type, `bf16`.
 
-  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9), or a `tokenizer_config.json` naming a tokenizer file that is not one of the snapshot's own top-level files (round 12).
+  A model that is not in the cache gets no key, and its routes are refused by name. So does a snapshot whose weights the loader would resolve from elsewhere: one with `adapter_config.json` (an adapter that names a base model) or a config with `transformers_weights` (added after review round 7) or `configuration_files` (round 8), or a checkpoint name in another case, which a case-insensitive volume would let the loader open (round 9), or a `tokenizer_config.json` with any explicit file setting (`*_file`, `*_files`), which transformers opens as given (rounds 12 and 13), or any file the loader opens held under another case (round 13).
 - **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
   - It computes the keys and asks the library about every ordered pair of two different models (a model handing off to itself needs no mapper).
   - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
@@ -10925,6 +10925,7 @@ Findings per round (high / medium / low):
 | 10 | Codex | 958b226 | 0 | 3 (2 block, fixed; 1 to T1f) | 2 (1 to T1f) |
 | 11 | Codex | 00ee55a | 0 | 2 (both block, fixed) | 3 (2 to T1f) |
 | 12 | Codex | fd0427e | 0 | 3 (all static, block, fixed) | 2 (1 to T1f) |
+| 13 | Codex | e077bc1 | 0 | 3 (all static, block, fixed) | 1 (fixed) |
 
 ### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
 
@@ -10965,6 +10966,17 @@ Verdict: request changes. There were 3 medium and 2 low findings and no high one
 3. *(medium, blocks: malicious file; weakens the safetensors rule and the header check)* Python's JSON decoder accepts an escaped lone surrogate, which the reference safetensors decoder refuses. The header and the config inside it must now be valid Unicode throughout (`strict_text`). Tests: surrogates in the config, anywhere in the header, and a manifest-matching part refused before publication and at load.
 4. *(low)* A server that sends a byte just before each socket timeout can keep a pull waiting; the size and digest checks still refuse other bytes. To T1f (a whole-download deadline).
 5. *(low)* The Windows test of both settings together did not prove the refusal comes before reading. It now checks that the checkpoint is never opened.
+
+### T1d review, round 13 (2026-12-01, Codex, read-only, of e077bc1)
+
+Verdict: request changes. There were 3 medium and 1 low finding and no high one. All three mediums come from a static layout, so they block under the refined rule, and all three are fixed; the low is fixed too. Codex found no path from a malicious download alone to an accepted mapper with another digest, and no route through the hub to `torch.load`. Regression tests are in `runtime/tests/latent_hub/test_review13.py`. Every runtime test passes on Windows; CI on e077bc1 was green for the runtime on Ubuntu and Windows, so the round-12 POSIX test passes there.
+
+1. *(medium, blocks: static layout; breaks the build-key check; repeat of round 12 item 2)* Round 12 accepted `"tokenizer_file": "tokenizer.json"` because that name is in the snapshot, but transformers opens the setting as given, relative to the process's working folder. Any explicit, non-null file setting in `tokenizer_config.json` now gives no key.
+2. *(medium, blocks: static layout; breaks the build-key check; repeat of round 9 item 1)* `TOKENIZER_CONFIG.JSON` was hashed but not checked, while a case-insensitive volume opens it as `tokenizer_config.json`. The case-alias refusal now covers every name the loader opens by its canonical spelling (`LOADER_NAMES`: checkpoints, configs, chat templates and tokenizer files), not only checkpoints.
+3. *(medium, blocks: static layout; breaks the build-key check)* `fast_tokenizer_files` can select a nested tokenizer file the key never hashes. Settings ending in `_files` are refused like those ending in `_file`.
+4. *(low)* `LATENT_MAPPER=/` raised `IndexError`. The root folder is now refused as not a checkpoint file.
+
+Repeat rule (items 1 and 2): the API refuses what it cannot mirror, in one place each (`_tokenizer_files_inside` and the `LOADER_NAMES` check in `_split`), as in rounds 7 to 12, and a new loader input is one entry there. No `scripts/check.mjs` rule can know which files transformers opens. Tests: each explicit file setting (relative name, nested `fast_tokenizer_files`, an empty list, `vocab_file`) gives no key, null settings keep it, case aliases of three loader files give no key, and `/` is a clean refusal (POSIX).
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 
