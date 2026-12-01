@@ -10349,3 +10349,11 @@ One medium, three low, no high. It found no defect in the size rule, the line co
 - *(low, fixed)* E8 now lists all six branches and what was checked on each.
 - *(low, fixed)* The handoff and E7 now say that moving a file with a shared name (`run.py`, `report.py`) also updates the pinned fixture.
 - *(low, fixed)* The board row said slow and browser tests are out of "the default run"; it now names `npm run test:unit` as the command that leaves slow tests out (`npm test` still runs Playwright, and CI runs everything).
+
+### H18 review, round 7 (2026-12-01): Codex, read-only — last round, on commit 1b2887d
+
+No high or medium finding. It confirmed the 70 entries in the baseline and the pinned fixture, the 517-to-455 drop, that the import rule is gone and deferred to H18b in the eval, board and handoff, that the quoted glob keeps all 71 files of the old flat glob, and the round 5 and 6 fixes. It found no always-passing assertion and no section 6 regression.
+
+- *(low, to Backlog card H18b)* On Linux and macOS, `run-tests.mjs` turns a literal backslash in a test file name into `/`; it should split on `path.sep`. No test file name holds a backslash.
+
+Rounds: 7 (rounds 1 and 2 on Fable while Codex was rate-limited, 3 to 7 on Codex). After this round only this entry and the board changed.
