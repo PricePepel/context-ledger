@@ -8,6 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H18 structure guards (2026-11-30)
+
+Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`). (The `src/lib/` import rule moved to Backlog card H18b, to be built with H20 on Node's resolve hooks.) The 70 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.
+
+Next owner (H19, H20): when you move a listed file, rename its key in `scripts/file-size-baseline.json` in the same commit (for `run.py` or `report.py`, whose names two listed files share, also rename it in `tests/fixtures/file-size-pinned.json`); new files from a split must be 400 lines or fewer. When a listed file drops to 400 or fewer, remove its entry. H19 marks the slow test files.
+
 ## Current checkpoint — H20 first wave and H24 (2026-11-30)
 
 Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
