@@ -18,7 +18,7 @@ from latent_pool import ApiError, pool, rules
 from latent_pool.prefix import check_path_syntax, is_secret_path
 from tests.grade import grade_slice
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 RUNTIME = REPO / "runtime"
 
 

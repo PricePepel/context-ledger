@@ -1,8 +1,8 @@
 """W1, review round 2 (Codex): one regression test per finding (tiny CPU model)."""
 import unittest
 
-from tests.test_latent_team import HAVE_TORCH, tiny_team
-from tests.test_watchdog import QUESTIONS, STEPS, TOKENS, each_layer, failed, run, tamper
+from tests.latent_team.test_latent_team import HAVE_TORCH, tiny_team
+from tests.latent_team.test_watchdog import QUESTIONS, STEPS, TOKENS, each_layer, failed, run, tamper
 
 if HAVE_TORCH:
     import torch
