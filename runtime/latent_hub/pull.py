@@ -8,8 +8,10 @@ It reads the models' build keys from the local Hugging Face cache, picks every p
 the shipped library (registry.shipped) that one of those builds needs and that passed its
 gate, prints them with their sizes, and downloads only with --yes. Each file is checked
 against the shipped manifest's size and SHA-256 (never a checksum from the server), then
-as a safetensors file whose header names the hub, role and build; a file that fails is
-deleted. There is deliberately no option that takes a manifest: Ruslan's rule 2.
+as a safetensors file whose header names the hub, role and build, before it is moved into
+place; a download that fails is not kept. A part already in the folder, and an entry that
+fails the read-back after it was moved into place, are reported and left for the user to
+remove. There is deliberately no option that takes a manifest: Ruslan's rule 2.
 The runtime never runs this on its own.
 """
 import argparse

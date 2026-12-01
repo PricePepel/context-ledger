@@ -139,6 +139,8 @@ def _discard(anchor, folder, before, staging, staged):
     file IDs carry a sequence number that changes on reuse. Left open: an entry swapped in
     between this check and the unlink (see the threat model in docs/evals.md)."""
     name, where = _at(anchor, folder, staging)
+    if not staged.st_ino:
+        return   # this file system gives no file identity: nothing can be removed safely
     try:
         if anchor is None:
             _same_folder(folder, before)
@@ -215,10 +217,12 @@ def _fetch(part, base_url, folder, opener=https_open, timeout=60, validate=None)
                 _publish(anchor, folder, before, staging, staged, local_name(part))
             finally:
                 if anchor is None:
-                    out.close()
+                    with contextlib.suppress(OSError):   # a failed flush (a full disk) must neither skip
+                        out.close()                      # cleanup nor hide the first error
                 # POSIX: the staging file is still open, so its inode cannot be reused before cleanup
                 _discard(anchor, folder, before, staging, staged)
-                out.close()
+                with contextlib.suppress(OSError):
+                    out.close()
             # What now stands there must pass every load check, in this same folder (its handle
             # is still open), or the pull did not succeed. It is not removed: not ours any more.
             try:

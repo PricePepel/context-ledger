@@ -29,7 +29,7 @@ MAX_CONFIG_BYTES = 1 << 20
 # Layouts whose weights the loader resolves from elsewhere (an adapter naming a base model, a
 # config pointing at other weights): such a snapshot has no key rather than a partial one.
 INDIRECT_FILES = ("adapter_config.json",)
-INDIRECT_KEYS = ("transformers_weights",)
+INDIRECT_KEYS = ("transformers_weights", "configuration_files")   # the latter selects another config file
 SKIP_PREFIXES = ("readme", "license", "licence", "notice", "use_policy", ".git")
 SKIP_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".pdf")
 # transformers (4.57, loading from a snapshot folder) picks the checkpoint in this order: the
