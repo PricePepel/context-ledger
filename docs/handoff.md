@@ -8,6 +8,14 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — H19 tests in folders (2026-12-01)
+
+- The Node tests moved from `tests/*.test.mjs` into area folders: `helpers`, `store`, `graph`, `cli`, `server`, `mcp`, `security`, `latent`, `integration`, `scripts`, `docs`, `console`, `demo` and `evals`. Each move is a pure `git mv` commit; one later commit fixes relative paths. `tests/e2e/` and `tests/fixtures/` stay. H18's `tests/structure-guards.test.mjs` is the only file left at the top level.
+- New tests go in the folder of the area they cover, and import helpers from `../helpers/` and code from `../../src/`. CI and `npm run test:node` find them with `"tests/**/*.test.mjs"`.
+- Open branches that add or change top-level tests (C17's `runtime/` work is unaffected; T1b, P1g and any branch touching `tests/*.test.mjs`) will see rename conflicts. Git follows the renames on merge, and new top-level tests should be moved into a folder, with `../` paths made `../../`.
+- Comments and docs owned by other cards still name old test paths. None is read by code; the list is in the H19 eval (E4).
+- Follow-ups: H19b, merging duplicate helpers into `tests/helpers/`; moving `structure-guards.test.mjs` to `tests/scripts/`; marking slow files `*.slow.test.mjs`.
+
 ## Current checkpoint — H21 re-exports removed (2026-12-01)
 
 Branch `claude/h21-remove-reexports`. The one re-export H20 left, `maxLineBytes` and `maxMessageBytes` in `src/store.mjs`, is gone; import them from `src/store/transcript.mjs`. A branch that still imports them from store.mjs fails at load. H19 moved `tests/import-file.test.mjs` to `tests/store/`; when it merges main, its line 8 needs the new import with `../../src/store/transcript.mjs`. The scan in `tests/store-transcript-split.test.mjs` finds the repository root from `package.json`, so it works after H19 moves it; H19's merge will likely conflict in that file's import lines: keep H19's `../../src/` paths and H21's new `node:fs`, `node:path` and `node:url` imports.
