@@ -90,3 +90,30 @@ The tests run against a fake vLLM (`tests/helpers.py`) that answers per role, re
 
 - These checks need the live model (`docs/evals.md`, cycle 5): warm-cache numbers against real vLLM (`cachedTokens` of at least 90% of the prefix after the reader), answer quality, and whether a 64-token budget is enough for a structured slice. A small budget can cut the synthesizer off, which returns 502.
 - The guard against a symlink swapped in between the check and the read assumes a single local user.
+
+## Cross-model comparison harness (L2)
+
+`latent_compare` asks one question set of several open-weight models with the same arms: the passage as text, a sender's summary, the same model's KV cache handed over as bytes, and, for a pair with a trained mapper, the mapped cache with its controls. It needs torch and transformers (the WSL venv) and a GPU; the models and datasets must already be in the Hugging Face cache. A model marked `"backend": "vllm"` in `latent_compare/models.py` (the 4-bit 7B and 8B checkpoints, which transformers cannot load here) is served by the venv's vLLM on loopback port 8017, started and stopped by the run; it gets the same token ids, but its cache cannot be handed over, and its times are not comparable with the torch rows.
+
+```bash
+cd runtime
+~/venvs/latent/bin/python -m latent_compare.run all --out ~/l2-compare/run1
+```
+
+That one command builds the item sets, runs every model in `latent_compare/models.py` one at a time, runs the mapper pair, and writes `summary.json` and `report.md` (the tables in [the eval log](../docs/evals.md) under L2). Each phase saves a file under `--out` and is skipped when the file exists, so a stopped run resumes; `--models qwen1.5,phi3.5` runs a subset, and `report --out <dir>` rebuilds the tables without a GPU. To add a model, add it to `MODELS`; to add a mapper, add its pair and checkpoint to `MAPPERS`, and that cell stops reading "no mapper yet".
+
+The pure parts (prompts, item sets, scoring, the report, the phases with a fake engine, and the vLLM client against a fake server) are covered by `tests/test_latent_compare.py`, which needs no torch. A model or pair whose last attempt failed is listed in `failures.json` under `--out`, left out of the report, and run again from the start by the next `all`.
+
+## Mappers for more model pairs (card L5)
+
+`latent_pairs` trains the latent-transfer mapper for a list of model pairs, one after another on one GPU, and measures each with `latent_compare`'s latent phase. It needs the WSL venv with torch, the models and datasets in the Hugging Face cache, and two `latent_compare` run folders made from the same item sets: one that holds the registered M2b-S result (`--compare`), and a copy of its `items.json`, `summaries/` and `receive/` for the retrained first pair (`--repro`).
+
+```
+cd runtime
+~/venvs/latent/bin/python -m latent_pairs.run --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro
+~/venvs/latent/bin/python -m latent_pairs.report --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro --out ~/l5-mappers/report
+```
+
+The first command can be run again after any interruption: a measured or failed pair is left alone, a pair cut off in stage 2 starts stage 2 again from its stage 1 checkpoint, and no new pair starts once the batch has used its budget (`--budget-hours`, 24 by default). `--pairs phi3.5:qwen1.5,qwen3:qwen1.5` narrows a run. The batch, the recipe and the pairs that cannot be trained on a 16 GB card are in `latent_pairs/plan.py`; the rule a pair passes by is in [the eval log](../docs/evals.md) under L5. The report needs no GPU. Take the GPU lock first (`CLAUDE.local.md`), and do not run the Node or browser suites beside a training run: the training step is bound by one CPU core.
+
+`tests/test_latent_pairs.py` covers the plan, the runner (with a stand-in for the training and measuring processes) and the report without torch.
