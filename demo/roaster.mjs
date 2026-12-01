@@ -248,7 +248,9 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
   const block = p.text.slice(blockStart, blockEnd < 0 ? undefined : blockEnd);
   const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 24);
   // The start of a range ("3pm to 9pm", "3pm–9pm", "open 3pm") is an opening time, not a closing one.
-  if (!endsRange.test(lead) && (rangeOn.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead))) return false;
+  // A time between two ranges ("7am–11am — 3pm–9pm") starts the second when a time follows at once.
+  const startsNext = new RegExp(String.raw`^\s*\p{Pd}\s*(${clock}|${hour})`, 'u').test(trail);
+  if ((!endsRange.test(lead) || startsNext) && (rangeOn.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead))) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
 });
 // Closed on Tuesdays, but not "Tuesday we are never closed", "not closed on Tuesdays", or a
@@ -263,7 +265,7 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
 const dayList = new RegExp(String.raw`^(\s|[&\p{Pd}]|and\b|${dayName})*,\s*$`, 'u');
 // A bare range followed by a month is a date range ("Tuesday 15-16 March").
 const month = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)`;
-const ownTimes = new RegExp(String.raw`^\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}|[:\p{Pd}]?\s*(opens?\b|from\b|${clock}|\d{1,2}([.:]\d{2})?\s*(\p{Pd}|to\b)\s*\d{1,2}(?!\d)(?!\s*${month})))`, 'u');
+const ownTimes = new RegExp(String.raw`^\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}|[:\p{Pd}]?\s*(opens?\b|from\b|${clock}|\d{1,2}([.:]\d{2})?\s*(\p{Pd}|to\b)\s*\d{1,2}(?!\d)(?!\s*(of\s+)?${month})))`, 'u');
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
   .some(({ 0: found, index }) => {
     if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;

@@ -114,3 +114,9 @@ test('D4b review round 4 (Codex): dates, square brackets, "until" notes, "and" l
   }
   assert.equal(meets(tuesday, '<p>Closed Monday and Tuesday.</p>'), true);
 });
+
+test('D4b review round 5 (Codex): the two regressions against main', () => {
+  assert.equal(meets('Closes at 15:00', '<p>Hours: 7am–11am — 3pm–9pm.</p>'), false);
+  assert.equal(meets('Closes at 15:00', '<p>Hours: 7am -- 3pm - Sat 8am-2pm</p>'), true);
+  assert.equal(meets('Closed on Tuesdays', '<p>Closed on Monday, Tuesday 15–16 of March.</p>'), true);
+});
