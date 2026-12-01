@@ -38,8 +38,10 @@ test('D4b item 2: a dash after a closing time starts a note only when a note pla
     'Hours: March 15 - 3pm - 9pm', 'Hours: 3pm - 9', 'Hours: 2025-10-13 - 3pm - 9pm.', 'Hours: 3pm - [9pm].', 'Hours: 3pm - until 9pm',
     // Review rounds 5 and 6: regressions against main, now read as main reads them.
     'Hours: 7am–11am — 3pm–9pm.', 'Hours: 7am-11am - 3pm -- 9pm', 'Hours: 7am-11am - 3pm to 9pm', 'Hours: 7am-11am - 3pm - [9pm]',
-    'Hours: 7am-11am - 3pm - Sat 2am', 'Hours: 3pm - 21.00', 'Hours: 3pm - 9 p.m', 'Hours: 3pm - Fri 9', 'Hours: 3pm - 9 at night']);
-  assert.equal(meets('Old closing time 17:00', '<p>Hours: 5pm - 21.00</p>'), false);
+    'Hours: 7am-11am - 3pm - Sat 2am', 'Hours: 3pm - 21.00', 'Hours: 3pm - 9 p.m', 'Hours: 3pm - Fri 9', 'Hours: 3pm - 9 at night',
+    // Review round 7: a time after another range's end starts the next range.
+    'Hours: 7am-11am - 3pm - sundown', 'Hours: 7am-11am - 3pm - after dark', 'Hours: 7am-11am - 3pm - kitchen shuts at 2:30']);
+  for (const hours of ['Hours: 5pm - 21.00', 'Hours: 7am-11am - 5pm - sundown']) assert.equal(meets('Old closing time 17:00', `<p>${hours}</p>`), false, hours);
 });
 
 test('D4b item 3: after another day\'s closure, Tuesday with its own opening hours is open', () => {
@@ -54,7 +56,9 @@ test('D4b item 3: after another day\'s closure, Tuesday with its own opening hou
     'Closed Monday, Tuesday 15-16th of March', 'Closed Monday, Tuesday 15-16 (March)', 'Closed Monday, Tuesday 15-16/03',
     'Closed Monday and Tuesday from 8am for a private event',
     // Sweep: "and" may share "Closed" with the hours (a closure during them), so it reads as before.
-    'Closed Monday and Tuesday 7am-3pm.', 'Closed Monday and Tuesday from 8am to 3pm.']);
+    'Closed Monday and Tuesday 7am-3pm.', 'Closed Monday and Tuesday from 8am to 3pm.',
+    // Review round 7: ", and" shares "Closed"; the clause calls the hours a closure.
+    'Closed Monday, and Tuesday 7am-3pm for staff training.', 'Closed Monday, Tuesday 7am-3pm (closed for staff training).']);
 });
 
 test('D4b item 4: "Tuesday, closed." is a closure when only day names come before the comma', () => {
@@ -70,5 +74,7 @@ test('D4b item 4: "Tuesday, closed." is a closure when only day names come befor
     'Open Wednesday at 8.30am and Tuesday, closed', 'Open Wed., Tuesday, closed', 'Open Wed. and Tuesday, closed.',
     'Tuesday, closed-minded discussions welcome', 'Tuesday; closed.',
     // Review round 6: a regression against main, now read as main reads it.
-    'Tuesday, closed, except 8am to noon.', 'Tuesday, closed (except 8am to noon)', 'Tuesday, closed - open from noon']);
+    'Tuesday, closed, except 8am to noon.', 'Tuesday, closed (except 8am to noon)', 'Tuesday, closed - open from noon',
+    // Review round 7: an exception anywhere later in the clause.
+    'Tuesday, closed ( except 8am to noon)', 'Tuesday, closed (reopens at noon)', 'Tuesday, closed (staff training) but open from noon']);
 });
