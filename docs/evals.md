@@ -10623,3 +10623,14 @@ Two independent reviewers, given the eval, the diff from 17d2ca3 and the walkthr
 - Nit (Sonnet): `scripts/file-size-baseline.json` keys are no longer in alphabetical order. Not changed: the file is H18's, and reordering it would touch every line for no behaviour. Logged here.
 - FYI (Sonnet): `tests/integration/delete.test.mjs` timed out on this loaded machine. It passes alone (12 of 12, 164 s).
 - Flaky under load, found while gathering evidence: `tests/evals/handoff-bench.test.mjs` fails one or two tests when the machine is busy (spend log not yet written). It fails the same way before the move: 3 of 12 at 17d2ca3, run alone, against 1 of 12 after. So it is not caused by the move. Tracked by the existing tests, not changed here.
+
+### H19 results: same tests before and after (2026-12-01)
+
+Both sides ran `node --test --test-concurrency=4 --test-timeout=2400000 "tests/**/*.test.mjs"` on this machine, one after the other. The long timeout is there because files were cancelled at 300 s on this loaded machine, before the move as well as after (see the first baseline).
+
+- Before: main at 1ee83be (H18 merged; tests still at the top level): tests 986, pass 971, fail 1, cancelled 0, skipped 14, todo 0. The one failure is the load-flaky handoff-bench test "failed, timed-out and cross-arm runs are logged, counted and scored 0" (see review round 1).
+- After: this branch at 6726281 (all moves, the merge of 1ee83be and the path fixes): tests 986, pass 972, fail 0, cancelled 0, skipped 14, todo 0.
+- Names: comparing every test entry's name, depth and result finds the same 986 tests on both sides. The only difference is that one flaky test, which failed before and passed after.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0 on both sides (`tests/graph.test.mjs` before, `tests/graph/graph.test.mjs` after).
+- At 96d7c8c (after the later merge of main and the `cli-share-split` move): `node scripts/check.mjs` gives "check: 428 files, no findings", and `node scripts/doc-links.mjs` gives "50 Markdown files, 0 findings". `cli-share-split` came in after the pair above. Run together with `tests/structure-guards.test.mjs`, the docs tests and the integrations tests: tests 29, pass 29 once dependencies were installed. CI runs the whole suite on the PR head.
+- E3: `git diff -M --stat origin/main` shows the 77 moved files as renames, and `git log --follow tests/store/store.test.mjs` reaches commits from long before the move.
