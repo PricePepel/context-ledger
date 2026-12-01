@@ -9,7 +9,9 @@ answer field.
 Body: {"sender", "receiver", "question", and exactly one of "text" or "paths"}.
 Paths follow the M2a rules (under LATENT_ROOT, no secrets, size limits).
 """
+import io
 import os
+import stat
 import threading
 import time
 
@@ -92,18 +94,62 @@ class TransferService:
         return result
 
 
+INSIDE = ("LATENT_MAPPER points into the LATENT_HUB library folder. Library files load only "
+          "through the hub's checks; keep direct mapper checkpoints in a folder of their own.")
+
+
+def _resolved(path):
+    """The path with every link followed in traversal order (realpath; never abspath first,
+    which would fold `..` before a link is followed)."""
+    return os.path.realpath(os.path.expanduser(path))
+
+
 def inside_library(path, library):
-    """Whether `path` resolves to somewhere inside the `library` folder (links, junctions and
-    case followed), so a library file can never reach torch.load through LATENT_MAPPER."""
+    """Whether `path` resolves to somewhere inside the `library` folder: links, junctions, `..`
+    after a link, and case or short names (by comparing folder identities) are all followed."""
     if not path or not library:
         return False
-    def resolved(p):
-        return os.path.normcase(os.path.realpath(os.path.abspath(os.path.expanduser(p))))
-    target, folder = resolved(path), resolved(library)
+    target, folder = _resolved(path), _resolved(library)
     try:
-        return os.path.commonpath([target, folder]) == folder
+        if os.path.commonpath([os.path.normcase(target), os.path.normcase(folder)]) == os.path.normcase(folder):
+            return True
     except ValueError:   # different drives
+        pass
+    try:
+        held = os.stat(folder)
+    except OSError:
         return False
+    if not held.st_ino:
+        return False   # no identities here; the path comparison above is all there is
+    parent = os.path.dirname(target)
+    while True:
+        try:
+            info = os.stat(parent)
+            if (info.st_dev, info.st_ino) == (held.st_dev, held.st_ino):
+                return True
+        except OSError:
+            pass
+        up = os.path.dirname(parent)
+        if up == parent:
+            return False
+        parent = up
+
+
+def read_checkpoint(path, library):
+    """The bytes of the direct mapper checkpoint, read once from its resolved path, after
+    checking that it is not inside the library folder. Nothing opens the path again: the
+    caller parses these bytes, so a path swapped after the check cannot be read."""
+    if inside_library(path, library):
+        raise SystemExit(INSIDE)
+    target = _resolved(path)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(target, flags), "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError("not a regular file")
+        data = handle.read()
+    if _resolved(path) != target or inside_library(target, library):
+        raise SystemExit(INSIDE)
+    return data
 
 
 def register_from_env(registry, root, env):
@@ -114,13 +160,12 @@ def register_from_env(registry, root, env):
     checkpoint = env.get("LATENT_MAPPER")
     if not checkpoint:
         return None
-    if inside_library(checkpoint, env.get("LATENT_HUB")):   # before anything reads the file
-        raise SystemExit("LATENT_MAPPER points into the LATENT_HUB library folder. Library files load only "
-                         "through the hub's checks; keep direct mapper checkpoints in a folder of their own.")
     from latent_transfer.pair import TransferPair
     import torch
     try:
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        data = read_checkpoint(checkpoint, env.get("LATENT_HUB"))   # refuses the library before reading
+        state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+        del data
         sender, receiver = state["sender"], state["receiver"]
     except (OSError, RuntimeError, KeyError, TypeError) as error:
         # ascii() escapes control, format and bidi characters in the path and the message
@@ -129,7 +174,7 @@ def register_from_env(registry, root, env):
     if registry.decided(sender, receiver):   # before any model is loaded
         raise SystemExit("LATENT_MAPPER and LATENT_HUB both decide this model pair; set only one of them for it.")
     device = env.get("LATENT_MAPPER_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
-    pair = TransferPair(sender, receiver, device=device, checkpoint=checkpoint)
+    pair = TransferPair(sender, receiver, device=device, checkpoint=state)   # the state read above, not the path
     service = TransferService(root, pair)
     try:
         registry.register(sender, receiver, service, name=f"{sender} -> {receiver} ({pair.checkpoint_id})",

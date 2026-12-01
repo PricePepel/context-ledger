@@ -154,7 +154,8 @@ class Escaping(Base):
             with self.assertRaises(SystemExit) as caught:
                 transfer.register_from_env(MapperRegistry(), self.root, {"LATENT_MAPPER": f"x{esc}y.pt"})
         message = str(caught.exception.code)
-        self.assertEqual(message.count("x\\x1by.pt"), 2, "the path, and the path inside the message")
+        self.assertIn(ascii(f"x{esc}y.pt")[1:-1], message, "the path, escaped")
+        self.assertTrue(message.isascii() and message.isprintable(), "and the OS message too")
 
 
 if __name__ == "__main__":

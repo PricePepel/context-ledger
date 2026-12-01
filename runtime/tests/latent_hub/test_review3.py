@@ -219,7 +219,9 @@ class Lows(Base):
                     mappers.refuse(MODEL_A, MODEL_B, "the hub refused this pair")
                 with mock.patch.dict(sys.modules, {"torch": fake_torch, "latent_transfer.pair": fake_pair}):
                     with self.assertRaises(SystemExit) as caught:
-                        transfer.register_from_env(mappers, self.root, {"LATENT_MAPPER": "x.pt"})
+                        checkpoint = os.path.join(self.root, "x.pt")   # read once since round 10
+                        open(checkpoint, "wb").close()
+                        transfer.register_from_env(mappers, self.root, {"LATENT_MAPPER": checkpoint})
                 self.assertIn("LATENT_HUB", str(caught.exception))
                 if decide == "route":
                     self.assertIs(mappers.lookup(MODEL_A, MODEL_B), hub_entry, "the hub's decision stays")

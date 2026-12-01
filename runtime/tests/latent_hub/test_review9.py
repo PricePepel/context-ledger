@@ -63,7 +63,11 @@ class DirectMapperOutsideTheLibrary(Base):
                 self.assertIn("points into the LATENT_HUB library folder", message)
 
     def test_a_checkpoint_elsewhere_is_read(self):
-        loads, message = self.run_direct(os.path.join(self.root, "lib-other", "x.pt"))
+        os.makedirs(os.path.join(self.root, "lib-other"))
+        path = os.path.join(self.root, "lib-other", "x.pt")
+        with open(path, "wb") as handle:
+            handle.write(b"checkpoint bytes")
+        loads, message = self.run_direct(path)
         self.assertEqual(len(loads), 1)
         self.assertIn("not a usable mapper checkpoint", message)
 

@@ -10662,7 +10662,7 @@ The library folder can be changed by more than the user's own runtime: a sync to
 - Every load reads a part once and checks it against the shipped manifest (size and SHA-256) and the format (safetensors, header), then uses only those bytes.
 - A change in the folder can make a load fail. It never makes other bytes load.
 - The server is asked only for bytes. It never decides what is valid.
-- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9).
+- The direct `LATENT_MAPPER` checkpoint is trusted configuration outside these rules, and it may not point into the library folder: such a path is refused before it is read (round 9). It is resolved with every link followed in order, read once, and only those bytes are parsed; nothing opens the path again (round 10).
 
 **What the pull command writes and removes.** This guarantee is best effort against a folder that changes while the command runs.
 - Downloads go to a private staging file and are published without replacing anything: a hard link on POSIX, `rename` on Windows, and both fail if the name exists. Where neither is available, pull refuses before it downloads.
@@ -10916,6 +10916,7 @@ Findings per round (high / medium / low):
 | 7 | Codex | 42a35ab | 0 | 2 | 3 |
 | 8 | Codex | 3dcf2fa | 0 | 2 | 4 |
 | 9 | Codex | a601074 | 0 | 2 (both block, fixed) | 3 |
+| 10 | Codex | 958b226 | 0 | 3 (2 block, fixed; 1 to T1f) | 2 (1 to T1f) |
 
 ### T1d review, round 9 (2026-12-01, Codex, read-only, of a601074; first round under the stop rule)
 
@@ -10926,6 +10927,16 @@ Verdict: request changes. There were 2 medium and 3 low findings and no high one
 3. *(low)* The round-8 zero-identity test passed with the guard removed. It now gives both observations of the staging file no identity, fails early, and checks that nothing named `.fetch-` is unlinked.
 4. *(low)* The threat model said every load refuses an entry swapped in before publication. A load verifies such an entry independently against the manifest and header: a tampered one is refused, and a byte-identical one is accepted. The wording now says so.
 5. *(low)* With no manifest shipped, `LATENT_HUB` without `LATENT_HUB_MODELS` gave the model-list error first. The manifest is now checked first, as the eval says. Test: the fixed sentence comes first.
+
+### T1d review, round 10 (2026-12-01, Codex, read-only, of 958b226)
+
+Verdict: request changes. There were 3 medium and 2 low findings and no high one. Two mediums block under the stop rule, and both are fixed. The third medium and one low go to the Backlog card T1f; the other low is fixed. Regression tests are in `runtime/tests/latent_hub/test_review10.py`. Every runtime test passes on Windows; Linux runs in CI, and the link test runs there (this Windows account cannot make symbolic links).
+
+1. *(medium, blocks: bypasses both rules; repeat of round 9 item 2)* The library check folded `..` with `abspath` before following links, then `torch.load` opened the original spelling. On POSIX, `link/../mapper.pt` with `link` pointing to `lib/sub` was checked outside the library and opened inside it. The path is now resolved with `realpath` alone, which follows each link before the `..` after it, and the folder is also matched by identity (so case and short names cannot hide it). Repeat rule: the API changed so the mistake cannot be written. `read_checkpoint` is the only reader of the direct checkpoint: it checks, opens the resolved path once and returns bytes, and nothing else gets the path. No `scripts/check.mjs` rule can tell a checked path from an unchecked one. Test: a link into the library followed by `..` is refused with nothing read (POSIX, in CI).
+2. *(medium, blocks: bypasses both rules; repeat of round 9 item 2)* The checkpoint was checked once and opened twice: by `torch.load` at startup, and again by `TransferPair` after the models loaded. Now `read_checkpoint` reads it once from the resolved path (`O_NOFOLLOW` where the OS has it), checks again after the read that the path still resolves to the same place outside the library, `torch.load` parses those bytes, and `TransferPair` receives the loaded state instead of the path. Tests: the pair gets the state and `torch.load` gets bytes, not a path; a path that resolves into the library after the read is refused.
+3. *(medium, does not block: no owner rule, load or check is weakened)* On a file system that reports no file identity (`st_ino` 0), the identity comparisons in reads and publication can treat two different objects as the same. Differing bytes still fail SHA-256, so only folder and entry binding is weakened. To T1f.
+4. *(low)* Windows `lstat` resolves some reparse tags (provider placeholders) before `_linked` sees them; the eval's "any reparse point" is stronger than the code guarantees. To T1f.
+5. *(low)* The missing-manifest test checked only a prefix. It now points the shipped path at a missing file and checks the whole sentence. Test: the fixed sentence with its prefix.
 
 ## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 
