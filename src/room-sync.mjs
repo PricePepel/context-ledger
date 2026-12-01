@@ -288,12 +288,14 @@ export function mountRoomSync(database, readGraph, getRoom) {
         // update ends, so an update ahead on one chain and behind on the other still moves the
         // first (Codex round 7).
         const held = { choices: Math.max(got.choices, update.upTo.choices), reviews: Math.max(got.reviews, update.upTo.reviews) };
-        // An update behind on a chain and ahead on none is an old one: its acknowledgement is
-        // not the peer's latest word, and it does not make that peer the one heard from last.
+        // An update behind on a chain and ahead on none is an old one, or the first batch of a
+        // resend: it does not make that peer the one heard from last.
         const older = kinds.some(kind => update.upTo[kind] < got[kind]) && !kinds.some(kind => update.upTo[kind] > got[kind]);
-        // The peer's latest word on what it holds from this ledger, even when lower: it may
-        // have lost data. No entry means it holds nothing from this ledger.
-        const ack = older ? { choices: peer.acked_choices, reviews: peer.acked_reviews } : update.acks.find(entry => entry.origin === own) ?? { choices: 0, reviews: 0 };
+        // The peer's word on what it holds from this ledger counts from every update, even when
+        // lower (it may have lost data); no entry means it holds nothing. Ignoring it on an older
+        // update could stall two machines that both resend from the start (Codex round 9). A
+        // stale one costs at most a resend the peer ignores, or a gap it refuses and --full ends.
+        const ack = update.acks.find(entry => entry.origin === own) ?? { choices: 0, reviews: 0 };
         const latest = statement('SELECT coalesce(max(heard), 0) AS n FROM room_sync_peers WHERE room_id = ?').get(roomId).n;
         const heard = older || (peer.heard > 0 && peer.heard === latest) ? peer.heard : latest + 1;
         statement(`INSERT INTO room_sync_peers (room_id, origin, got_choices, got_reviews, acked_choices, acked_reviews, heard) VALUES (?, ?, ?, ?, ?, ?, ?)

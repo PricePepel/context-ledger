@@ -10911,3 +10911,29 @@ No high. Four medium and three low.
 - (low) A refused pull still migrates an older ledger file first. That is how every write command opens the ledger, and ADR-19 says so for `receive`; no change.
 - (low) The browser route and the HTTP and MCP surfaces stay with R3b; the MCP paging test above covers the one surface change.
 - (low) The results on the final commit follow under "R3 results".
+
+### R3 review round 9 (Codex, security focus, commit 66e181c)
+
+No high. Two medium and three low.
+
+- (medium, fixed) Two machines that both resent from the start ignored each other's acknowledgement on a first batch that ended behind what they held, so neither moved on and new choices never arrived. That stalls the room state the two machines agree on, so it was fixed: a pull takes the peer's acknowledgement from every update. A stale one costs at most a resend the peer ignores, or a gap it refuses and `--full` ends. Test: "two machines that both resend from the start do not stall" (fails with the old rule).
+- (medium, to R3b) The room view's choice query still scans the pulled log across rooms before the indexed `max`, and the review query walks a node's history; reads grow with what was pulled. Performance, not correctness.
+- (low, to R3b) `agreedProposalIds` comes before the `syncedReviews` sections in MCP paging, so an agreement that changes between two `room_read` calls can shift a review's item number.
+- (low, to R3b) The two-machine test calls the store, not the browser confirmation route; HTTP and MCP surface tests are in R3b.
+- (low, fixed) The results on the final commit follow under "R3 results".
+
+### R3 stop rule (set 2026-12-01 by the coordinating session, as for D4b)
+
+From round 10 on, only these block the merge: a high finding; or a medium that touches signature checks, the order of the event chain, or the room state two machines agree on. Other mediums (paging, lookups, user-experience corners) go to Backlog card R3b, each with its example. Round 9 already meets the rule: its one blocking medium is fixed and the other findings are in R3b.
+
+| Round | Reviewer | Commit | High | Medium | Low |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Claude subagent | b5672b2 | 0 | 2 | 4 |
+| 2 | Codex | 885348c | 0 | 5 | 5 |
+| 3 | Codex | b8125ec | 0 | 5 | 4 |
+| 4 | Codex | 901c8b2 | 0 | 6 | 3 |
+| 5 | Codex | 60cb01c | 0 | 7 | 4 |
+| 6 | Claude subagent | 694cbd3 | 0 | 1 | 4 |
+| 7 | Codex | b37949f | 0 | 4 | 5 |
+| 8 | Codex | 12238ee | 0 | 4 | 3 |
+| 9 | Codex | 66e181c | 0 | 2 (1 blocking, fixed) | 3 |

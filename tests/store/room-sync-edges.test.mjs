@@ -108,3 +108,40 @@ test('R3 Codex round 8: each origin\'s latest event on a node is found through a
     raw.close();
   }
 });
+
+test('R3 Codex round 9: two machines that both resend from the start do not stall', t => {
+  const { a, b, roomId, p1, p2 } = pair(t);
+  a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
+  a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'confirm' });
+  b.store.decide(roomId, { proposalId: p1, party: 'ben', choice: 'confirm' });
+  b.store.decide(roomId, { proposalId: p2, party: 'ben', choice: 'reject' });
+  sync(a, b, roomId);
+  sync(b, a, roomId);
+  // Both forget what the other acknowledged, so both start from the beginning, and each
+  // start is behind what the other already holds.
+  for (const side of [a, b]) {
+    side.store.close();
+    const raw = new DatabaseSync(side.path);
+    raw.exec('UPDATE room_sync_peers SET acked_choices = 0, acked_reviews = 0');
+    raw.close();
+    side.store = openStore(side.path);
+  }
+  try {
+    const fromA = a.store.buildRoomUpdate(roomId).update;
+    const fromB = b.store.buildRoomUpdate(roomId).update;
+    assert.deepEqual([fromA.since.choices, fromB.since.choices], [0, 0]);
+    // Each sends only a first batch (one choice), behind what the other already holds.
+    const firstBatch = update => relink({ ...update, complete: false, upTo: { ...update.upTo, choices: 1 }, choices: update.choices.slice(0, 1) });
+    b.store.receiveRoomUpdate(viaFile(firstBatch(fromA)));
+    a.store.receiveRoomUpdate(viaFile(firstBatch(fromB)));
+    // Each still takes the other's acknowledgement, so neither starts over again.
+    assert.equal(a.store.buildRoomUpdate(roomId).update.since.choices, 2);
+    assert.equal(b.store.buildRoomUpdate(roomId).update.since.choices, 2);
+    a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'reject' });
+    sync(a, b, roomId);
+    assert.equal(state(b.store, roomId, p1).choices.ana, 'reject');
+  } finally {
+    a.store.close();
+    b.store.close();
+  }
+});
