@@ -10002,3 +10002,94 @@ This card does not touch security, export or signing, so no human review is requ
 - `npx playwright test`: 74 passed, 1 skipped.
 - `python -m unittest discover -s tests -t .` in `runtime/` on Windows (no torch): 653 tests, OK, 160 skipped. `tests.test_latent_pairs`: 94 tests, 2 skipped on Windows (the sigma arithmetic without torch, the directory link without the right to create one).
 - In WSL with torch, on CPU: `tests.test_latent_pairs` at the round 3 commit, 89 tests, OK, none skipped. The round 4 changes (5 more tests, Python only) were run on Windows; the GPU machine's venv was not used again after the pause.
+
+## T1d — Mapper library in the runtime (defined 2026-11-30, before the code)
+
+Card: T1d on the delivery board. It connects T1a's library (`runtime/latent_hub/library.py`, PR #111) to the runtime. Design: `docs/mapper-hub.md` section 5. This card and its tests download no model and no mapper. The pull command is for the user to run.
+
+### What is built
+
+- **Ruslan's rule 1, safetensors only** (`latent_hub/safetensors_file.py`, standard library). The runtime turns a library file into tensors only through a parser of the safetensors format written here. The parser expects:
+  - an 8-byte header length;
+  - a JSON header with no repeated keys;
+  - tensors whose offsets cover the data exactly, with no gap or overlap;
+  - metadata made only of strings.
+
+  A pickle, a `torch.save` archive or anything else is refused by name, even when its SHA-256 matches the manifest. Nothing in `latent_hub` calls `torch.load`, `pickle` or `numpy.load`. Tensors are made with `torch.frombuffer` from the checked bytes, so the `safetensors` package is not needed.
+- **Ruslan's rule 2, our own checksums** (`latent_hub/registry.py`). The runtime and the pull command use one manifest only: `runtime/latent_hub/manifest.json`, shipped inside the `latent_hub` package.
+  - Neither takes a manifest path, address or option.
+  - The server that hosts the files is asked only for the files themselves, never for a manifest or a checksum file.
+  - The loader reads no checksum from a file's own header.
+  - Until parts are published, the package ships no manifest. The runtime (with `LATENT_HUB` set) and the pull command both stop with a sentence saying so.
+- **File header** (T1a's Codex finding 12). Each file's safetensors metadata holds exactly `format` (`context-ledger-mapper`), `hub` (the hub id), `role` and `build` (the build key), plus an optional `config`. The loader refuses a file whose values differ from the manifest's part and hub, and a file with other keys.
+- **Hardened library folder** (`latent_hub/store.py`; T1a's Codex finding 2). The file functions move here from `library.py`.
+  - The folder is refused when it is a symbolic link, a junction (any reparse point on Windows) or not a folder.
+  - A stored part is refused when it is a link or a junction, is not a regular file, or has more than one hard link.
+  - A part is also refused when the file opened is not the file `lstat` checked.
+  - On POSIX a part is opened with `O_NOFOLLOW`, and the folder is created private to the user.
+- **Build keys from the loaded models** (`latent_hub/buildkey.py`, standard library). A model's key is computed from the files `from_pretrained` loads from the local Hugging Face cache (`HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`):
+  - the revision, from `refs/main`;
+  - the SHA-256 of every weights file and tokenizer file;
+  - the shape, from `config.json`;
+  - the quantisation, from its `quantization_config`, else `bf16` (the dtype the runtime loads with);
+  - the cache type, `bf16`.
+
+  A model that is not in the cache gets no key, and its routes are refused by name.
+- **The registry on `Library`** (`latent_hub/serve.py`). The runtime is started with `LATENT_HUB=<library folder>` and `LATENT_HUB_MODELS=<model ids>`.
+  - It computes the keys and asks the library about every ordered pair.
+  - It registers each offered route on the existing `MapperRegistry`, after loading both parts through the checks above.
+  - A pair the library refuses is registered as a refusal. `POST /latent/transfer` then answers 501 with the library's own sentence, which names the model and the reason, instead of the generic one.
+  - `GET /latent/mappers` lists the routes and the refusals.
+- **The receipt.** A hub route's receipt gains `hub`, `hubLibrary`, `routeKind`, `encoderSha256` and `decoderSha256` (null where the pivot stands). The ledger's `cleanTransferReceipt` checks their form and keeps them, so they reach the `latent_transfer` tool's result.
+- **The pull command** (`python -m latent_hub pull`, run from `runtime/`). It takes:
+  - the models, with `--model` (repeated);
+  - the https base address the files are served from, with `--from`;
+  - the folder, with `--folder` (default `LATENT_HUB`).
+
+  It prints the files it would fetch, with their sizes and the total, and downloads only with `--yes`. Each file is checked against the shipped manifest, then as safetensors with its header. A file that fails is deleted.
+
+### What is tested and the expected result
+
+The tests are in `runtime/tests/latent_hub/` and use the standard library only; torch checks skip without torch. They use safetensors files they write themselves, a fake opener in place of a server, and synthetic Hugging Face cache folders.
+
+- E1 (rule 1).
+  - A pickle file and a `torch.save`-style zip whose size and SHA-256 are in the manifest are refused at load, with a sentence naming the format.
+  - These are also refused: a truncated header, a header length past the end of the file, repeated JSON keys, overlapping or gapped offsets, a shape that does not match its bytes, an unknown dtype, and metadata that is not strings.
+  - A source scan finds no `torch.load`, `pickle` or `numpy.load` in `latent_hub`.
+  - With torch, a loaded file gives tensors equal to what was written.
+- E2 (rule 2).
+  - The pull command's parser has no option that takes a manifest.
+  - A fake server serves other bytes, plus a `manifest.json` and a `.sha256` file that agree with those bytes. The download is refused, and the server's log shows only the part's own address was requested.
+  - A `manifest.json` placed in the library folder is ignored: registration still uses the shipped manifest.
+  - `registry.shipped()` reads only the file in the package folder. Without that file, the runtime and the pull command stop with the fixed sentence.
+- E3 (header). A file is refused, even when its checksum is in the manifest, if its `hub`, `role` or `build` differs from the manifest, if it lacks one of them, or if it has an extra key.
+- E4 (folder).
+  - Load and pull refuse the folder when it is a symbolic link (where the OS lets the test make one) or a junction (Windows, `mklink /J`, no admin needed).
+  - A part that is a symbolic link, or that has a second hard link, is refused.
+  - A part swapped between `lstat` and open is refused.
+- E5 (build keys).
+  - A synthetic cache gives the same key as `library.build_key` on the same values.
+  - Changing one weights byte, one tokenizer byte, the revision or the quantisation changes the key.
+  - A model missing from the cache gives no key.
+- E6 (registry and receipt). Set-up: a synthetic library and two loaded builds.
+  - The offered route is registered. The transfer's receipt carries the hub id, the kind and both SHA-256s.
+  - The other direction, which nobody measured, answers 501 with the library's sentence naming the model.
+  - A stored part that fails any check at startup leaves its route refused, not served.
+  - `tests/latent-transfer.test.mjs`: the ledger keeps the five fields when they are well formed and turns malformed ones to null.
+- E7 (pull).
+  - Without `--yes`, nothing is downloaded.
+  - With `--yes`, the parts of the named models are fetched and stored under their SHA-256.
+  - A part that matches its checksum but fails the header check is deleted.
+- E8. Every earlier test passes, including `runtime/tests/test_latent_hub.py` against the moved file functions.
+
+Clarifications (Ruslan was not asked; the recommended answer was taken for each):
+- Q: Which package is "the package" the manifest ships in? → A: The `latent_hub` Python package in the repository (`runtime/latent_hub/manifest.json`). The runtime is not in the npm package, so the checkout's git history covers the manifest.
+- Q: Ship a manifest now, for L5's mappers? → A: No, for three reasons:
+  - their files are `torch.save` checkpoints;
+  - they are not hosted anywhere;
+  - the Qwen2.5-3B licence question (mapper-hub.md section 6) is open.
+
+  The package ships no manifest until a card publishes parts in safetensors.
+- Q: Does this card run a hub route on the models? → A: No. Running the parts on loaded models is T1b's runner (GPU). Here a verified route is registered with a runner factory. Without one, the route answers 501, saying its parts are verified and the runner is not built yet. The receipt tests use a fake runner.
+- Q: Where do the files come from? → A: The user gives the https base address with `--from`. No host is built in, because none has been decided. The host is untrusted either way.
+- Q: Check every folder above the library folder for links too? → A: No. Some links on those paths were not made by the user, such as `/var` on macOS or Windows short names in CI. Only the library folder and its files are checked.
