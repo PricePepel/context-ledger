@@ -10017,7 +10017,7 @@ Card C17. In C15 the sealed latent team scored 0 of 166 on split facts, no bette
 | price | `A pen costs $6.` `A cap costs $13.` `Dee buys 4 pens and one cap.` | How many dollars does Dee pay? | 4 × 6 + 13 |
 | chain | `Eve has 40 cards.` `Fay has 12 fewer cards than Eve.` `Gus has 7 more cards than Fay.` | How many cards does Gus have? | 40 − 12 + 7 |
 
-- The numbers are drawn at random for each question: 2 to 60 in sum; prices 2 to 30 and a count of 2 to 9 in price; a start of 20 to 60 and changes of 2 to 30 in chain. So no question can be memorised. Answers do repeat across questions: 250 of seed 1's 300 answers are also an answer in seed 0's set (188 when each is matched once), and no question occurs in both.
+- The numbers are drawn at random for each question: 2 to 60 in sum; prices 2 to 30 and a count of 2 to 9 in price; a start of 20 to 60, a decrease of 2 to 30 (at most two below the start) and an increase of 2 to 30 in chain. So no question can be memorised. Answers do repeat across questions: 250 of seed 1's 300 answers are also an answer in seed 0's set (188 when each is matched once), and no question occurs in both.
 - **Held out:** the training questions and the test questions use disjoint lists of names and objects, and different seeds. The test set is 300 questions, 100 per family. A dev set of 150 questions comes from the training lists with a third seed. It is used only to check that training runs, never to pick a result on the test set.
 - **Who sees what:** fact k goes to thinking agent k, with the ask (C15's `deal`). The Solver sees only the ask. The team is **sealed** (C15's `team.chain(sealed=True)`): every agent's prompt is hidden from the later agents and from the Solver. So the facts can reach the Solver only through what each agent leaves visible: its latent steps and its turn-closing tokens. The keys and values of both were computed while the agent read its fact (see the review record; the design missed the closing tokens).
 
@@ -10113,7 +10113,7 @@ Reading:
 
 ### Run 2 plan (written 2026-11-29 after run 1's negative result, before run 2)
 
-Run 1 failed the gate (results below). Both of its training runs levelled off at about the same loss, 0.45 to 0.57 from step 150, with the thinking agents frozen. So the second attempt lets the thinking agents learn to write:
+Run 1 failed the gate (results above). Both of its training runs levelled off at about the same loss, 0.45 to 0.57 from step 150, with the thinking agents frozen. So the second attempt lets the thinking agents learn to write:
 
 - **The LoRA is on in every turn** (`train --lora-scope all`): the thinking agents write with it and the Solver reads with it. The adapter still trains with soft thoughts. The random control trains the same LoRA, everywhere, on random thoughts.
 - Learning rate 5e-4 (run 1: 2e-4). Everything else as in run 1: 3,000 questions, batch 4, 750 steps, m = 8, 256 new tokens.
@@ -10177,4 +10177,17 @@ Repeat check: item 7 breaks the section 6 rule on terminal output. No earlier C-
 7. *(low, code)* An error could print the output path raw (section 6). The message no longer includes it.
 8. *(low, tests)* The held-out test did not try a report that declares 300 questions but answers 299. It does now.
 
-Repeat check: item 7 repeats round 2's item 7 (the section 6 terminal rule, in this module). The fix removes the path from the message. As round 2 says, no `scripts/check.mjs` pattern can tell a Python message carrying user text from a safe one. The module's printed lines all go through `json.dumps` now, and the one exception message carries no user value.
+Repeat check: item 7 repeats round 2's item 7 (the section 6 terminal rule, in this module). The fix removes the path from the message. As round 2 says, no `scripts/check.mjs` pattern can tell a Python message carrying user text from a safe one. The module's printed lines all go through `json.dumps` now. Round 4 found that this sentence was wrong: two `combine` errors still print a system key, which carries `--tag` (round 4, item 1).
+
+**Round 4, the last** (commit 6727558, after main's board edits were merged in). Codex hit its usage limit three times on this round, and the local Claude CLI was too old for another model. So this round was a read-only subagent on Claude Fable 5.2, a different model from the one that wrote the code (Opus 5.5). It was given the eval, the diff and AGENTS.md, not the chat history.
+
+It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and `check.mjs` (393 files, no findings). It recomputed every figure with the module's own code: the accuracies, the family splits, the six p-values, the trainable sizes, 750 steps and the seed overlap. All match. It found no duplicate question within a set and no dev question among the training ones. Every round 3 finding is fixed; it confirmed by reverting items 2, 3 and 6 that their tests then fail.
+
+**No high or medium finding.** As AGENTS.md section 4 says, the four low findings go to Backlog card C17b without a new round:
+
+1. *(low, a repeat of round 2's and round 3's item 7)* Two `combine` errors interpolate a system key read back from a report, and the key carries `--tag` raw. A tag with an escape sequence or a bidi character reaches the terminal unescaped. Under the repeat rule, the fix should be a single helper that every message with a variable goes through, plus a test. The sentence in round 3's repeat check that said otherwise is corrected above.
+2. *(low, tests)* Since round 3 refuses a random checkpoint for the latent system, the mixed-checkpoint test no longer guards the run-id comparison. Two soft runs' parts would still be refused, but no test shows it.
+3. *(low, code)* Only the gate checks provenance. `--tag base` or `--tag rreader` on the wrong checkpoint gives secondary systems misleading names.
+4. *(low, reproducibility)* `combine` needs a `provenance` field that run 1's retained reports, written before round 2, do not have. So run 1's table cannot be rebuilt by `combine` from those reports without rerunning its eval on the GPU from the legacy checkpoints. The figures above came from run 1's own `combine` at the time.
+
+It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
