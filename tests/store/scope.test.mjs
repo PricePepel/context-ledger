@@ -183,7 +183,8 @@ test('a scoped briefing leaves out the links, state and linked graphs of nodes i
   const sunday = store.getGraphContext(leo.id, { question: 'Sunday' }).text;
   assert.deepEqual(nodeIds(sunday).sort(), ['demo', 'record'], 'the goal one edge away comes as a neighbour');
   assert.match(sunday, /^- record advances demo$/mu);
-  for (const hidden of ['port', 'pairing', 'gpu-owner', '## links', 'linked graph', ali.id]) assert.ok(!sunday.includes(hidden), hidden);
+  for (const hidden of ['old-port', 'pairing', 'gpu-owner', '## links', 'linked graph', ali.id]) assert.ok(!sunday.includes(hidden), hidden);
+  assert.match(sunday, /^left out: decision port: The ledger stays on port 4317$/mu, 'G9c: named by ID and label, no node line or link');
   assert.match(sunday, /^ready actions: record$/mu);
   // Card G9b: a left-out decision or question is counted, never read as none.
   assert.match(sunday, /^current decisions: 1 left out$/mu);
@@ -239,21 +240,6 @@ test('G9b: a node dropped by the budget is counted too', () => {
   assert.ok(!nodeIds(cut).includes('gpu-owner'), 'the budget dropped the question');
   assert.match(cut, /^open questions: 1 left out$/mu);
   assert.match(cut, /left out for a budget of \d+ tokens; call context_for without a question for the whole graph\n$/u);
-  store.close();
-});
-
-test('G9b review: a rendered list with one item shown and one left out names the first and counts the second', () => {
-  const store = openStore(':memory:');
-  const session = store.importTranscript({ provider: 'claude', source: 'two.jsonl', transcript: [
-    say('The ledger stays on port 4317.'), say('The server binds to loopback only.'),
-  ].join('\n') });
-  const graph = store.publishGraph({ version: 2, sessionId: session.id, party: 'leo', edges: [], nodes: [
-    { id: 'port', kind: 'decision', label: 'The ledger stays on port 4317', evidenceLines: [1] },
-    { id: 'loopback', kind: 'decision', label: 'The server binds to loopback only', evidenceLines: [2] },
-  ] });
-  const { text } = store.getGraphContext(graph.id, { question: 'port' });
-  assert.match(text, /^current decisions: port; 1 more left out$/mu);
-  assert.ok(!text.includes('loopback'));
   store.close();
 });
 
@@ -436,9 +422,11 @@ test('the context route checks question and budget with fixed messages', async t
   assert.equal(astral.status, 200, '500 characters outside the BMP are within the limit');
   // A briefing too long for one MCP page, through the real route and the adapter.
   const big = await post('/api/import', { provider: 'claude', source: 'big.jsonl', transcript: say('Port '.repeat(20) + 'notes.') });
-  const nodes = Array.from({ length: 99 }, (_, index) => ({ id: `port-${index}`, kind: 'decision', label: `Port note ${index} ${'with many words '.repeat(28)}`, evidenceLines: [1] }));
+  const nodes = Array.from({ length: 98 }, (_, index) => ({ id: `port-${index}`, kind: 'decision', label: `Port note ${index} ${'with many words '.repeat(28)}`, evidenceLines: [1] }));
   // G9b review: one open question the question does not match, so the pages carry its count.
   nodes.push({ id: 'gpu-owner', kind: 'question', to: 'ali', status: 'open', label: 'Who owns the GPU box?', evidenceLines: [1] });
+  // G9c: one constraint the question does not match, so the pages name it once.
+  nodes.push({ id: 'loopback', kind: 'constraint', label: 'Bind to loopback only', evidenceLines: [1] });
   const bigGraph = (await post('/api/graphs', { version: 2, sessionId: big.session.id, party: 'leo', nodes, edges: [] })).graph;
   const client = mcp(t, Number(new URL(origin).port), { CONTEXT_LEDGER_DB: database });
   const pages = [];
@@ -459,6 +447,7 @@ test('the context route checks question and budget with fixed messages', async t
   assert.equal(joined.match(/^open questions: 1 left out$/gmu)?.length, 1);
   assert.equal(joined.match(/call context_for without a question for the whole graph/gu)?.length, 1);
   assert.ok(!joined.includes('gpu-owner') && !joined.includes('GPU'));
+  assert.equal(joined.match(/^left out: constraint loopback: Bind to loopback only$/gmu)?.length, 1);
 });
 
 test('review round 2: ASCII words find mixed-script labels, and letter pairs end at whole letters', () => {

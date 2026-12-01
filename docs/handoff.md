@@ -8,6 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
+
+Branch `claude/g9c-scoped-briefing-a6be6d`. A `context_for` briefing scoped to a question now ends its state section with one `left out: <kind> <id>: <label>` line per current decision and constraint it did not show, so an agent that asked a narrow question sees which requirements it missed (D4 round 1). Labels pass through `inlineText`. The lines count toward the budget. Because they can make a briefing with fewer nodes longer, `scopedText` tries every node count from the most down and refuses with the smallest size seen. Unscoped briefings are unchanged byte for byte. The eval, results and three review rounds (Sonnet, since Codex was rate-limited) are in the G9c section of [the eval log](evals.md).
+
+Next owner: rerun the D4 website build with the round 1 setup to see whether builders that make a scoped call now keep the requirements. If small budgets on graphs with many constraints are refused too often in practice, revisit the eval's "no cap" answer.
+
 ## Current checkpoint — D4b scorer edge cases (2026-12-01)
 
 D4b (PR #139) fixes the four synthetic pages that D4 review round 12 left open in the website-demo scorer: a bracketed one-time fee before the monthly $18, a dash that starts a note after "close at 3pm", Tuesday's own hours after another day's closure, and "Tuesday, closed.". After 13 review rounds, each check keeps the old reading and changes it only on narrow allow-listed patterns (docs/evals.md, D4b). Inputs left as before are on Backlog card D4c. The page-reading half of `demo/roaster.mjs` moved unchanged to `demo/page-text.mjs`, so `roaster.mjs` is 385 lines and its entry left `scripts/file-size-baseline.json`. Tests: `tests/roaster-d4b.test.mjs`, arranged by eval item. The 25 saved sites (outside Git, in the `context-ledger-web` checkout's `demo/out/website`) rescore identically. Next owner: D4c's lasting fix is to score the rendered page in a headless browser, which needs an ADR for the runtime dependency.
