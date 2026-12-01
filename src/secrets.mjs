@@ -223,6 +223,7 @@ const placeholderAt = (text, start, stop) => stop - start <= judgedMax && isPlac
  */
 function lineTails(text, otherLeads = []) {
   const found = [];
+  const longs = [];   // whether each found candidate's judged value is past maxJudged
   const leads = [...otherLeads];
   for (const rule of freeTextLeads) {
     const pattern = new RegExp(rule.lead.source, rule.lead.flags);
@@ -250,7 +251,7 @@ function lineTails(text, otherLeads = []) {
       if (!long && isPlaceholder(text.slice(start, valueEnd))) continue;
       const closed = Boolean(quote) && valueEnd < end;
       // The quote is kept for the copy search (P4d): it may stand before Bearer, not the value.
-      const candidate = { kind: rule.kind, start, end, prefix: 0, valueEnd, closed, long, quote };
+      const candidate = { kind: rule.kind, start, end, prefix: 0, valueEnd, closed, quote };
       if (quote && !closed) {
         // The judged value runs to the line end ("x". is not a stand-in), but what the quotes
         // hold is a value of its own (review W2-14).
@@ -259,13 +260,14 @@ function lineTails(text, otherLeads = []) {
         if (close < end && close > start) candidate.quotedEnd = close;
       }
       found.push(candidate);
+      longs.push(long);
       // After a closed quote, the next lead is looked for after it; otherwise right after this lead.
       pattern.lastIndex = Math.max(pattern.lastIndex, closed ? valueEnd + 1 : start);
     }
   }
   leads.sort((a, b) => a - b);
   const kept = [];
-  for (const candidate of found) {
+  found.forEach((candidate, index) => {
     const stop = candidate.valueEnd;
     let low = 0;
     let high = leads.length;
@@ -277,13 +279,12 @@ function lineTails(text, otherLeads = []) {
     const later = low < leads.length && leads[low] < stop ? leads[low] : null;
     // A long value is a stand-in as P4c judged it (review W2-17), judged once: a value that
     // holds another assignment never is one, so only the last on its line, or a quoted one,
-    // is read by the stand-in rules.
-    const long = candidate.long;
-    delete candidate.long;
-    if (long && later === null && isPlaceholder(text.slice(candidate.start, stop))) continue;
+    // is read by the stand-in rules. (The flag is kept apart, in longs: deleting a property
+    // from each candidate made later reads of it slow.)
+    if (longs[index] && later === null && isPlaceholder(text.slice(candidate.start, stop))) return;
     candidate.coreEnd = later !== null && !candidate.closed ? later : stop;
     kept.push(candidate);
-  }
+  });
   return kept;
 }
 

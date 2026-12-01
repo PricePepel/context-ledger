@@ -47,12 +47,13 @@ export function redactSession(session) {
     if (!spans.length) return;
     // Both lists sorted by start: each candidate takes the kind of the finding holding it.
     let at = 0;
-    let tailEnd = -1;
+    const tailEnds = new Map();
     for (const candidate of [...candidates(field.text), ...spans].sort((a, b) => a.start - b.start)) {
-      // One free-text tail per line (W2 reads every lead; a later tail is inside the first).
+      // One free-text tail per rule per line, as before W2 (W2 reads every lead; a later tail of
+      // the same rule lies inside the first, whose entries hold the value after each name).
       if (candidate.coreEnd !== undefined) {
-        if (candidate.start < tailEnd) continue;
-        tailEnd = candidate.end;
+        if (candidate.start < (tailEnds.get(candidate.kind) ?? -1)) continue;
+        tailEnds.set(candidate.kind, candidate.end);
       }
       while (at < spans.length - 1 && spans[at].end <= candidate.start) at += 1;
       const holder = spans[at].start <= candidate.start && candidate.start < spans[at].end ? spans[at] : candidate;

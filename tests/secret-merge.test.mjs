@@ -13,11 +13,24 @@ const session = (...texts) => ({
   messages: texts.map((text, index) => ({ role: 'user', line: index + 1, text })),
 });
 
-test('W2 x P4d: a free-text candidate keeps the quote that stands before Bearer', () => {
+test('W2 x P4d: a free-text candidate still carries the quote before Bearer, for the copy search', () => {
   const text = '{"Authorization": "Bearer Zx81kQp2Lm47"}';
   const tail = candidates(text).find(candidate => candidate.kind === 'bearer-token');
-  assert.equal(tail.quote, '"', 'the copy search reads the quoted value through it (P4d)');
+  assert.equal(tail.quote, '"', 'P4d reads the quoted value through it');
   assert.notEqual(tail.coreEnd, undefined, 'and W2 still bounds the assignment itself');
+});
+
+test('W2 x P4d: a Bearer value far into a password line keeps its own tail, as on main', () => {
+  // Review W2-26: the copy search kept one free-text tail per line, across both rules, so a
+  // Bearer value past the first tail's 64 Ki read stayed readable in a later message. It keeps
+  // one tail per rule per line, as main does.
+  const filler = 'x'.repeat(70_000);
+  for (const line of [`password=Zx81kQp2Lm47 ${filler} Authorization: Bearer Hq52rTy8Bn31`,
+    `Authorization: Bearer Hq52rTy8Bn31 ${filler} password=Zx81kQp2Lm47`]) {
+    const later = redactSession(session(line, 'copied Zx81kQp2Lm47 and Hq52rTy8Bn31')).session.messages[1].text;
+    assert.ok(!later.includes('Zx81kQp2Lm47'), later);
+    assert.ok(!later.includes('Hq52rTy8Bn31'), later);
+  }
 });
 
 test('W2 x P4d: copies of both values on one line are removed from a later message', () => {
