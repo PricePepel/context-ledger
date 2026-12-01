@@ -7,7 +7,7 @@ import parcelSchema from '../schemas/parcel-v1.schema.json' with { type: 'json' 
 import { artifactId, checkArtifact } from './artifacts.mjs';
 import { InputError } from './errors.mjs';
 import { nodeArtifacts, packetCitations, packetId, validateGraph } from './graph.mjs';
-import { findSecrets, redactSession } from './secrets.mjs';
+import { findSecrets, redactSession } from './redact-session.mjs';
 import { sourceName } from './text.mjs';
 
 export const parcelFormat = 'context-ledger-parcel';
