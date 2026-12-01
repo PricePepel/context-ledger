@@ -196,12 +196,15 @@ function monthlyClub(text) {
     const after = text.slice(price.index + price[0].length, price.index + price[0].length + 80);
     const blocksBefore = before.split('|');
     // The sentence before the price, from the last amount in it on: words before that amount are its.
-    const pieces = blocksBefore.at(-1).split(/[.!?]\s/u).pop().split(new RegExp(amount.source, 'gu'));
+    // A bracket right after an amount is that amount's ("$5 (one-time fee), then $18"), even with
+    // an amount inside; it is left as "()", so words after it are not taken for the amount's own.
+    const sentence = blocksBefore.at(-1).split(/[.!?]\s/u).pop()
+      .replace(new RegExp(String.raw`(${amount.source})\s*(\([^)]*\)|\[[^\]]*\])`, 'gu'), '$1 ()');
+    const pieces = sentence.split(new RegExp(amount.source, 'gu'));
     // Qualifier words right after an earlier amount are that amount's ("$5 one-time signup fee,
-    // then $18 per month"), and so is a bracket right after it ("$5 (one-time fee), then $18").
+    // then $18 per month").
     const sentenceBefore = pieces.length > 1
-      ? pieces.at(-1).replace(/^\s*(\([^)]*\)|\[[^\]]*\])/u, '')
-        .replace(/^\s*(one[\s\p{Pd}]?time|up[\s\p{Pd}]?front|once)\b/u, '') : pieces[0];
+      ? pieces.at(-1).replace(/^\s*(one[\s\p{Pd}]?time|up[\s\p{Pd}]?front|once)\b/u, '') : pieces[0];
     // A heading's "§" at the start of the next block does not hide what it says.
     const [own, rawNext = ''] = after.split('|');
     const next = rawNext.replace(/^\s*§/u, '');
@@ -222,16 +225,19 @@ function monthlyClub(text) {
 // orders at 3pm" is not when the café closes.
 const hoursWords = /\b(open|opens|opening|hours|close|closes|closing|daily|weekdays?|weekends?|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)s?\b/u;
 const dayName = String.raw`(mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(day)?s?\b`;
-// A time of day ("3pm", "8.30am", "15:00", "noon"), not a date or a count.
-const clock = String.raw`(\d{1,2}([:.]\d{2})?\s?(am|pm|a\.m\.|p\.m\.)(?!\p{L})|\d{1,2}[:.]\d{2}(?!\d)|noon\b|midnight\b)`;
+// A time of day ("3pm", "8.30am", "15:00", "noon"), not a date ("15.03") or a count.
+const clock = String.raw`(\d{1,2}([:.]\d{2})?\s?(am|pm|a\.m\.|p\.m\.)(?!\p{L})|\d{1,2}:\d{2}(?!\d)|noon\b|midnight\b)`;
 // D4b: after a dash (extra dashes, "~" or a bracket allowed), a range goes on to a time, a bare
-// hour ("- 9", not "- 15 minutes" or "- 10% off"), a spelled hour or end ("– six", "– late",
-// "– midnight") or a day with a time ("Fri 3pm – Sat 2am"). Other words start a note: "close at
+// hour or spelled hour standing alone ("- 9", "– six", "– half past nine"; not "- 2 free samples",
+// "- one last order" or "- 10% off"), an end word ("– late", "– dusk") or a day with a time
+// ("Fri 3pm – Sat 2am", "– Fri. 9pm", "– Saturday at 9pm"). Other words start a note: "close at
 // 3pm — last orders at 2:45", "7am–3pm — closed Tuesdays", "— Saturdays until 4".
-const spelled = String.raw`(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half past|late|close|dusk|dawn|sunrise|sunset|last call|until|till)\b`;
-const rangeOn = new RegExp(String.raw`^\s*(\p{Pd}[\s\p{Pd}~(]*(${clock}|\d{1,2}\b(?!\s*(%|percent|min|minutes?|hours?|hrs?|for\b|off\b))|${spelled}|${dayName}\s*${clock})|(to|until|till|through)\b)`, 'u');
-// A time that itself ends a range ("7am–3pm — Sat 8am-2pm") is a closing time whatever follows.
-const endsRange = new RegExp(String.raw`(${clock}|\d)\s*(\p{Pd}|to\b|until\b|till\b)\s*$`, 'u');
+const hour = String.raw`(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?!\d|[.,]\d)(?!\s*[\p{L}%])`;
+const spelled = String.raw`(half past\s+\S+|late|close|dusk|dawn|sunrise|sunset|last call|until|till)\b`;
+const rangeOn = new RegExp(String.raw`^\s*(\p{Pd}[\s\p{Pd}~(]*(${clock}|${hour}|${spelled}|${dayName}\.?\s*(at\s+)?${clock})|(to|until|till|through)\b)`, 'u');
+// A time that itself ends a range ("7am–3pm — Sat 8am-2pm", "7am through 3pm - …") is a closing
+// time whatever follows; a date before the dash ("March 15 - 3pm - 9pm") is not a range start.
+const endsRange = new RegExp(String.raw`(${clock}|(?<!\p{L}\s?)\b\d{1,2})\s*(\p{Pd}[\s\p{Pd}]*|to\b|until\b|till\b|through\b|thru\b)\s*$`, 'u');
 const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(match => {
   const lead = p.text.slice(Math.max(0, match.index - 25), match.index);
   const blockStart = p.text.lastIndexOf('|', match.index) + 1;
@@ -252,7 +258,7 @@ const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(
 // (private event)"); not "Tuesday 7am–3pm, closed Monday", "Open Wednesday and Tuesday, closed"
 // or "Tuesday, closed on holidays".
 const dayList = new RegExp(String.raw`^(\s|[&\p{Pd}]|and\b|${dayName})*[,;:]\s*$`, 'u');
-const ownTimes = new RegExp(String.raw`^\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}|[:\p{Pd}]?\s*(opens?\b|from\b|${clock}|\d{1,2}\s*(\p{Pd}|to\b)\s*\d))`, 'u');
+const ownTimes = new RegExp(String.raw`^\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}|[:\p{Pd}]?\s*(opens?\b|from\b|${clock}|\d{1,2}([.:]\d{2})?\s*(\p{Pd}|to\b)\s*\d))`, 'u');
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
   .some(({ 0: found, index }) => {
     if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;
@@ -261,8 +267,10 @@ const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${d
     if (found.startsWith('closed')) return !(/[,;]/u.test(found) && ownTimes.test(p.text.slice(end, end + 20)));
     const between = found.replace(new RegExp(`^${day}`, 'u'), '').replace(/closed$/u, '');
     if (!/[,;]/u.test(between)) return true;
-    const clause = p.text.slice(0, index).split(/[.|!?;]/u).pop();
-    return dayList.test(between) && !/\bopen/u.test(clause) && /^\s*([.|!?;,:(\p{Pd}]|$)/u.test(p.text.slice(end, end + 4));
+    // A clause ends at a full stop before a space, not inside "8.30am" or "Wed.,".
+    const clause = p.text.slice(0, index).split(/[.!?](?=\s)|[|;]/u).pop();
+    return dayList.test(between) && !/\bopen/u.test(clause)
+      && /^(\s*([.|!?;,:([]|$)|\s+\p{Pd}|\p{Pd}\s)/u.test(p.text.slice(end, end + 4));
   });
 
 /** The client's final word: 15 requirements, each a test on the page. */
