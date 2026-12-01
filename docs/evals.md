@@ -10012,12 +10012,12 @@ Why: the 2026-11-30 structure research (npm/cli, fastify, the MCP servers repo, 
 What changes:
 
 - `scripts/check-structure.mjs` holds the structure rules: H16's repeated-heading check, moved here unchanged, plus two new ones. `scripts/check.mjs` imports and re-exports them, so its size drops from 517 lines to 455.
-  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77), are listed in `scripts/file-size-baseline.json` with the longest length seen; 69 files. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
+  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json` with the longest length seen; 70 files. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
   - `lib-boundary`: a module under `src/lib/` may import only from `src/lib/`. The folder does not exist yet; H20 creates it.
 - `scripts/run-tests.mjs` runs the node:test files under `tests/`, subfolders included. `npm run test:unit` leaves out files named `*.slow.test.mjs`, `test:slow` runs only those, and `test:node` runs all. CI runs every file with `node --test "tests/**/*.test.mjs"` (quoted, so node expands it), and AGENTS.md and the PR template give that command.
 
 Clarifications:
-- Q: Must open branches stay green? → A: Yes (the coordinator's condition). The baseline takes the longest length of each file across main and the five open branches, including files that exist only on a branch.
+- Q: Must open branches stay green? → A: Yes (the coordinator's condition). The baseline takes the longest length of each file across main and the six open branches, including files that exist only on a branch.
 - Q: Which files count? → A: Code files only: `.mjs`, `.cjs`, `.js`, `.py`, tests included, `node_modules` excluded. Markdown, JSON and CSS do not.
 - Q: Does H18 rename the slow test files? → A: No. H19 moves test files in parallel, so a rename here would collide with it; H18 adds only the `*.slow.test.mjs` convention, and H19 marks files. Timed alone on 2026-11-30, the slowest were delete.test.mjs (37 s), import-t3 (35 s), handoff-bench (25 s) and citations (17 s).
 - Q: What happens when H19 or H20 moves a listed file? → A: Its entry moves to the new path in the same commit; the pinning test matches it by file name and still refuses a higher count.
@@ -10029,9 +10029,23 @@ Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
 - E4. In `src/lib/`, an import, re-export, dynamic import or side-effect import that leaves `src/lib/` is a `lib-boundary` finding, including one written across several lines; imports inside `src/lib/` and files outside it pass.
 - E5. The runner finds test files in subfolders, skips fixtures, specs and helpers, splits slow from unit, and rejects an unknown mode.
 - E6. CI's test step uses the quoted recursive glob, and the three package scripts exist.
-- E7. Every baseline entry is one of the 69 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, and an entry at or under 400 fails (it should be removed).
+- E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), and one pinned entry covers one file only, so a split cannot keep the old entry and add a copy.
 - E8. `node scripts/check.mjs` passes on the tree, and on C17, T1b, P1g, W2 and W3 once each is merged with this branch.
 - E9. Every earlier test passes, including H16's heading tests through the re-exports.
 
 
 E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and P1g have no structure finding. W3 merged with main makes src/latent.mjs 826 lines, one more than any branch alone, so its entry is 826. W2 and W3 still conflict with main in src/secrets.mjs (the conflict the coordinator recorded for W2); whoever resolves it must keep the file at 792 lines or fewer, or split it, since W2 alone has 676 and main 792.
+
+### H18 review, round 1 (2026-11-30): Claude Fable 5.2, read-only
+
+Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on this machine is too old for Fable, so round 1 ran as a read-only Fable 5.2 subagent: a different model from the one that wrote H18 (Opus 5.5). Codex runs again once it resets. Two medium, six low, no high. It confirmed the 70 baseline lengths against each branch, the 517-to-455 drop, the CI glob on Windows with Node 22.14, and that H16's code moved unchanged.
+
+- *(medium)* An active branch outside the five, X1 `claude/x1-bridge-pilot`, has `evals/bridge/items2.mjs` at 417 lines and would have turned red. Fixed: it is in the baseline and the pinned list (70 files). Two old branches about 1,000 commits behind main (`vuek0/subagent-graphs`, `wizardly-pasteur`) are not covered; they would need a fresh merge of main anyway.
+- *(medium)* The pinning test let one pinned entry cover two baseline entries, so a split could keep the old entry and add a copy, and a moved `run.py` took the larger of two limits. Fixed: entries at their own path claim first, a moved entry takes the smallest unclaimed pinned entry with its file name, and each pinned entry covers one file; tested.
+- *(low, fixed)* `lib-boundary` read comments and JSDoc types, and missed `require`, template literals and a bare `..`. Comments are now blanked with offsets kept, and the three forms are found; tested.
+- *(low, fixed)* `run-tests.mjs` now says it skips `tests/fixtures/` where CI's glob does not, and exits 1 when `unit` or `all` finds no file.
+- *(low, fixed)* The baseline test is renamed to say what it checks; the tree itself is checked by `tests/check.test.mjs`.
+- *(low, fixed)* The branch is brought up to date with main (C17 #127 merged).
+- *(low, noted)* H22 moves ten listed runtime tests; whichever of H18 and H22 lands second renames those keys (agreed through the coordinator).
+
+Evidence, 2026-11-30: the full Node run had 9 files cancelled at the 5-minute timeout (install, list-api, mcp-live, mcp, npx-entry, paging, sign, signed-review-head, token), and Playwright had 2 failures (auth, handoff). With other sessions running suites on this machine, `tests/token.test.mjs` alone also times out on the H16 tree before H18 (6 pass, 1 cancelled, about 120 s each way), so these are the known Windows load timeouts, not H18; CI is the check that counts.

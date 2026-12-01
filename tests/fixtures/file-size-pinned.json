@@ -1,6 +1,7 @@
 {
   "demo/roaster.mjs": 458,
   "demo/website-build.mjs": 425,
+  "evals/bridge/items2.mjs": 417,
   "evals/latent/perf-lib.mjs": 553,
   "public/app.js": 655,
   "runtime/latent_compare/report.py": 458,

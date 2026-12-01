@@ -1,7 +1,10 @@
 // Card H18: runs the node:test files under tests/, in subfolders too, so tests can move into
 // folders (card H19) without changing any command. A file named *.slow.test.mjs is slow.
 //   node scripts/run-tests.mjs unit|slow|all [node --test options...]
-// unit leaves the slow files out, slow runs only them, all runs every file (as CI does).
+// unit leaves the slow files out, slow runs only them, all runs every file. All three skip
+// tests/fixtures/, which holds no test files; CI's glob "tests/**/*.test.mjs" does not skip
+// it, so a test file put there would run in CI only. No unit or all files is an error; no
+// slow files is not, until H19 marks some.
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -26,6 +29,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const files = testFiles(root, mode);
   if (files.length === 0) {
     console.log(`run-tests: no ${mode} test files`);
+    if (mode !== 'slow') process.exitCode = 1;
   } else {
     const result = spawnSync(process.execPath, ['--test', ...options, ...files], { cwd: root, stdio: 'inherit' });
     process.exitCode = result.status ?? 1;

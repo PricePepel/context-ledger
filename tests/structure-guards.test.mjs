@@ -57,6 +57,13 @@ test('card H18: src/lib/ imports only from src/lib/', () => {
   assert.deepEqual(libBoundaryFindings('src/store.mjs', bad[0]), [], 'only files in src/lib/');
   assert.deepEqual(libBoundaryFindings('src/lib/sub/y.mjs', "import { a } from '../a.mjs';"), [], 'a parent inside src/lib/ is fine');
   assert.deepEqual(rules(checkFile('src/lib/x.mjs', utf8(bad[0]))), ['lib-boundary']);
+  // H18 round 1: require, template literals and a bare ".." count; comments do not.
+  for (const line of ["const s = require('../store');", 'const m = await import(`../store.mjs`);', "import { a } from '..';"]) {
+    assert.equal(libBoundaryFindings('src/lib/x.mjs', line).length, 1, line);
+  }
+  for (const line of ["/** @param {import('../store').Store} s */", "// was: import { a } from '../store'", "/* import '../x.mjs' */ const u = 'https://example.com/a';"]) {
+    assert.deepEqual(libBoundaryFindings('src/lib/x.mjs', line), [], line);
+  }
 });
 
 test('card H18: the test runner finds files in subfolders and splits slow ones out', async () => {
@@ -88,11 +95,11 @@ test('card H18: CI and package scripts run tests in subfolders too', () => {
   assert.equal(scripts['test:node'], 'node scripts/run-tests.mjs all');
 });
 
-test('card H18: the committed tree has no file over its budget, and the baseline only shrinks', () => {
+test('card H18: the size baseline only shrinks, and a moved entry cannot claim a second file', () => {
   const baseline = JSON.parse(readFileSync(join(repo, 'scripts', 'file-size-baseline.json'), 'utf8')).files;
-  // The 69 files longer than 400 lines on 2026-11-30 (main and the open branches C17, T1b,
-  // P1g, W2 and W3), with the longest length seen. An entry may go down or away, never up
-  // or in (H18).
+  // The 70 files longer than 400 lines on 2026-11-30 (main and the open branches C17, T1b,
+  // P1g, W2, W3 and X1), with the longest length seen. An entry may go down or away, never
+  // up or in (H18). The tree itself is checked by tests/check.test.mjs.
   const pinned = JSON.parse(readFileSync(join(repo, 'tests', 'fixtures', 'file-size-pinned.json'), 'utf8'));
   assert.deepEqual(baselineProblems(baseline, pinned), []);
   // A moved file (cards H19 and H20) keeps its entry under its new path, matched by file
@@ -102,18 +109,32 @@ test('card H18: the committed tree has no file over its budget, and the baseline
   assert.equal(baselineProblems({ 'tests/brand-new.test.mjs': 500 }, pinned).length, 1);
   assert.equal(baselineProblems({ 'src/store.mjs': 955 }, pinned).length, 1);
   assert.equal(baselineProblems({ 'src/store.mjs': 300 }, pinned).length, 1, 'an entry under the budget is removed instead');
+  // H18 round 1: one pinned entry covers one file, so a split cannot keep the old entry
+  // and add a copy, and a moved run.py takes the smallest matching limit, not the largest.
+  assert.equal(baselineProblems({ 'src/store.mjs': 954, 'src/store/store.mjs': 954 }, pinned).length, 1);
+  assert.deepEqual(baselineProblems({ 'runtime/tests/pairs/run.py': 452 }, pinned), []);
+  assert.equal(baselineProblems({ 'runtime/tests/pairs/run.py': 453 }, pinned).length, 1);
+  assert.deepEqual(baselineProblems({ 'runtime/latent_compare/run.py': 575, 'runtime/x/run.py': 452 }, pinned), [], 'the other run.py is still free');
 });
 
 function baselineProblems(baseline, pinned) {
-  const byName = new Map();
-  for (const [path, count] of Object.entries(pinned)) {
-    const name = path.split('/').at(-1);
-    byName.set(name, Math.max(byName.get(name) ?? 0, count));
-  }
   const problems = [];
-  for (const [path, count] of Object.entries(baseline)) {
-    const limit = pinned[path] ?? byName.get(path.split('/').at(-1));
-    if (limit === undefined) problems.push(`${path} was not over the budget when H18 landed, under this path or file name`);
+  const claimed = new Set();
+  const entries = Object.entries(baseline);
+  // Entries at their own path claim their pinned entry first; a moved entry then takes the
+  // smallest unclaimed pinned entry with the same file name.
+  for (const [path] of entries) if (path in pinned) claimed.add(path);
+  for (const [path, count] of entries) {
+    let limit = pinned[path];
+    if (limit === undefined) {
+      const name = path.split('/').at(-1);
+      const free = Object.keys(pinned).filter(key => !claimed.has(key) && key.split('/').at(-1) === name).sort((a, b) => pinned[a] - pinned[b]);
+      if (free.length) {
+        claimed.add(free[0]);
+        limit = pinned[free[0]];
+      }
+    }
+    if (limit === undefined) problems.push(`${path} was not over the budget when H18 landed, or its pinned entry is already used`);
     else if (!Number.isInteger(count) || count <= sizeBudget || count > limit) problems.push(`${path}: ${count} (limit ${limit})`);
   }
   return problems;

@@ -37,13 +37,20 @@ export function sizeFinding(path, text, allowed = knownSizes) {
 // imports only other modules in src/lib/, so a feature folder can move or split without
 // touching it.
 const libRoot = 'src/lib/';
-const relativeSpecifier = /\b(?:import|export)\b[^'"`;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']|\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']|\bimport\s*["'](\.{1,2}\/[^"']+)["']/gu;
+// A relative specifier ("..", "./x", "../x") in any quote, after `from`, `import(`, a bare
+// `import` or `require(` (H18 round 1).
+const relativeSpecifier = /(?:\b(?:import|export)\b[^'"`;]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(['"`])(\.{1,2}(?:\/[^'"`]*)?)\1/gu;
+// Comments are blanked out, keeping every offset, so an import written in a comment or a
+// JSDoc type is not a finding. "//" after a colon or a quote is left alone (a URL).
+const blankComments = text => text
+  .replace(/\/\*[\s\S]*?\*\//gu, comment => comment.replace(/[^\n]/gu, ' '))
+  .replace(/(^|[^:'"`\\])(\/\/[^\n]*)/gmu, (whole, before, comment) => before + ' '.repeat(comment.length));
 
 export function libBoundaryFindings(path, text) {
   if (!path.startsWith(libRoot) || !/\.(?:mjs|cjs|js)$/u.test(path)) return [];
   const found = [];
-  for (const match of text.matchAll(relativeSpecifier)) {
-    const target = match[1] ?? match[2] ?? match[3];
+  for (const match of blankComments(text).matchAll(relativeSpecifier)) {
+    const target = match[2];
     const resolved = posix.normalize(posix.join(posix.dirname(path), target));
     if (!resolved.startsWith(libRoot)) found.push({ index: match.index, target });
   }
