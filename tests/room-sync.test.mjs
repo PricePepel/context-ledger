@@ -1,4 +1,4 @@
-// Card R3 (ADR-23): a room's choices and review events move between the two machines whose
+// Card R3 (ADR-24): a room's choices and review events move between the two machines whose
 // parties made its graphs. Synthetic transcripts, parties and reviewer names only; the fake
 // token is put together from fragments so no committed file holds one whole.
 import assert from 'node:assert/strict';

@@ -108,7 +108,7 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       recorded.get(proposalId).set(party, choice);
     }
 
-    // Card R3 (ADR-23): choices pulled from another machine count only for the party whose
+    // Card R3 (ADR-24): choices pulled from another machine count only for the party whose
     // graph this ledger received, and only while exactly one of the two was received.
     selectReceived ??= database.prepare('SELECT 1 AS yes FROM session_excerpts WHERE session_id = ?');
     // Per origin, its latest choice for each proposal and party (the log keeps them all).

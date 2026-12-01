@@ -422,7 +422,7 @@ export function migrate(database, bootstrap = () => {}) {
         PRAGMA user_version = 8;
       `);
     }
-    // Card R3 (ADR-23): a log of room choices, and what other machines sent, kept apart.
+    // Card R3 (ADR-24): a log of room choices, and what other machines sent, kept apart.
     if (version < 9) database.exec(`${roomSyncSchema} PRAGMA user_version = 9;`);
     database.exec('COMMIT');
   } catch (error) {

@@ -1,4 +1,4 @@
-// Card R3 (ADR-23): `ledger room push` and `ledger room pull`. Push reads the ledger on one
+// Card R3 (ADR-24): `ledger room push` and `ledger room pull`. Push reads the ledger on one
 // read-only connection; pull stores an update in one transaction. Files and relays work as
 // R1's share and R2's relay do. Errors are fixed sentences; output is escaped.
 import { constants, lstat, open } from 'node:fs/promises';

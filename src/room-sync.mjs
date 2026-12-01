@@ -1,4 +1,4 @@
-// Card R3 (ADR-23): sync a room's choices and review events between the two machines
+// Card R3 (ADR-24): sync a room's choices and review events between the two machines
 // whose parties made its graphs. An update carries what one ledger decided since what the
 // other last acknowledged; acknowledgements travel inside the other ledger's own updates.
 // Pulled data is kept apart from local data and is never folded into the review chain.
