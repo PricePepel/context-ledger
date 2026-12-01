@@ -1,8 +1,9 @@
 {
-  "note": "Card H18: code files longer than 400 lines on 2026-11-30, on main or on an open branch (C17, T1b, P1g, W2, W3), with the longest length seen. A listed file may shrink but not grow; remove its entry once it is 400 lines or fewer. Do not add entries.",
+  "note": "Card H18: code files longer than 400 lines on 2026-11-30, on main or on an open branch (C17, T1b, P1g, W2, W3, X1), with the longest length seen. A listed file may shrink but not grow; remove its entry once it is 400 lines or fewer. Do not add entries.",
   "files": {
     "demo/roaster.mjs": 458,
     "demo/website-build.mjs": 425,
+    "evals/bridge/items2.mjs": 417,
     "evals/latent/perf-lib.mjs": 553,
     "public/app.js": 655,
     "runtime/latent_compare/report.py": 458,

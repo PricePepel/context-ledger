@@ -10,9 +10,50 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 
 ## Current checkpoint — H18 structure guards (2026-11-30)
 
-Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`) and a `src/lib/` module that imports from outside `src/lib/` (`lib-boundary`). The 69 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.
+Branch `claude/h18-structure-guards`. `node scripts/check.mjs` now also reports a code file over 400 lines (`file-size`). (The `src/lib/` import rule moved to Backlog card H18b, to be built with H20 on Node's resolve hooks.) The 70 files already longer are in `scripts/file-size-baseline.json` and may only shrink. The structure rules live in `scripts/check-structure.mjs`. Tests in subfolders run: CI uses `node --test "tests/**/*.test.mjs"`, and `npm run test:unit`, `test:slow` and `test:node` go through `scripts/run-tests.mjs`; a file named `*.slow.test.mjs` is slow.
 
-Next owner (H19, H20): when you move a listed file, rename its key in `scripts/file-size-baseline.json` in the same commit; new files from a split must be 400 lines or fewer. When a listed file drops to 400 or fewer, remove its entry. H19 marks the slow test files.
+Next owner (H19, H20): when you move a listed file, rename its key in `scripts/file-size-baseline.json` in the same commit (for `run.py` or `report.py`, whose names two listed files share, also rename it in `tests/fixtures/file-size-pinned.json`); new files from a split must be 400 lines or fewer. When a listed file drops to 400 or fewer, remove its entry. H19 marks the slow test files.
+
+## Current checkpoint — H20 first wave and H24 (2026-11-30)
+
+Cards H20 (split large source files) and H24 (duplicate ADR numbers) are claimed together. Their evals are H20a, H20b, H20c and H24 in [the eval log](evals.md). There are four PRs, none merged by this session:
+
+- **H24** (`claude/h24-adr-numbers`): L5 mapper training becomes ADR-22 and H15 Windows token write becomes ADR-10b. The earlier decisions keep ADR-19 (R1 parcels) and ADR-10a (P1f). ADR-21 is left for P1g. A test fails on a repeated ADR number.
+- **H20a** (`claude/h20a-store-transcript`): the transcript parser moves from `src/store.mjs` to `src/store/transcript.mjs`.
+- **H20b** (`claude/h20b-cli-common`): the CLI helpers move to `src/cli/common.mjs`.
+- **H20c** (`claude/h20c-cli-share`, stacked on H20b): the parcel commands move to `src/cli/commands/share.mjs`.
+
+Each move is pure: no logic changes, the old file imports the moved code and re-exports any public name by name, and the test counts match before and after. Card H21 (SpaceX session) removes the re-exports later.
+
+Next owner: merge H20b before H20c. Still to split: the `server.mjs` routes (a refactor PR first, since the routes share module-level state), `latent.mjs` and `secrets.mjs` (after W2 and W3), `sign.mjs`, `token.mjs` and `secrets.mjs` under `src/security/` (needs Ruslan's review), the remaining CLI commands, and `install.mjs`.
+
+
+
+## Current checkpoint: K2 project graph in the ledger (2026-11-30)
+
+PR #136, branch `claude/k2-project-graph-25d2c3`. K1's map of the docs is now readable over MCP. Read the K2 section of [the eval log](evals.md) and ADR-23 in [the architecture](architecture.md) §19.
+
+- **Run.** With the ledger started, `node scripts/project-ledger.mjs --repo <owner/name> [--project <slug>]`. Add `--dry-run` to see the plan without a ledger.
+- **What it stores.** The doc files become `file` artifacts of the project. A digest session is imported, one message per map entry. The cards are published as graphs: `docs-open` for cards that are not Done, `docs-done` for Done cards, split every 100 cards.
+- **Reading it.** `graph_list` with the project finds the graphs. Then `context_for` on `docs-open` gives the open work, and `session_read` of a cited line gives the section with its doc file and lines.
+- **Snapshots.** Unchanged docs give the same IDs. Changed docs give a new snapshot beside the old one, and nothing runs the command by itself.
+- **Limits.** A `context_for` question drops words under three letters (G9), so ask with title words, not a two-character ID such as K2. The digest is stored as a `claude` session, and the graphs have no edges.
+
+Next: run it on this repository after merge, and give Codex the project slug.
+
+## Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
+
+Branch `claude/c17-split-facts-d66f6f`. The eval, both runs and the review record are in [the eval log](evals.md) under C17.
+
+- **Result:** the one finished run failed the gate. Qwen2.5-3B was trained with a thought adapter and a reader LoRA (on only while the Solver reads) on synthetic three-fact questions, the team sealed so the facts could reach the Solver only through each thinking agent's latent steps and turn-closing tokens. On 300 held-out questions the trained thoughts and random thoughts read by the same reader each scored 2 of 300 (p = 1). The Solver learned the answer's form. Its numbers matched the facts no more often with trained thoughts than with random ones (65 of 900 operands against 75 of 831). The run detected no advantage for trained thoughts; whether any fact got through in part is not measured.
+- **Run 2** (the LoRA in the thinking agents too, lr 5e-4, test seed 1) was stopped by Ruslan mid-training. It has no result. Restart only on his word; the commands are in the eval log.
+- **Code:** `runtime/latent_team/split_facts.py` (generator with disjoint train and test vocabularies, the text-notes hand-off, `train`, `eval` and `combine` with the gate); `lora.py` gains `lora_switched`; `team.py` gains `reader_lora`, `_writing()` and split arguments on `latent_loss`, all additive (W1's hooks are untouched). Tests in `runtime/tests/test_split_facts.py`.
+- **Not for shipping:** W1 flags a loaded thought adapter as a configuration fault, so a trained team would need a design decision from Ruslan.
+- **Next owner:**
+  - C16 stays blocked on a hand-off that carries facts. Until one does, its choice is between one agent and a vote.
+  - Before any rerun, consider hiding the turn-closing tokens (Codex round 1, high: a channel open to every arm) and a fixed-norm random control.
+  - The text-notes baseline at 8 tokens was weak (8 of 300). It needs a longer budget or a stricter note prompt before it can serve as a ceiling.
+- Machine note: a GPU run started from a session dies with that session. Start long runs inside WSL with `setsid nohup` so they survive, and have the script release the lock on exit.
 
 ## Current checkpoint — H16 clarify, two-part review and fresh evidence (2026-11-29)
 

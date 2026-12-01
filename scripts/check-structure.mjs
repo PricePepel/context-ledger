@@ -1,7 +1,6 @@
 // Cards H16 and H18: the structure rules of scripts/check.mjs. Kept apart from the
 // section 6 rules so neither file grows past the size budget it enforces.
 import { readFileSync } from 'node:fs';
-import { posix } from 'node:path';
 import { terminalLabel } from '../src/text.mjs';
 
 // Card H16: a level-2 heading in docs/evals.md names one card's section. Repeats that were
@@ -18,7 +17,8 @@ const sizedFile = /\.(?:mjs|cjs|js|py)$/u;
 const knownSizes = new Map(Object.entries(JSON.parse(readFileSync(new URL('./file-size-baseline.json', import.meta.url), 'utf8')).files));
 
 export function lineCount(text) {
-  const lines = text.split('\n');
+  // CRLF, LF and a lone CR each end a line (H18 round 5).
+  const lines = text.split(/\r\n|\n|\r/u);
   if (lines.at(-1) === '') lines.pop();
   return lines.length;
 }
@@ -33,22 +33,6 @@ export function sizeFinding(path, text, allowed = knownSizes) {
     : `${count} lines, over the ${sizeBudget}-line budget; split it by command, route or feature, or if you moved a listed file, rename its entry in scripts/file-size-baseline.json (card H18)`;
 }
 
-// Card H18: src/lib/ holds leaf modules that every feature may import. A module there
-// imports only other modules in src/lib/, so a feature folder can move or split without
-// touching it.
-const libRoot = 'src/lib/';
-const relativeSpecifier = /\b(?:import|export)\b[^'"`;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']|\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']|\bimport\s*["'](\.{1,2}\/[^"']+)["']/gu;
-
-export function libBoundaryFindings(path, text) {
-  if (!path.startsWith(libRoot) || !/\.(?:mjs|cjs|js)$/u.test(path)) return [];
-  const found = [];
-  for (const match of text.matchAll(relativeSpecifier)) {
-    const target = match[1] ?? match[2] ?? match[3];
-    const resolved = posix.normalize(posix.join(posix.dirname(path), target));
-    if (!resolved.startsWith(libRoot)) found.push({ index: match.index, target });
-  }
-  return found;
-}
 const knownRepeats = new Map(Object.entries(JSON.parse(readFileSync(new URL('./evals-duplicate-headings.json', import.meta.url), 'utf8')).headings));
 // A fence closes only on a run of the same character at least as long as the one that
 // opened it, alone on its line (CommonMark), so a shorter run inside it is text (H16 round 1).
@@ -114,9 +98,6 @@ export function structureFindings(path, text) {
   const found = [];
   const size = sizeFinding(path, text);
   if (size) found.push({ index: 0, rule: 'file-size', message: size });
-  for (const { index, target } of libBoundaryFindings(path, text)) {
-    found.push({ index, rule: 'lib-boundary', message: `src/lib/ imports only from src/lib/, but this imports ${terminalLabel(target)}; move the shared part into src/lib/ or import it from the feature instead (card H18)` });
-  }
   if (path === evalsPath) {
     for (const { index, heading } of repeatedHeadings(text)) {
       found.push({ index, rule: 'repeated-heading', message: `"${terminalLabel(heading.slice(3))}" is already a section heading in docs/evals.md; add to that section, or name this card's section differently (card H16)` });

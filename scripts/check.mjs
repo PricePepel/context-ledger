@@ -10,7 +10,7 @@ import { terminalLabel } from '../src/text.mjs';
 import { structureFindings } from './check-structure.mjs';
 
 // Cards H16 and H18 (re-exported for the tests).
-export { lineCount, libBoundaryFindings, repeatedHeadings, sectionHeadings, sizeBudget, sizeFinding } from './check-structure.mjs';
+export { lineCount, repeatedHeadings, sectionHeadings, sizeBudget, sizeFinding } from './check-structure.mjs';
 
 const binaryExtensions = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
