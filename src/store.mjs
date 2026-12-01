@@ -18,8 +18,6 @@ import { sourceName } from './text.mjs';
 import { parseTranscript, parseTranscriptFile, titleFor } from './store/transcript.mjs';
 
 export { ConflictError, InputError };
-// Card H20a: the transcript limits moved to store/transcript.mjs; importers keep this path.
-export { maxLineBytes, maxMessageBytes } from './store/transcript.mjs';
 
 const secureDeleteModes = ['OFF', 'ON', 'FAST'];
 // Journal modes in which a committed delete leaves no copy of the old pages behind.

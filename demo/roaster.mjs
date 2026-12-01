@@ -3,6 +3,7 @@
 // and price here are made up. Run `node demo/roaster.mjs` to write the JSONL next to it.
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { anyTag, attributesOf, fold, pageParts } from './page-text.mjs';
 
 const turn = (role, content) => JSON.stringify({ type: role, message: { role, content } });
 
@@ -109,135 +110,7 @@ export function roasterTranscript(extra = 0, { interleave = false } = {}) {
   return turns.join('\n');
 }
 
-const fold = text => text.toLowerCase().replace(/\s+/gu, ' ');
-
-// Block-level ends become " | " so a check never reads across two rows, items or paragraphs.
-// Table cells and inline elements do not, so "Tue | Closed" stays one row: "tue closed".
-const blockEnd = /<\/(li|tr|p|div|h[1-6]|section|article|header|footer|ul|ol|table|nav|figure|blockquote)>|<br\s*\/?>/giu;
-
-const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
-
-// A tag, open or close, whose attribute values may be quoted: a ">" or "</div>" inside quotes
-// stays part of the tag.
-const anyTag = /<(\/?)([a-z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/giu;
-const attribute = /([^\s=/"'>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/gu;
-
-/** A tag's attributes as a map of lower-case names to values ('' when it has none). */
-function attributesOf(source) {
-  const found = new Map();
-  for (const [, name, double, single, bare] of source.matchAll(attribute)) {
-    const key = name.toLowerCase();
-    if (!found.has(key)) found.set(key, double ?? single ?? bare ?? '');
-  }
-  return found;
-}
-
-const hidingRule = /display\s*:\s*none|visibility\s*:\s*hidden/iu;
-
-/** CSS with every at-rule block (@media, @supports, ...) taken out, nested braces counted:
- * a rule that hides something only on some screens does not hide it from the scorer. */
-function withoutAtRules(css) {
-  let out = '';
-  let index = 0;
-  for (let at = css.indexOf('@', index); at >= 0; at = css.indexOf('@', index)) {
-    const open = css.indexOf('{', at);
-    const semicolon = css.indexOf(';', at);
-    out += css.slice(index, at);
-    if (open < 0 || (semicolon >= 0 && semicolon < open)) { index = semicolon < 0 ? css.length : semicolon + 1; continue; }
-    let depth = 0;
-    let end = open;
-    for (; end < css.length; end += 1) {
-      if (css[end] === '{') depth += 1;
-      else if (css[end] === '}' && --depth === 0) break;
-    }
-    index = end + 1;
-  }
-  return out + css.slice(index);
-}
-
-/** The classes and IDs a page's stylesheets hide outright: a simple `.name`, `#name` or
- * `tag.name` selector in a rule, outside any at-rule, that sets `display: none` or
- * `visibility: hidden`. Compound selectors (".menu .item", ":hover") are left alone. */
-export function hiddenSelectors(html) {
-  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/giu)].map(match => match[1]).join('\n')
-    .replace(/\/\*[\s\S]*?\*\//gu, ' ');
-  const classes = new Set();
-  const ids = new Set();
-  for (const [, selectors, body] of withoutAtRules(css).matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-    if (!hidingRule.test(body)) continue;
-    for (const selector of selectors.split(',')) {
-      // Kept as "tag|name", with "*" for no tag: "button.mobile-only" hides buttons only.
-      const simple = /^\s*([a-z][\w-]*)?([.#])([\w-]+)\s*$/iu.exec(selector);
-      if (simple) (simple[2] === '.' ? classes : ids).add(`${(simple[1] ?? '*').toLowerCase()}|${simple[3].toLowerCase()}`);
-    }
-  }
-  return { classes, ids };
-}
-
-/** Whether a tag's attributes hide it: `hidden`, `aria-hidden="true"`, an inline style with
- * `display: none` or `visibility: hidden`, or a class or ID the page's stylesheet hides.
- * Words inside other attributes' values do not count. */
-function hides(source, hidden = { classes: new Set(), ids: new Set() }, tag = '*') {
-  const found = attributesOf(source);
-  const classes = (found.get('class') ?? '').toLowerCase().split(/\s+/u).filter(Boolean);
-  const id = (found.get('id') ?? '').toLowerCase();
-  const listed = (set, name) => Boolean(name) && (set.has(`*|${name}`) || set.has(`${tag}|${name}`));
-  return found.has('hidden') || /^\s*true\s*$/iu.test(found.get('aria-hidden') ?? '')
-    || hidingRule.test(found.get('style') ?? '')
-    || classes.some(name => listed(hidden.classes, name)) || listed(hidden.ids, id);
-}
-
-/** The page with every hidden element removed, up to its matching close tag (nesting counted). */
-export function withoutHidden(html) {
-  const hidden = hiddenSelectors(html);
-  const tags = new RegExp(anyTag.source, anyTag.flags);
-  let out = '';
-  let kept = 0;
-  for (let open = tags.exec(html); open; open = tags.exec(html)) {
-    const [whole, closing, name, source] = open;
-    // The page's own <html>, <head> and <body> are never treated as hidden.
-    if (closing || ['html', 'head', 'body'].includes(name.toLowerCase()) || !hides(source, hidden, name.toLowerCase())) continue;
-    out += `${html.slice(kept, open.index)} `;
-    kept = tags.lastIndex;
-    const tagName = name.toLowerCase();
-    if (!voidTags.has(tagName) && !/\/>$/u.test(whole)) {
-      let depth = 1;
-      let tag = null;
-      while (depth > 0 && (tag = tags.exec(html))) {
-        if (tag[2].toLowerCase() !== tagName) continue;
-        if (tag[1]) depth -= 1;
-        else if (!/\/>$/u.test(tag[0])) depth += 1;
-      }
-      // An element that is never closed hides the rest of the page.
-      kept = tag ? tags.lastIndex : html.length;
-    }
-    tags.lastIndex = kept;
-  }
-  return out + html.slice(kept);
-}
-
-/** Visible body text, CSS and attribute values of a page, each folded to lower case. */
-export function pageParts(html) {
-  // Hidden elements are not shown to a visitor, so they earn nothing and their text is not read.
-  const bare = withoutHidden(html.replace(/<!--[\s\S]*?-->/gu, ' '));
-  const css = [...bare.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/giu)].map(match => match[1])
-    .concat([...bare.matchAll(/style\s*=\s*"([^"]*)"/giu)].map(match => match[1]))
-    .join(' ').replace(/\/\*[\s\S]*?\*\//gu, ' ');
-  const attributes = [...bare.matchAll(/\b(fill|stroke|color|stop-color|href)\s*=\s*"([^"]*)"/giu)].map(match => match[2]).join(' ');
-  const text = bare
-    .replace(/<head[\s\S]*?<\/head>/giu, ' ').replace(/<title[\s\S]*?<\/title>/giu, ' ')
-    .replace(/<script[\s\S]*?<\/script>/giu, ' ').replace(/<style[\s\S]*?<\/style>/giu, ' ')
-    // Tags go with their quoted attribute values whole (a ">" inside a title is not the tag's end);
-    // what is left, such as <!doctype html>, goes after. A heading's start is marked "§", so a
-    // price after a second heading is not taken for the first one's.
-    .replace(/<h[1-6]\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu, ' § ')
-    .replace(blockEnd, ' | ').replace(anyTag, ' ').replace(/<[^>]+>/gu, ' ')
-    .replace(/&nbsp;/gu, ' ').replace(/&amp;/gu, '&').replace(/&#36;|&dollar;/gu, '$')
-    .replace(/&ndash;|&mdash;|&#8211;|&#8212;/gu, '-').replace(/&quot;|&#34;/gu, '"').replace(/&#39;|&rsquo;|&apos;/gu, "'")
-    // Nested closings ("</h3></header>") make one break, so "next block" means the next one with text.
-    .replace(/\|(\s*\|)+/gu, '|');
-  return { text: fold(text), css: fold(css), attributes: fold(attributes), html: fold(bare) };
-}
+export { hiddenSelectors, pageParts, withoutHidden } from './page-text.mjs';
 
 const menu = ['espresso', 'cortado', 'oat latte', 'cold brew'];
 
@@ -323,7 +196,13 @@ function monthlyClub(text) {
     const after = text.slice(price.index + price[0].length, price.index + price[0].length + 80);
     const blocksBefore = before.split('|');
     // The sentence before the price, from the last amount in it on: words before that amount are its.
-    const pieces = blocksBefore.at(-1).split(/[.!?]\s/u).pop().split(new RegExp(amount.source, 'gu'));
+    // A bracket right after an amount is that amount's ("$5 (one-time fee), then $18"), even with
+    // an amount inside; it is left as "()", so words after it are not taken for the amount's own.
+    // Brackets go first, so a full stop inside one does not split the sentence.
+    const sentence = blocksBefore.at(-1)
+      .replace(new RegExp(String.raw`(${amount.source})\s*(\([^)]*\)|\[[^\]]*\])`, 'gu'), (whole, price) => (monthlyAnywhere.test(whole) ? whole : `${price} ()`))
+      .split(/[.!?]\s/u).pop();
+    const pieces = sentence.split(new RegExp(amount.source, 'gu'));
     // Qualifier words right after an earlier amount are that amount's ("$5 one-time signup fee,
     // then $18 per month").
     const sentenceBefore = pieces.length > 1
@@ -347,23 +226,71 @@ function monthlyClub(text) {
 // ("7:00–15:00", "closes at 3pm"), or in a block about hours or days ("Mon 7am 3pm"). "Pick up
 // orders at 3pm" is not when the café closes.
 const hoursWords = /\b(open|opens|opening|hours|close|closes|closing|daily|weekdays?|weekends?|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)s?\b/u;
+const dayName = String.raw`(mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(day)?s?\b`;
+const month = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*\b`;
+// A time of day ("3pm", "8.30am", "15:00", "noon"), not a date ("15.03") or a count.
+const clock = String.raw`(\d{1,2}([:.]\d{2})?\s?(am|pm|a\.m\.|p\.m\.)(?!\p{L})|\d{1,2}:\d{2}(?!\d)|noon\b|midnight\b)`;
+// D4b: a dash after the time still starts a range, as before, unless what follows is plainly a
+// note: a word that cannot end a range ("close at 3pm — last orders at 2:45", "7am–3pm — closed
+// Tuesdays"), or a number that is a count ("— 15 minutes earlier", "- 2 for 1", "- 10% off").
+// Days, months, spelled hours and end words ("– late", "– Fri 9", "– half past nine") stay ranges.
+const rangeWord = String.raw`(${dayName}|${month}|(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|late|close|until|till|through|dusk|dawn|sunrise|sunset|sundown|after|half|quarter|the|lunch|morning|afternoon|evening|night|tonight|weekdays?|weekends?|daily|open|opening|am|pm|a\.m|p\.m)\b|last\s+call\b)`;
+const dashNote = new RegExp(String.raw`^\s*\p{Pd}\s*((?!${rangeWord})\p{L}|\d+([.,]\d+)?\s*(%|(percent|minutes?|mins?|for|off|free)\b))`, 'u');
 const closesAt = time => p => [...p.text.matchAll(new RegExp(time, 'gu'))].some(match => {
   const lead = p.text.slice(Math.max(0, match.index - 25), match.index);
   const blockStart = p.text.lastIndexOf('|', match.index) + 1;
   const blockEnd = p.text.indexOf('|', match.index);
   const block = p.text.slice(blockStart, blockEnd < 0 ? undefined : blockEnd);
-  const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 12);
+  const trail = p.text.slice(match.index + match[0].length, match.index + match[0].length + 24);
   // The start of a range ("3pm to 9pm", "open 3pm") is an opening time, not a closing one.
-  if (/^\s*(\p{Pd}|to\b|until\b|till\b|through\b)/u.test(trail) || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
+  // The note reading applies only after "close(s) at" or "closing at", which say outright that
+  // the time is a closing time. A range before the dash does not ("Happy hours 3pm–5pm — …",
+  // "Open mic 1pm–3pm — …" are side events), so "7am–3pm — closed Tuesdays" reads as before D4b.
+  const closingLead = /\bclos(e|es|ing)(\s+at)?\s*$/u.test(lead);
+  const startsRange = /^\s*(\p{Pd}|to\b|until\b|till\b|through\b)/u.test(trail) && !(closingLead && dashNote.test(trail));
+  if (startsRange || /\bopens?(\s+(at|from))?\s*$/u.test(lead)) return false;
   return /(\p{Pd}|\bto|\buntil|\btill|\bthrough|\bclos(e|es|ing)(\s+at)?)\s*$/u.test(lead) || hoursWords.test(block);
 });
 // Closed on Tuesdays, but not "Tuesday we are never closed", "not closed on Tuesdays", or a
 // closure on another day next to "open Tuesday" ("Closed Monday, open Tuesday", "Open Tuesday,
-// closed Monday").
+// closed Monday"). D4b, two narrow exceptions to the old reading, each allowed only in the plain
+// forms below; anything else after them keeps the old reading:
+// - "Closed Monday, Tuesday 7am–3pm.": after a comma list of other days (no "and"), Tuesday's own
+//   opening hours that end the clause or lead into another day are opening hours: a range from a
+//   time of day ("7am–3pm", "noon–3", "from 8am to 3pm", "7 a.m. to 3 p.m."), "open(s)" with
+//   or without hours, or a day range with a time ("Tuesday–Friday 7am–3pm"). Not a date ("Tuesday
+//   15-16 March"), a single time ("from 8am for a private event") or hours with more words after
+//   them ("7am-3pm (closed for staff training)").
+// - "Tuesday, closed.": only day names and "and" before the comma ("Monday and Tuesday, closed"),
+//   no "open" earlier in the clause, and "closed" ends the clause, alone or with a bracket or a
+//   spaced-dash note that has no digits and no exception ("Tuesday, closed (private event)",
+//   "Tuesday, closed - back Wednesday"). Not "Tuesday, closed on holidays", "Tuesday, closed,
+//   except 8am to noon", "Tuesday, closed (8am-12pm only)" or "Open Wed. and Tuesday, closed".
+const dayList = new RegExp(String.raw`^(\s|[&\p{Pd}]|and\b|${dayName})*,\s*$`, 'u');
+const clauseEnd = String.raw`\s*(\.(\s|$)|[!?|]|$)`;
+const span = String.raw`(${clock}|\d{1,2}(?![\d:/]|\.\d))`;
+const hoursRange = String.raw`(from\s+)?${clock}\s*(\p{Pd}|to\b|until\b|till\b)\s*${span}`;
+const ownTimes = new RegExp(String.raw`^\s*[:\p{Pd}]?\s*((\p{Pd}|to\b|through\b|thru\b)\s*${dayName}\s*(${hoursRange}|(from\s+)?${clock})|opens?(\s+(at|from))?(\s+${span}(\s*(\p{Pd}|to\b)\s*${span})?)?|${hoursRange})(${clauseEnd}|\s*,\s*${dayName}\s*[:\p{Pd}]?\s*${hoursRange})`, 'u');
+// Words in the note after "closed" that limit the closure; reopening or resuming counts unless
+// it names another day ("- back Wednesday", "- reopen Wednesday").
+const exception = new RegExp(String.raw`\b(except|but|open|opens|from|until|till|only|noon|midnight|morning|afternoon|evening)\b|\b(reopen|resum|back)\w*\b(?!\s+(on\s+)?${dayName})`, 'u');
+const plainNote = /^(\s*[([]([^)\]\d]*)[)\]]|\s+\p{Pd}\s+([^\d.|!?]*))?\s*(\.(\s|$)|[!?|]|$)/u;
 const closedTuesdays = p => [...p.text.matchAll(new RegExp(`closed[^.|]{0,40}${day}|${day}[^.|]{0,20}closed`, 'gu'))]
-  .some(match => !/\b(never|not|no longer)\b|n't\b|\bopen/u.test(match[0]) &&
-    !(match[0].startsWith('closed') ? false : /[,;]/u.test(match[0])) &&
-    !/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, match.index - 12), match.index)));
+  .some(({ 0: found, index }) => {
+    if (/\b(never|not|no longer)\b|n't\b|\bopen/u.test(found)) return false;
+    if (/\b(never|not|no longer)\s*$|n't\s*$/u.test(p.text.slice(Math.max(0, index - 12), index))) return false;
+    const end = index + found.length;
+    if (found.startsWith('closed')) {
+      const list = /[,;]/u.test(found) && !/\band\b/u.test(found) && found.match(new RegExp(day, 'gu')).length === 1;
+      return !(list && ownTimes.test(p.text.slice(end, end + 48)));
+    }
+    const between = found.replace(new RegExp(`^${day}`, 'u'), '').replace(/closed$/u, '');
+    if (!/[,;]/u.test(between)) return true;
+    // A clause ends at a full stop before a space, not inside "8.30am" or after "Wed." or "a.m.".
+    const clause = p.text.slice(0, index).split(/(?<!\b(mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun|a\.m|p\.m|am|pm))[.!?](?=\s)|[|;]/u).pop();
+    const note = plainNote.exec(p.text.slice(end, end + 60));
+    return dayList.test(between) && !/\bopen/u.test(clause) && Boolean(note) && !exception.test(note[0]);
+  });
 
 /** The client's final word: 15 requirements, each a test on the page. */
 export const requirements = [

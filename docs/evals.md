@@ -5248,6 +5248,43 @@ Found while rehearsing the investor demo from a clean install of a08c6e9: Ali's 
 
 **Codex review, round 2** (of 6ad003f): every round 1 fix confirmed, no new production issue. (low) The budget regression never checked the refusal message: the test now asserts that a budget below both sizes names the full briefing's estimate when it is the smaller. Suites after round 1 fixes (Windows): node 532 of 542 (10 skipped), graph suite passing.
 
+## G9c — Scoped briefing names the decisions and constraints it left out (defined 2026-11-30, before the code)
+
+Found in D4 round 1 (section D4 below): a builder called `context_for` a second time with a narrow question and built from that scoped briefing. The briefing said `current decisions: …; 5 more left out`, as G9b intends, but a count does not say what is missing, and the builder invented a colour and fonts the full graph had. A scoped briefing now names the current decisions and constraints it left out by ID and label, so an agent that asked a narrow question can see which requirements it did not get.
+
+| Eval | Expected |
+| --- | --- |
+| Named | A scoped briefing that leaves out a current decision (a decision no shown or hidden decision supersedes) or a constraint ends its state section with one line per left-out item, before the scope line: `left out: constraint <id>: <label>` and `left out: decision <id>: <label>`, sorted by kind name then ID (so constraints come first). The G9b counts stay as they are. |
+| Only those | A superseded decision, a goal, an offer, an action, a blocker or a question that was left out is not named (actions and questions keep their G9b counts). A shown decision or constraint is not named. |
+| Escaped | Each label passes through `inlineText`, so a control, format or bidi character in a left-out label prints as an escape and cannot add a line; IDs are already limited to safe characters by the graph schema. |
+| Unchanged elsewhere | An unscoped briefing, and a scoped one that shows every current decision and constraint, has no `left out:` line and is byte-identical to before. The scope line stays the last line. |
+| Budget | The lines count toward the budget. When the budget, not the question, drops a decision or constraint, it is named; the result still fits the budget, and a budget too small for the named lines is refused with the existing message rather than answered over budget. |
+| Paging | Over MCP, the reassembled pages of a scoped briefing equal the HTTP briefing byte for byte and carry each `left out:` line once. |
+
+Synthetic data only: the G9 orbit fixture with an added constraint and decision.
+
+Clarifications:
+- Q: Which kinds are named? → A: The card's two: current decisions (not superseded) and constraints (a constraint has no status and cannot be superseded, so every constraint is current). Ready actions and open questions keep their G9b counts. Recommended answer taken; the owner was away.
+- Q: Is the list capped? → A: No. The budget already counts every line; a cap would bring back the silent omission G9b and K1 fixed. Recommended answer taken.
+- Q: Where do the lines go? → A: In the state section, after the other state lines and before the scope line, which stays last (G9). Recommended answer taken.
+- Q: Does a left-out item show its citations or edges? → A: No, only kind, ID and label; the scope line already says how to read the whole graph. Recommended answer taken.
+
+### G9c results (2026-12-01)
+
+- `src/scope.mjs` `graphWith` adds `leftOutNodes` (current decisions and constraints not shown); `src/context.mjs` prints one `left out:` line each, label through `inlineText`, sorted by kind then ID, before the scope line.
+- Naming left-out items can make a briefing with fewer nodes longer, so the budget is no longer monotonic in the node count. The old shortcut (refuse when the no-node briefing does not fit) wrongly refused budgets that a partial briefing fits. `scopedText` now tries every count from the most down (at most 101 renders; 27 to 52 ms on a 100-node graph) and refuses with the smallest size seen.
+- Tests: `tests/scope-named.test.mjs` (8 tests; one is the G9b loopback test, moved from `tests/scope.test.mjs` to keep that file in its H18 size budget) covers Named, Only those (a superseded decision, offer, question, action and blocker are left out and not named), Escaped (U+2060 and a tag character through the store; RLO, LF and TAB through `contextText`), Unchanged elsewhere, Budget (a sweep of every budget, a decision the budget drops, and a stub render with sizes 400, 100 and 300 that fails against the old shortcut) and a question that matches nothing. Byte-identical unscoped output is the existing golden test "without a question the briefing and meter are byte for byte what main gave before G9" in `tests/scope.test.mjs`. Paging: the MCP test there carries one left-out constraint and asserts its line appears once in the joined pages.
+- Commands after the last code change (b57bb2b, on origin/main 4412a57): `node scripts/check.mjs` → `check: 429 files, no findings`; `npm run -s test:graph` → `# tests 9 # pass 9 # fail 0`; `node --test tests/scope-named.test.mjs tests/scope.test.mjs tests/context.test.mjs` → `# tests 34 # pass 34 # fail 0` (run before the round 2 test fix; `tests/scope-named.test.mjs` alone after it → `# pass 8 # fail 0`); `npm run -s test:node` → `# tests 997 # pass 981 # fail 2 # skipped 14`; the two failures are the handoff-bench spend-log tests (ENOENT on spend.jsonl under load), which also failed on the base commit dfd20e4 and do not touch G9c code.
+- FYI, accepted by the eval's "no cap" answer: the smallest briefing grows with the number of current decisions and constraints (about 12,300 tokens in a 100-node test graph). A small budget on a large graph is refused, with the right size in the message, rather than answered with a few nodes.
+
+### G9c review
+
+Codex hit its usage limit on every attempt (2026-11-30 and 2026-12-01), so, as the coordinating session asked, independent Claude Sonnet agents reviewed it, given the eval, the diff and the walkthrough.
+
+- Round 1 (Sonnet, on 7924913): no high or medium. Lows, fixed: no test for a question that matches nothing (added); the Named row's sort order was unclear (reworded). FYI: `tests/scope.test.mjs` is slow from its existing MCP tests.
+- Round 2 (Sonnet, on 73111bd, after merging origin/main): no high or medium. Lows: no test left out an action or a blocker (fixed in b57bb2b); a test comment claimed the old shortcut refused a budget without asserting it (removed, since the stub-render test pins that regression); no golden byte-identical check (answered by the existing golden test above). FYI: the minimum-size trade-off above.
+- Round 3 (Sonnet, on b57bb2b, the final diff): no high or medium; both lows confirmed closed. Nit: the absence checks for `pack` and `visa` are substring matches, which are safe today, and the `deepEqual` on the left-out lines is the stronger guard. FYI: only the 'Sunday' test carries a left-out action and blocker.
+
 ## I3 — Codex agent-to-agent messages (defined 2026-11-17, before implementation)
 
 Codex multi-agent runs write messages between agents in two forms: `response_item` records of type `agent_message`, with an `author` and a `recipient` agent path (for example `/root` and `/root/worker`) and content blocks of `input_text` or `encrypted_content`; and the rollout's own `inter_agent_communication` records, with the same paths, a plain `content` string and an optional `encrypted_content`. The plain text carries a short envelope (`Message Type`, `Task name`, `Sender`, `Payload`). The importer dropped these records, so a hand-off between Codex agents vanished from the ledger. The format is taken from the public Codex issues that introduced it (openai/codex#26210, #27830 and #28368) and from `InterAgentCommunication` and `RolloutItem` in the Codex source; the fixtures are synthetic.
@@ -9812,7 +9849,7 @@ Training holds the sender, the receiver and the mapper on the GPU at once, and t
 | Mistral-7B v0.3 (torch, bf16, 14 GiB of weights) with any of the five | 10 | Not expected to be trainable on 16 GiB: with the smallest partner (Qwen2.5-0.5B, 1 GiB) the two models alone take about 15 GiB before the mapper, its optimizer state and any activation. Stated from the weight sizes; the measured peak of run 1 says how much room training needs on top of the weights |
 | Qwen2.5-7B AWQ and Llama-3.1-8B AWQ (vLLM only) with any model | 26 | Out. vLLM does not hand over a KV cache, and L2 found no checkpoint of either that loads in torch on this machine (AWQ and GPTQ need packages the venv does not have; the FP8 Qwen2.5-7B decompresses to 14.2 GiB and thrashes). This card did not find one either; if one turns up it is a new card |
 
-### Decisions taken before the run (ADR-19 in `docs/architecture.md`)
+### Decisions taken before the run (ADR-22 in `docs/architecture.md`; ADR-19 until H24)
 
 - **One recipe for every pair,** half the M2b-S step counts: stage 1 8,000 steps at batch 4, stage 2 10,000 steps at batch 2, learning rates 3e-4 and 1e-5, QA share 0.7, mapper of 8 blocks, width 384, 6 heads, passages capped at 256 tokens, seed 0, bf16, alignment rule 2. The M2b-S log is the reason: stage 1 was at 0.168 normalized error after 8,000 steps and 0.161 after 15,000, and stage 2 reached its best dev F1 (0.8275 on 100 questions) at step 10,500, with every later evaluation inside the noise of 100 questions. M2b-S took 5.4 hours; half the steps is what lets a batch of pairs fit in a day.
 - **The first run retrains Phi-3.5-mini to Qwen2.5-1.5B with this recipe.** It gives the cost of one mapper (seconds per step in each stage, wall time, peak GPU memory), and it tests the recipe against the registered M2b-S checkpoint on the same items. The recipe is adequate when the lower end of the paired 95% interval of (retrained − registered) `swat` F1 is above −0.05. If it is not, the remaining pairs use the full M2b-S step counts and the batch shrinks to what fits the budget, in the order below. The retrained mapper also uses alignment rule 2 where the registered one uses rule 1 (3 of 200 SQuAD passages differ, L3), so this comparison does not separate the two changes; it bounds them together.
@@ -10260,6 +10297,483 @@ It ran the C17 tests (37 OK), the full runtime suite on CPU in WSL (740 OK) and 
 
 It also listed non-blocking notes. Two are corrected in the text above: "results below" and the chain's decrease range. The rest are recorded on C17b. The probe's 2.4 s per question implied about 120 minutes for 3,000 questions, but run 1's soft training took 66 minutes. The probe had shared its process with an eval that ran out of memory, which may explain the gap, but that was not measured.
 
+## H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
+
+What changes: the 27 `test_*.py` files in the flat `runtime/tests/` (28 after C17 merged `test_split_facts.py` on 2026-11-30, which joins `latent_team`) move with `git mv`, names unchanged, into `runtime/tests/<package>/`, one folder per package under `runtime/` (`latent_compare`, `latent_hub`, `latent_pairs`, `latent_pool`, `latent_team`, `latent_transfer`, `layer_stream`), each with an `__init__.py`. A file goes to the package it mostly imports; the pool's HTTP service tests (`test_team_service.py`, `test_transfer_service.py`, `test_fixture_e2e.py`) go to `latent_pool`, where that service lives. The shared helpers (`helpers.py`, `grade.py`, and `chat_template_fixtures.py`, which both `latent_team` and `latent_compare` tests import) stay in `runtime/tests/`. Imports between test files and paths built from `__file__` gain the extra level. The command stays `python -m unittest discover -s tests -t .` from `runtime/`, so AGENTS.md, `runtime/README.md`, the PR template and `.github/workflows/runtime.yml` keep their wording. A short `runtime/AGENTS.md` lists the runtime-only rules and points to the root AGENTS.md for the rest.
+
+Clarifications:
+- Q: The card says "one package per PR". Seven PRs, or one? → A: One (recommended answer, taken while the owner is away; the coordinating session's brief asks for one PR). The count check is about the whole suite, and every extra PR reopens a rename conflict for the open branches that edit runtime tests (T1b; C17 #127 when this was written, merged since).
+- Q: The card says to keep GPU tests in `runtime/tests/gpu/`. Which tests move there? → A: None. No test needs CUDA today: the torch tests skip without torch, and the CUDA strings in tests are fake error messages. No empty folder is added; `runtime/AGENTS.md` says a test that needs CUDA goes to `tests/gpu/` and skips without it.
+- Q: Add a CI job filtered to `runtime/**`? → A: No. `runtime.yml` already runs the runtime tests on every push and pull request, so runtime changes are always checked; a path filter would leave that check pending on pull requests outside `runtime/` and add nothing. The workflow is unchanged.
+- Q: Rename the test files to drop the repeated package name (`latent_hub/test_latent_hub.py`)? → A: No. Unchanged names keep git's rename detection exact, so branches such as T1b merge main without hand edits.
+
+Acceptance (synthetic data only; no GPU):
+
+- E1. Same tests before and after. Before, on `origin/main` dfd20e4 (Windows, Python 3.13, no torch): `Ran 703 tests`, `OK (skipped=162)`, no failures. After the move, the same 703 tests, identified by module, class and method name, run with the same outcome each (pass or skip, and the same skip reason); the new layout tests in E2 are counted separately.
+- E2. `runtime/tests/test_layout.py` fails if a `test*.py` other than itself sits in `runtime/tests/`, if a folder under `runtime/tests/` holding Python files, at any depth, lacks `__init__.py` (discovery would skip it without a word), or if a top-level folder's name is not a package under `runtime/` (`gpu`, from the second clarification, is the one exception). Folders holding no `.py` file, such as a `__pycache__` left by a branch switch, are ignored.
+- E3. `runtime/AGENTS.md` exists, has at most 40 lines, points to the root AGENTS.md, and states: tests use the standard library only, torch is optional and its tests skip without it, the GPU lock procedure before any GPU run, synthetic data only, and only aggregate numbers in commits. A test in `test_layout.py` checks each of these.
+- E4. `node scripts/check.mjs` and `npm run -s test:graph` pass; the command in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml` still runs the whole suite.
+
+### H22 results (2026-11-30, Windows, Python 3.13, no torch)
+
+Measured from `runtime/` with `python -m unittest discover -s tests -t .`, and with a recorder that runs the same discovery and keeps every test's id (module, class, method) with its outcome and skip reason, so the two runs can be compared test by test.
+
+- E1, first baseline: `origin/main` dfd20e4 gave `Ran 703 tests`, `OK (skipped=162)`. After the move: the same 703 ids, each with the same outcome and skip reason, plus the layout tests.
+- E1, final baseline: C17 (#127, 0c1950b) merged into main during the card and added `test_split_facts.py`, which H22 moved to `tests/latent_team/`. On 0c1950b: `Ran 740 tests`, `OK (skipped=188)`. On the branch after the review fixes (merge of main fb9781a): `Ran 747 tests`, `OK (skipped=188)`. None of the 740 ids is missing, none changed its outcome or skip reason, and the 7 new ids are all in `tests.test_layout`.
+- E2: `tests.test_layout` passes on the branch (7 tests). Its temporary-tree tests break each rule in turn: a flat test file, a top-level folder and a nested folder without `__init__.py`, a folder with no runtime package, a `tests/tests` folder, and leftovers holding no `.py` file. The first version did not report the nested folder and flagged the leftovers; review round 1 caught both.
+- E3: `runtime/AGENTS.md` is 24 lines; `RuntimeAgentsTest` checks the link and each rule's phrase.
+- E4: `node scripts/check.mjs` and `npm run -s test:graph` pass (summary lines in the PR). The documented command is unchanged in AGENTS.md section 4, `runtime/README.md`, the PR template and `runtime.yml`; one package runs with `-s tests/<package>`.
+
+### H22 review, round 1 (2026-11-30, commit 5feaa08)
+
+Codex had hit its usage limit (until 2026-12-01 00:21), so the independent review came from Claude Fable 5.2, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Two parts. It reproduced `Ran 745 tests`, `OK (skipped=188)` and the same 740 test ids. No high, one medium, five low.
+
+- *(medium)* No results were recorded under the eval, and E1 still named the pre-C17 baseline. Fixed: the results above.
+- *(low)* The handoff still gave 703 tests. Fixed: it now gives 740 plus 7 layout tests.
+- *(low)* The handoff's reason for leaving the old path in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` did not hold: no In-progress card owns either file. Fixed: the handoff now gives the real reason (the brief keeps H22 inside `runtime/`, and `tests/` belongs to H19) and asks the next owner of that test file to fix both strings.
+- *(low)* The eval and the handoff still called C17 #127 an open branch. Fixed.
+- *(low)* The layout check looked only one level down, so a nested folder without `__init__.py` was skipped silently. Fixed, with `test_nested_folders_and_lone_rules_are_reported`.
+- *(low)* Leftover folders with no Python file (a `__pycache__` after a branch switch, `.pytest_cache`) failed the suite locally. Fixed, with `test_leftovers_without_python_are_ignored`.
+- Nits, all fixed: the flat-file rule now matches discovery's `test*.py`; `tests/tests` is reported; the package rule is tested on its own; E2 states the `gpu` exception.
+- Optional, fixed: the board row listed the CI job and `tests/gpu/`, which the clarifications drop; the row now says so. FYI, not changed: the GPU queue order lives outside the repository (`runtime/AGENTS.md` points to the coordinator); old handoff and eval entries keep the flat paths as history.
+
+### H22 review, round 2 (2026-12-01, commit f4fa042)
+
+The same reviewer (Claude Fable 5.2), on the final diff, two parts. It reproduced `Ran 747 tests`, `OK (skipped=188)`, 740 ids unchanged and 7 new `tests.test_layout` ids, and `check: 402 files, no findings`. It confirmed that every round 1 finding is fixed. No high, no medium, three low, so review stops here; the lows go to Backlog card H22b:
+
+- *(low)* `test_every_package_folder_holds_tests` wants a `test_*.py` directly in each top-level folder, so a package split into subfolders fails it although discovery runs those tests.
+- *(low)* A top-level dot-folder holding a `.py` file (`.ipynb_checkpoints`) is still flagged, against the docstring; discovery never imports it.
+- *(low)* The old path `runtime/tests/test_rule_conformance.py` in `rules/latent-conformance.json` and `tests/latent-rules.test.mjs` is tracked only by a handoff sentence, and H19 does not name it.
+- Nit (also in H22b): the folder check matches `test_` while the flat-file rule matches `test`.
+
+## H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+
+`docs/architecture.md` gives ADR-19 to two decisions (R1 parcels in §17, added 2026-11-23; L5 mapper training in §15, added 2026-11-27) and ADR-10a to two (P1f origin-scoped session in §18, 2026-11-21; H15 Windows token write in §15, 2026-11-27). A citation of either number points at two decisions.
+
+What is tested, with no transcript data:
+
+1. A new `node:test` test reads `docs/architecture.md`, takes the number of every ADR definition (a list item that starts with a bold `ADR-…`), and fails when a number is defined twice. It fails on `main` today (ADR-19 and ADR-10a) and passes after the change.
+2. The later decision of each pair is renumbered: L5 becomes ADR-22, H15 becomes ADR-10b. ADR-21 is left free for the P1g Node 24 baseline ADR, which is being written in parallel.
+3. Every citation follows its decision: `git grep` for `ADR-19` finds only R1 parcel citations, `ADR-22` only L5 ones, `ADR-10a` only P1f ones, and `ADR-10b` only H15 ones. The citations moved are in `docs/architecture.md`, `docs/evals.md` (L5), `docs/handoff.md` (L5) and the comments of `runtime/latent_pairs/plan.py` and `runtime/latent_hub/plan.py`. No code changes.
+4. `node scripts/check.mjs`, `node --test tests/*.test.mjs` and `npm run -s test:graph` pass; the only new tests are the five in `tests/adr-numbers.test.mjs`.
+
+Clarifications:
+- Q: Which decision of each pair keeps the old number? → A: The earlier one (recommended), so citations written first stay true and fewer files change. This also leaves the R1 comments in `src/` alone, which H20 is splitting. (Ruslan away; recommended answer taken.)
+- Q: Which new numbers? → A: ADR-10b for H15, since it is a sub-decision of the ADR-10 loopback token like ADR-10a; ADR-22 for L5, leaving ADR-21 for P1g (recommended; the coordinator was told).
+
+### Review of H24 (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 39a9060: 1 medium, 2 low.**
+  - Medium: the H15 paragraph of `docs/handoff.md` still cited ADR-10a for the Windows token write, so claim 3 ("`ADR-10a` only P1f ones") was false. Fixed (it now cites ADR-10b), with the regression test `H24 review round 1: the H15 token-write handoff cites ADR-10b`. That test fails on 39a9060.
+  - Low: a definition written without a comma after its number would escape the repeat check. Fixed: a new test fails on any bold ADR list item that is neither a definition nor one of the two known discussion items.
+  - Low: the test file exported helpers that nothing imports. Fixed.
+  - Nit: the place test pins words of the ADR titles. Kept, since a retitle should be looked at.
+  - FYI: the L5 heading in this log now reads "ADR-22 …; ADR-19 until H24", so a grep for ADR-19 also finds that one deliberate mention.
+- **Round 2, on 38d92e8 (the final diff): no defects.** All three round 1 findings are closed. The reviewer checked that every remaining ADR-10a citation is a P1f one and that the five tests pass.
+  - FYI: the H15 test matches handoff lines that mention `writeTokenFile`, so a later line about that function must cite ADR-10b too.
+- Repeated findings: none. No earlier review in this log reported a stale citation after a renumbering.
+
+## H20a — Store transcript parser split out (defined 2026-11-30, before the move)
+
+The plan for the first wave of card H20, recorded here and in the H20a PR description: measured on `main` at dfd20e4, the longest files in `src/` are `store.mjs` (954 lines), `cli.mjs` (860), `secrets.mjs` (792), `latent.mjs` (752), `sign.mjs` (710), `token.mjs` (566), `install.mjs` (564) and `server.mjs` (468). `secrets.mjs` and `latent.mjs` are edited by the open W2 and W3 branches, and `sign.mjs`, `token.mjs` and `secrets.mjs` belong under `security/`, which needs Ruslan's review, so they wait. `server.mjs` routes read module-level state (the store, the token, the swarm), so splitting them needs a refactor PR first. The first wave is three pure moves: H20a (this one), H20b (CLI helpers) and H20c (CLI parcel commands).
+
+H20a moves the JSONL transcript parser out of `src/store.mjs` into `src/store/transcript.mjs`: the Codex context filter, agent messages, `messageAt`, line keys, the size limits, `transcriptParser`, `parseTranscript`, `parseTranscriptFile` and `titleFor`. The code moves without edits. `store.mjs` imports what it uses and re-exports `maxMessageBytes` and `maxLineBytes` by name (no `export *`), so every existing import keeps working.
+
+What is tested, with the existing synthetic fixtures:
+
+1. The same `node --test tests/*.test.mjs` result before and after: the same numbers of tests, passes, skips and failures.
+2. `npm run -s test:graph` and `node scripts/check.mjs` pass. `src/` has no raw control or format characters (the check's rule).
+3. The moved code is byte-for-byte the code removed from `store.mjs`, apart from the import lines: a script compares the removed lines with the new file's body.
+4. Every name `store.mjs` exported before is still exported, with the same value: a test imports the module and compares its export names with the list taken on `main`.
+5. `src/store/transcript.mjs` is under H18's 400-line budget and imports nothing from `store.mjs`, so there is no import cycle.
+
+Clarifications:
+- Q: H20 depends on H18, which has not merged. Wait? → A: No (recommended): the new files stay under 400 lines and nothing goes in `src/lib/`, so H18's guards pass whichever merges first. The coordinator assigned this work in parallel.
+- Q: Keep the name `isProvider` and `isProjectSlug` in the store? → A: Yes. They check request input for the server and the MCP tools, not transcript lines, so they stay where their callers import them.
+
+
+
+
+### Review of H20a (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on e354747: no defects.**
+  - The reviewer cut the four ranges from `store.mjs` at dfd20e4 and diffed them against the new file. The only differences were the new import lines, the `export` keyword on three functions, and blank lines at the seams.
+  - It found the export list of `store.mjs` unchanged against dfd20e4, no moved name still referenced in `store.mjs`, no import cycle, and 293 lines, under the budget.
+  - Nit: the cut leaves runs of two blank lines in `store.mjs` where blocks left. Kept, so the PR stays a pure move; a later refactor can tidy them.
+  - Nit: the header says "without changes" although imports and `export` keywords were added. Kept: the eval says what was added.
+  - FYI: the Windows worktree copy has mixed line endings. The index and commit are LF, so CI sees LF.
+- Repeated findings: none.
+
+## H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
+
+Moves `readSmallFile` (with its 8 MiB limit), `openCurrentStore` and `plural` from `src/cli.mjs` into `src/cli/common.mjs`, without edits apart from the relative paths of the lazy imports (`./store.mjs` becomes `../store.mjs`). `cli.mjs` imports them. They are internal to the CLI, so no re-export is needed. This lets later command modules import the helpers without importing `cli.mjs`, which runs the CLI when loaded.
+
+What is tested: the same `node --test` counts before and after; `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; `store.mjs` and `migrate.mjs` are still imported lazily inside `openCurrentStore`, so `node:sqlite` loads only when a command opens the store (a new test imports `src/cli/common.mjs` in a child process and checks that `node:sqlite` is not among the loaded built-in modules); `src/cli/common.mjs` does not import `cli.mjs`.
+
+Clarifications: none.
+
+
+### Review of H20b (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on 7c0783e: no defects.** The reviewer confirmed:
+  - the move is verbatim apart from `export` and the two lazy import paths, which are still inside `openCurrentStore`;
+  - `common.mjs` does not import `cli.mjs`;
+  - `cli.mjs` keeps no stale use of the dropped names.
+- Nit: the "does not import cli.mjs" check matches only a quoted `../cli.mjs`. Kept, since the child-process load would also run the CLI if `cli.mjs` were imported.
+- Nit: the 8 MiB "exceeds" paths have no new test. Unchanged moved code, covered as before.
+- FYI: the moved comment "Read one session straight from the ledger database…" reads a little oddly above `openCurrentStore`.
+- Repeated findings: none.
+
+#### CI fix after round 1 (2026-12-01)
+
+CI failed one existing test on all three systems: `P3c: the CLI opens the ledger for signing and reviews verify only through the read-only helper` (`tests/readonly-store.test.mjs`). It reads the source of `src/cli.mjs` to check how the CLI opens the ledger, and `openCurrentStore` now lives in `src/cli/common.mjs`. So the eval's "every existing test keeps working without edits" did not hold for this source-reading test.
+
+The test now reads `src/cli.mjs` together with every module under `src/cli/`. What it asserts is unchanged: one read-only open in `openCurrentStore`, which signing and verifying use, and no `new DatabaseSync(` anywhere. It also covers H20c's `src/cli/commands/` and later CLI splits. The local suite run that was going at the time had not yet reached this test, because Windows ran out of processes when four suites ran at once; the runs are now one at a time.
+
+## H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+
+Stacked on H20b. Moves `shareCommand`, `receiveCommand`, `receiveFromCommand` and `storeParcel` from `src/cli.mjs` into `src/cli/commands/share.mjs`, without edits apart from the relative import paths. `cli.mjs` imports the three commands and calls them as before.
+
+Corrected after the move (2026-11-30): `relayServeCommand` was planned to move too, but stays in `cli.mjs`. `scripts/check.mjs` allows its one `listen(port, host, resolve)` beyond loopback only in `src/cli.mjs`, and changing that security rule (owned by H18, needing Ruslan's review) is not a pure move. A new test fails if the listener leaves `cli.mjs`.
+
+What is tested: the same `node --test` counts before and after (`tests/parcel.test.mjs` and `tests/relay*.test.mjs` run these commands through the CLI); `test:graph` and `check.mjs` pass; the moved lines match the removed ones apart from the import paths; the lazy imports of `relay-client.mjs`, `parcel.mjs`, `errors.mjs`, `graph.mjs` and `store.mjs` stay lazy.
+
+Clarifications: none.
+
+### Review of H20c (2026-11-30)
+
+Codex (`codex exec --sandbox read-only`) was at its usage limit until 00:21 on 2026-12-01. So round 1 was done by an independent Claude Sonnet reviewer, a different model from the author's (Opus). The reviewer got the eval, the commit range and the walkthrough, with no chat history.
+
+- **Round 1, on dafd7cb: 1 low.**
+  - Low: this eval and the board row still said `relay serve` moves. In the commit it stays in `cli.mjs`, because `scripts/check.mjs` allows that one listener beyond loopback only in `src/cli.mjs`, and changing that security rule is not a pure move. Fixed: the eval and the board row now give the real scope and the reason. `tests/cli-share-split.test.mjs` already fails if the listener leaves `cli.mjs`.
+  - The reviewer compared the moved hunks line by line and found only the relative import paths and the `export` keyword changed. The lazy imports stay lazy, and `cli.mjs` keeps no stale imports.
+  - Optional: the static-import check reads single-line imports only. Kept: the list is compared exactly, so a new single-line import fails it.
+  - Optional: the listener test matches the literal call. Kept, since it fails safe.
+  - Nit: the sqlite test spawns a child process (about 7 s).
+- Repeated findings: none.
+
+## H18 — Structure guards before any move (defined 2026-11-30)
+
+Order, stated plainly: the line counts on main and the open branches came first, then the guards and their tests, written alongside this section.
+
+Why: the 2026-11-30 structure research (npm/cli, fastify, the MCP servers repo, vllm, Aider) recommends small files split by command, route or feature, and leaf helper modules. Cards H19 to H21 will move tests and split source files. H18 adds the guards first and moves nothing, so every move after it is checked.
+
+What changes:
+
+- `scripts/check-structure.mjs` holds the structure rules: H16's repeated-heading check, moved here unchanged, plus a new size rule. `scripts/check.mjs` imports and re-exports them, so its size drops from 517 lines to 455.
+  - `file-size`: a tracked `.mjs`, `.cjs`, `.js` or `.py` file over 400 lines is a finding. Files already longer on 2026-11-30, on main or on an open branch (C17 #127, T1b, P1g, W2 #71, W3 #77, and X1 `claude/x1-bridge-pilot`), are listed in `scripts/file-size-baseline.json`; 70 files. Each limit is the longest length seen, except `scripts/check.mjs`, which H18 itself shrinks and so starts at its new 455 lines; `tests/fixtures/file-size-pinned.json` keeps the historical lengths (517 for check.mjs) as the ceiling no entry may pass. A listed file may shrink but not grow. A file that moves (cards H19 and H20) takes its entry to the new path in the same commit.
+- `scripts/run-tests.mjs` runs the node:test files under `tests/`, subfolders included. `npm run test:unit` leaves out files named `*.slow.test.mjs`, `test:slow` runs only those, and `test:node` runs all. CI runs every file with `node --test "tests/**/*.test.mjs"` (quoted, so node expands it), and AGENTS.md and the PR template give that command.
+
+Clarifications:
+- Q: Must open branches stay green? → A: Yes (the coordinator's condition). The baseline takes the longest length of each file across main and the six open branches, including files that exist only on a branch.
+- Q: Which files count? → A: Code files only: `.mjs`, `.cjs`, `.js`, `.py`, tests included, `node_modules` excluded. Markdown, JSON and CSS do not.
+- Q: Does H18 rename the slow test files? → A: No. H19 moves test files in parallel, so a rename here would collide with it; H18 adds only the `*.slow.test.mjs` convention, and H19 marks files. Timed alone on 2026-11-30, the slowest were delete.test.mjs (37 s), import-t3 (35 s), handoff-bench (25 s) and citations (17 s).
+- Q: What happens when H19 or H20 moves a listed file? → A: Its entry moves to the new path in the same commit; the pinning test matches it by file name and still refuses a higher count.
+
+Acceptance (synthetic data only), in `tests/structure-guards.test.mjs`:
+- E1. Lines are counted without a final empty line, the same with LF and CRLF.
+- E2. A new code file of 401 lines is a `file-size` finding at line 1; 400 lines passes; `.md`, `.json`, `.css` and `node_modules` files are never checked.
+- E3. A listed file passes at its recorded length and below, and fails one line above it.
+- E4. (Withdrawn in round 4: the `src/lib/` import rule moved to card H18b.)
+- E5. The runner finds test files in subfolders, skips fixtures, specs and helpers, splits slow from unit, and rejects an unknown mode.
+- E6. CI's test step uses the quoted recursive glob, and the three package scripts exist.
+- E7. Every baseline entry is one of the 70 pinned in `tests/fixtures/file-size-pinned.json` (by path, or by file name after a move), is over 400 lines, and is at most its pinned length, so the baseline cannot gain entries or grow. A moved entry at its length passes, one line more fails, a new name fails, an entry at or under 400 fails (it should be removed), one pinned entry covers one file only, so a split cannot keep the old entry and add a copy, and a file name two pinned files share (`run.py`, `report.py`) is not matched by name, so moving one of those updates the pinned fixture too.
+- E8. `node scripts/check.mjs` passes on the tree, and on each open branch merged with this branch: C17, T1b and P1g (checked, no structure finding); X1 (its one long file is in the baseline; its merge was not run); W2 and W3 (not checkable until their existing `src/secrets.mjs` conflict with main is resolved; the size they must keep is recorded below).
+- E9. Every earlier test passes, including H16's heading tests through the re-exports.
+
+
+E8 result (2026-11-30): merged with this branch by git merge-tree, C17, T1b and P1g have no structure finding. W3 merged with main makes src/latent.mjs 826 lines, one more than any branch alone, so its entry is 826. W2 and W3 still conflict with main in src/secrets.mjs (the conflict the coordinator recorded for W2); whoever resolves it must keep the file at 792 lines or fewer, or split it, since W2 alone has 676 and main 792.
+
+### H18 review, round 1 (2026-11-30): Claude Fable 5.2, read-only
+
+Codex was at its usage limit until 00:21 on 2026-12-01, and the Claude CLI on this machine is too old for Fable, so round 1 ran as a read-only Fable 5.2 subagent: a different model from the one that wrote H18 (Opus 5.5). Codex runs again once it resets. Two medium, six low, no high. It confirmed 69 baseline lengths against main, C17, T1b, W2 and W3 (P1g has no remote branch, so it was not checked; the 70th, X1, was added after this round), the 517-to-455 drop, the CI glob on Windows with Node 22.14, and that H16's code moved unchanged.
+
+- *(medium)* An active branch outside the five, X1 `claude/x1-bridge-pilot`, has `evals/bridge/items2.mjs` at 417 lines and would have turned red. Fixed: it is in the baseline and the pinned list (70 files). Two old branches about 1,000 commits behind main (`vuek0/subagent-graphs`, `wizardly-pasteur`) are not covered; they would need a fresh merge of main anyway.
+- *(medium)* The pinning test let one pinned entry cover two baseline entries, so a split could keep the old entry and add a copy, and a moved `run.py` took the larger of two limits. Fixed: entries at their own path claim first, a moved entry takes the smallest unclaimed pinned entry with its file name, and each pinned entry covers one file; tested.
+- *(low, fixed)* `lib-boundary` read comments and JSDoc types, and missed `require`, template literals and a bare `..`. Comments are now blanked with offsets kept, and the three forms are found; tested.
+- *(low, fixed)* `run-tests.mjs` now says it skips `tests/fixtures/` where CI's glob does not, and exits 1 when `unit` or `all` finds no file.
+- *(low, fixed)* The baseline test is renamed to say what it checks; the tree itself is checked by `tests/check.test.mjs`.
+- *(low, fixed)* The branch is brought up to date with main (C17 #127 merged).
+- *(low, noted)* H22 moves ten listed runtime tests; whichever of H18 and H22 lands second renames those keys (agreed through the coordinator).
+
+Evidence, 2026-11-30: the full Node run had 9 files cancelled at the 5-minute timeout (install, list-api, mcp-live, mcp, npx-entry, paging, sign, signed-review-head, token), and Playwright had 2 failures (auth, handoff). With other sessions running suites on this machine, `tests/token.test.mjs` alone also times out on the H16 tree before H18 (6 pass, 1 cancelled, about 120 s each way), so these are the known Windows load timeouts, not H18; CI is the check that counts.
+
+### H18 review, round 2 (2026-11-30): Claude Fable 5.2, read-only, on 1066d58
+
+No high or medium finding. It confirmed the round 1 fixes, X1's 417 lines, and that the merge of main kept every heading of both sides with no markers. Four low findings, all fixed with tests:
+
+- *(low, fixed)* Blanking block comments first let a `/*` inside a string or a line comment swallow a real import after it. Strings, template literals and both comment forms are now read in one left-to-right scan, and only comments are blanked.
+- *(low, fixed)* `require('.')` in `src/lib/`, or `require('..')` one folder down, resolved to `src/lib` without a slash and was a false finding.
+- *(low, fixed)* A moved entry took the smallest free pinned entry with its name whatever its own count, so two moved `run.py` files passed or failed by order. It now takes the smallest free limit that fits it.
+- *(low, fixed)* Round 1's record said it confirmed 70 lengths on every branch; it confirmed 69, without P1g.
+
+### H18 review, round 3 (2026-12-01): Codex, read-only, on fa5f05b
+
+Codex's limit had reset, so round 3 ran on Codex. Two medium, five low, no high. It confirmed the 70 entries, the 517-to-455 drop, and that bash passes the quoted glob unchanged to node on all three CI systems.
+
+- *(medium)* A `/*` inside a regex literal opened a "comment" and hid a real import after it. *(medium)* An import written inside an ordinary string was a false finding. Two rounds of fixes to comment blanking had each left a new edge, so the scanner is replaced instead of patched again: `src/lib/` modules use static declarations only, which start a line and are read there (comments, strings and regex literals are never scanned), and a dynamic `import()` or `require()` in `src/lib/` is itself a finding. Tested with the reviewer's cases.
+- *(low, fixed)* Quoted import names (`{ 'a-b' as a }`) and a query or fragment in a specifier are handled; the UTF-16 offset point no longer applies, since nothing is blanked.
+- *(low, fixed)* The CI glob test now matches the `run` step itself, and a new test runs node with the quoted glob on flat, nested and doubly nested files and gets all three.
+- *(low, fixed)* The handoff said 69 files; it says 70.
+- *(noted)* E8: merged with this branch, C17, T1b and P1g have no structure finding, and X1's one long file is in the baseline. W2 and W3 already conflict with main in `src/secrets.mjs`, so their merged trees cannot be checked until that is resolved; the size they must keep is recorded under E8.
+
+### H18 review, round 4 (2026-12-01): Codex, read-only, on a52c423
+
+Three medium, two low, no high. It confirmed the 70 entries, the 517-to-455 drop and the CI glob again.
+
+- *(medium, two findings)* The line-start rule for `src/lib/` still missed valid imports (a line break or a comment between `from` and the specifier, or between `import` and `(`) and still raised false findings (an import line inside a block comment or template literal, `'Call require() here'`, a method named `import`). Four rounds have shown that a pattern scanner cannot read JavaScript imports reliably, and `src/lib/` does not exist yet. So the rule is removed from H18 rather than patched a fourth time, and moved to Backlog card H18b: with H20, a test loads every `src/lib/` module under a `node:module` resolve hook and fails on any import that resolves outside `src/lib/`, so it sees exactly what Node loads. E4 is withdrawn; the size rule, the baseline and the runner are unchanged.
+- *(medium, fixed)* An unknown `run-tests.mjs` mode was put into the error message with `JSON.stringify`, which keeps format and bidi characters. It now goes through `terminalLabel`; tested with U+202E.
+- *(low, fixed)* `./%2e%2e/` specifiers: no longer applies, since the import rule is gone.
+- *(low, fixed)* Main moved on; it is merged again, keeping both checkpoints in docs/handoff.md.
+
+### H18 review, round 5 (2026-12-01): Codex, read-only, on 986d95c
+
+One medium, three low, no high. It confirmed that the import rule, its enforcement and its tests are gone, that the eval, board and handoff all defer it to H18b, and that the quoted glob picks every file the flat one did (71 at this commit).
+
+- *(medium, fixed)* The eval said every baseline limit is the longest length seen; `scripts/check.mjs` starts at its new 455, with 517 kept in the pinned fixture. The wording now says so.
+- *(low, fixed)* A lone CR did not end a line, so a CR-only file of 401 lines passed. CRLF, LF and lone CR all count now; tested.
+- *(low, fixed)* Options passed through `run-tests.mjs` to `node --test` went out verbatim, so node's error could echo a raw bidi character. An option holding a control or format character is refused with an escaped message; tested.
+- *(low, fixed)* Two moved files sharing a name (`run.py`, `report.py`) could trade limits. A shared name is no longer matched by name: moving one of those files updates the pinned fixture in the same commit, where review sees it. No test file shares a name, so H19 and H22 moves are unaffected.
+
+### H18 review, round 6 (2026-12-01): Codex, read-only, on 78d71ef
+
+One medium, three low, no high. It found no defect in the size rule, the line count or the claiming, and confirmed the import rule is fully gone and deferred to H18b.
+
+- *(medium, fixed)* An option passed through `run-tests.mjs` without its value (`--test-name-pattern` alone) took the first test file as its value, so that file was skipped and the run passed. `--` now separates the options from the files, so node refuses the option; a test runs it and expects a non-zero exit.
+- *(low, fixed)* E8 now lists all six branches and what was checked on each.
+- *(low, fixed)* The handoff and E7 now say that moving a file with a shared name (`run.py`, `report.py`) also updates the pinned fixture.
+- *(low, fixed)* The board row said slow and browser tests are out of "the default run"; it now names `npm run test:unit` as the command that leaves slow tests out (`npm test` still runs Playwright, and CI runs everything).
+
+### H18 review, round 7 (2026-12-01): Codex, read-only — last round, on commit 1b2887d
+
+No high or medium finding. It confirmed the 70 entries in the baseline and the pinned fixture, the 517-to-455 drop, that the import rule is gone and deferred to H18b in the eval, board and handoff, that the quoted glob keeps all 71 files of the old flat glob, and the round 5 and 6 fixes. It found no always-passing assertion and no section 6 regression.
+
+- *(low, to Backlog card H18b)* On Linux and macOS, `run-tests.mjs` turns a literal backslash in a test file name into `/`; it should split on `path.sep`. No test file name holds a backslash.
+
+Rounds: 7 (rounds 1 and 2 on Fable while Codex was rate-limited, 3 to 7 on Codex). After this round only this entry and the board changed.
+
+## H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
+
+What is tested: a person who wants to use Context Ledger finds install, first run, the CLI, MCP, the console and privacy without reading process or research files, and every link in the repository still resolves after the move. Synthetic data: none (docs only); the suites run on their usual synthetic fixtures.
+
+Expected results:
+
+1. `docs/README.md` is a map of every Markdown file under `docs/` and of `README.md`, `BENCHMARKS.md`, `AGENTS.md` and `runtime/README.md`: a "For users" half grouped as tutorials, how-to guides, reference and explanation (Diátaxis), and a "For contributors and agents" half. `node scripts/doc-links.mjs` fails when a tracked `docs/**/*.md` that is not a stub is missing from the map.
+2. The user pages live in `docs/user/{tutorials,how-to,reference,explanation}/`. Files are moved with `git mv` in a commit that only renames, so `git log --follow` on each new path reaches its first commit; the stub at each old path is added in a later commit and links to the new path.
+3. `README.md` is user-first and short (at most 150 lines, against 257 before): what the ledger is, Install, a first run, Connect an agent over MCP, Negotiation room, privacy, and links to the map and to `AGENTS.md`. The sections it no longer holds keep every sentence, in a user page. `node scripts/doc-links.mjs --readme-from origin/main` fails when a non-blank line taken out of `README.md` is not a whole line of a page under `docs/user/` or of `docs/README.md` (link targets ignored, since they change with the folder). Headings are left out, because a moved section gets a page title, and the script lists the four lines reworded on purpose by a fingerprint of the whole line, each with its reason. The README keeps an anchor for each section that moved, and each stub an anchor for each section of its page, so old bookmarks still land.
+4. `node scripts/doc-links.mjs` (new, standard library only) reports 0 broken links over all tracked Markdown files: each relative link names a file that exists, and each `#fragment` into a Markdown file names one of its headings. Existence is checked against `git ls-files`, so the case of a name and untracked files count as they do on GitHub. Fragments must match an anchor exactly (headings as GitHub numbers repeats, and explicit `<a id>` or `name` anchors), and the map check counts only inline links. `README.md`, `docs/README.md` and `docs/user/` must not link a stub. Findings are printed through `terminalLine` (AGENTS.md section 6). Its one allowed exception is the `docs/strategy/` link in AGENTS.md, which says "when they exist". `node scripts/doc-links.mjs --self-test` runs its unit cases (in the script, because `tests/` belongs to H19 now).
+5. Nothing that code or tests read moves: `docs/signed-handoff.md` (read by `tests/sign.test.mjs`, named by `src/sign.mjs`), `docs/integrations/*.md` (read by `tests/integrations*.test.mjs`), `docs/brand/` (served by `src/static-files.mjs`, packed by `package.json`), `docs/features.json`, the board, evals, handoff and `docs/architecture.md`. The README keeps the sections tests read: `## Install`, `## Connect an agent over MCP` with its TOML block, and `## Negotiation room`. `node scripts/check.mjs`, `npm run -s test:graph` and `node --test tests/*.test.mjs` pass as on `main`.
+
+Clarifications:
+- Q: The card says "after H17"; H17 has not started. Wait? → A: (recommended, owner away) do the user half now, since it touches none of the files H17 restructures, and leave the `docs/contributing/` move of the board, evals and handoff for after H17, as the card's "not in the same PR as H17" asks. The map lists those files where they are today.
+- Q: Move `docs/signed-handoff.md` and `docs/integrations/` too, with stubs? → A: (recommended) no. Tests read their full text at those paths, and `tests/` belongs to H19 now. They are listed in the map under how-to; the H23 board row lists moving them once H19 has landed as work left on this card.
+- Q: Where do research, competitive and design notes go (`latent-read.md`, `m2b-transfer.md`, `watchdog-*.md`, `competitive-*.md`, `mapper-hub.md`)? → A: (recommended) they stay in `docs/` and are listed in the contributor half; `src/` and `runtime/` cite several of them by path.
+- Q: Wire `scripts/doc-links.mjs` into CI now? → A: (recommended) no: `package.json` and `scripts/check.mjs` belong to H18. The H23 board row lists adding it to CI after H18 lands as work left on this card.
+
+### Results for H23 (2026-11-30)
+
+- Check 1 and 4: `node scripts/doc-links.mjs` → `49 Markdown files, 0 findings`.
+- Check 3: `node scripts/doc-links.mjs --readme-from origin/main` → `49 Markdown files, 0 findings`. README.md is 85 lines (257 before).
+- Check 2: the commit "move user pages into docs/user" changes four files, all renames at 100%; `git log --follow docs/user/how-to/share-a-graph.md` reaches the R1 commits that wrote `docs/parcels.md`.
+- `node scripts/doc-links.mjs --self-test` → `12 cases pass`.
+- Check 5, on the branch after merging `main` at fb9781a (Windows, with the CPU at 100% from about 130 node processes of other sessions): `node scripts/check.mjs` → `check: 408 files, no findings`; `npm run -s test:graph` → 9 of 9. `node --test tests/*.test.mjs` (run before that merge, on the same docs) → 959 tests, 939 pass, 14 skipped, 6 fail. The 6 are time-bounded tests in `handoff-bench`, `secrets`, `token` and `paging`, none of which reads a doc. Run alone, `secrets` and `token` pass and `handoff-bench` still times out under that load. The tests that read the README and docs (`launch-docs`, `integrations`, `integrations-t3`, `brand`, `check`, `console`) pass; `sign` timed out under the same load. The clean run is CI on PR #141. Playwright and the Python runtime suite were not run locally (docs and one standalone script only).
+
+### Review of H23
+
+Codex was at its usage limit (until 2026-12-01 00:21), so round 1 was an independent Claude Sonnet 5.5 subagent, a different model from the author (Claude Opus 5.5), given the eval, the diff and the walkthrough. Round 2 was Codex, once the limit had reset.
+
+Round 1 (commit 28c60fc), no high findings:
+- Medium: checks 1 and 3 of the eval were promised as script checks, but no script or test in the diff ran them. Fixed: `scripts/doc-links.mjs` now runs both (the map check always, the README check with `--readme-from`), and its unit cases run with `--self-test`.
+- Low: `docs/user/explanation/for-judges.md` linked the stub `docs/demo.md`. Fixed, and the link check now fails when the README, the map or a user page links a stub (self-test case "check").
+- Low: the board row did not say that only half of H23 is delivered, and the clarifications named Backlog cards that were not added. Fixed in the H23 row, which lists what is left. This PR may not add other board cards (H17 restructures the board), so the follow-ups are in the row and in `docs/handoff.md`.
+- Low, `scripts/doc-links.mjs`: reference-style links and `<targets with spaces>` were not checked; case and untracked files passed on Windows; parentheses in a target, setext headings, emphasis and HTML in headings, percent-encoded fragments, `//host` and `/root` links, HTML comments and indented code were read wrongly. All fixed, with a self-test case each except multi-line inline code spans, which still go unblanked (no doc in the repository has one).
+- Nit and FYI, no change: the README's Privacy and MCP summaries were checked accurate; the "Moved from the README" line on each new page will read oddly over time; the renames-only commit alone leaves old links broken until the stub commit, which is fine because the PR merges whole.
+
+Repeat check: no earlier review in this file reports a broken link or a missing doc check, so none of these is a repeat.
+
+Round 2, Codex (`codex exec --sandbox read-only`, on 28c60fc plus the uncommitted round 1 fixes), no high findings:
+- Medium: check 5 had no recorded suite results. Fixed in "Results for H23", after merging the newer `main`.
+- Medium: the README's privacy summary dropped a condition: the token keeps other users out only while the database's folder is private. Fixed in the README.
+- Medium, `scripts/doc-links.mjs`: anchors were built with inline code removed (`# Run \`npm ci\`` gave `#run`), and repeats were numbered by base slug, so headings `A`, `A-1`, `A` lost `#a-2`. Fixed: inline code text is kept and repeats take the next free number, as GitHub does (self-test case "repeats, setext, inline code, ids").
+- Medium: the README check matched substrings, so `Keep this.` passed when the page said `Do not Keep this.`, and its prefix exceptions could hide more text on the same line. Fixed: whole lines only, and the exceptions are fingerprints of whole lines (case "lost lines"). The stricter check then found the README's `Evaluate` code block missing from every page; it is now in the map's contributor half.
+- Medium: the map check counted an unused reference definition as a link and missed a root-absolute `/docs/a.md`. Fixed: inline links only, resolved like every other link (case "unmapped").
+- Medium (AGENTS.md section 6): findings printed paths and text through `JSON.stringify`, which leaves bidi and format characters raw. Fixed: every finding line goes through `terminalLine` from `src/text.mjs`.
+- Low: old bookmarks such as `docs/parcels.md#send-through-a-relay` or `README.md#approving-nodes` landed on a page without that anchor. Fixed: the README lists each moved section under its old anchor, and each stub lists the sections of its page under their old anchors.
+- Low: the eval named Backlog cards for the follow-ups, while the board row keeps them on H23. Fixed: the eval now points at the H23 row.
+- Low: `[x](a(b(c)).md)` was skipped, `[id]: <a b.md>` read as `a`, a footnote `[^1]:` read as a link, `doc.md?raw=1` read as the file name, a fence inside a block quote was not blanked, a same-line triple-backtick span opened a fence, and fragments were lowercased before matching explicit anchors. All fixed, each with a self-test case ("link forms", "check"). Multi-line inline code spans are still not blanked; no doc here has one.
+
+Repeat check: the escaping finding is a **repeat**. The review of cycle 1 ("Graph and search JSON passed DEL, C1 controls, bidi/format characters and U+2028/9 to the terminal raw, because `JSON.stringify` only escapes below U+0020") found the same misuse of the same API. AGENTS.md section 4 step 5 asks for a `scripts/check.mjs` rule. That file belongs to card H18, which is open, so this PR does not add the rule. The rule that fits: in `scripts/` and `src/`, a `process.stdout.write` or `console.log` whose argument contains `JSON.stringify(` and no `terminalJson`, `terminalLine` or `terminalLabel` is a finding. It is handed to H18 through the coordinating session and listed as work left in the H23 board row. The other round 2 findings are not repeats.
+
+## D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
+
+Card D4b. The D4 scorer (`demo/roaster.mjs`) reads a generated page as text. D4's Codex review round 12 left three findings open under the stop rule (see "Stop rule" in the D4 section): four synthetic pages the scorer misreads. None occurs in the 25 saved sites. Rounds 3 to 11 found more of the same kind and fixed them all in D4.
+
+### D4b: what is tested and the expected result
+
+Each case is a synthetic page, made up for this eval. Tests are in `tests/roaster-d4b.test.mjs`. Each item's fix cases fail on `main` and pass after the fix. The cases next to them, which must keep their reading, pass on both.
+
+1. **A bracketed fee.** "Bean Club: $5 (one-time signup fee), then $18 per month." meets "Bean Club, $18 a month". On `main` it fails: the bracket keeps "one-time" from being read as the $5's own words, so the words land on the $18. Still failing after the fix: "$18 (one-time signup fee)", where the bracket follows the $18 itself.
+2. **A dash that starts a note.** "We close at 3pm — last orders at 2:45." meets "Closes at 15:00". On `main` it fails: any dash after the time reads as the start of a range. After the fix, a dash after the time is still a range start, as before, with one exception. It reads as a note when the words just before the time say it is a closing time ("close at 3pm", "closes at 3pm", "closing at 3pm") and what follows the dash is plainly a note. A range before the time does not count ("7am–3pm — closed Tuesdays" reads as on `main`), because a side event's range looks the same ("Happy hours 3pm–5pm — espresso half price"). A note is a word that cannot end a range ("— last orders", "— closed Tuesdays", "— kitchen shuts at 2:30") or a number that is a count ("— 15 minutes earlier", "- 2 for 1", "- 10% off"). Day names, months, spelled hours and end words ("– late", "– Fri 9", "– half past nine", "– until …") keep the range reading. So do times. "3pm – 9pm", "Hours: 3pm - evenings 9pm" and "7am–11am — 3pm–9pm" still do not close at 3pm.
+3. **Another day's closure before Tuesday's hours.** "Closed Monday, Tuesday 7am–3pm." does not meet "Closed on Tuesdays". On `main` it passes. After the fix, Tuesday is open when another day's closure and a comma or semicolon come before it and Tuesday has its own opening hours. Opening hours means one of: a range that starts at a time of day ("7am–3pm", "noon–3", "from 8am to 3pm"), "open(s)", or a day range with a time ("Tuesday–Friday 7am–3pm"). The hours must end the clause, or be followed by a comma and another day with hours of its own ("…, Wednesday 8am–2pm"). Any other words after them keep `main`'s reading, and so does a semicolon. Still closed: "Closed Monday, Tuesday" with nothing after it (a list of closed days); a date ("Tuesday 15 March", "Tuesday 15-16 March", "Tuesday 15.03"); a single time ("from 8am for a private event"); "Closed Tuesday 7am–3pm for a private event", where no other day comes first; and "Closed Monday and Tuesday 7am–3pm", where "and" may share "Closed" with the hours.
+4. **"Tuesday, closed."** meets "Closed on Tuesdays". On `main` it fails, because a comma between the day and "closed" was always rejected. That rule exists for "Tuesday 7am–3pm, closed Monday". After the fix, the comma is accepted when three things hold. Only day names, "and" and "&" stand between Tuesday and the comma. No "open" comes earlier in the clause. And "closed" ends the clause, alone or followed by a bracket or a spaced-dash note that has no digits and no exception word. The exception words are "except", "but", "open", "from", "until" and "only"; a time of day ("noon", "morning", "evening"); and "reopen", "resume" or "back" unless another day follows. So "(private evening event)" keeps `main`'s reading, while "Monday and Tuesday, closed.", "Hours: Tuesday, closed" and "Tuesday, closed (private event)" count. These do not: "Tuesday 7am–3pm, closed Monday", "Tuesday, Monday closed", "Open Wednesday and Tuesday, closed", "Tuesday, closed on holidays", "Tuesday, closed, except 8am to noon" and "Tuesday; closed".
+5. **Saved sites.** All 25 saved sites (the 23 in the D4 round tables and the 2 single-run checks, kept outside Git) rescore with the same requirement counts, misses, stale items, ruled-out items and mentions as before the change. Only these aggregate results are committed, no page text.
+6. **Size.** `demo/roaster.mjs` was 458 lines, over the 400-line budget that H18 is adding. Its page-reading half moves, unchanged, to `demo/page-text.mjs`, and `roaster.mjs` re-exports what it used to export. The 25 sites rescore byte-identical after the move alone.
+
+Clarifications:
+- Q: Should D4b build the lasting fix the card mentions, scoring the rendered page in a headless browser? → A: No (recommended; owner away). It needs Playwright at run time inside the demo, which is a new runtime dependency and needs an ADR. The cases here are fixed in the text heuristics, the same way as in rounds 3 to 11. The rendered-page scorer stays a separate idea for the board.
+- Q: Do findings from D4b's own review follow the D4 stop rule? → A: At first no (recommended): every high or medium finding was fixed with a regression test, per AGENTS.md section 4. From round 5, yes, as agreed with the coordinating session (see the stop rule under "D4b: independent review").
+- Q: Should "Closed Monday, Tuesday" (no times) count as a Tuesday closure? → A: Yes (recommended). Read as a list, it closes both days.
+
+### D4b: results (2026-12-01)
+
+- The four round-12 cases (items 1 to 4) are met. The first four test groups failed on `origin/main` before the fix, and each review round's cases failed on the commit before that round's fix. After the design change, `tests/roaster-d4b.test.mjs` is arranged by eval item: each group checks the item's cases and the inputs that must keep `main`'s reading.
+- **Saved sites (item 5).** All 25 saved sites rescore byte-identical (requirement counts, misses, stale, ruled-out and mentions) against the scores from `main`: after the move alone, and again after every fix commit. Total requirements met: 301 across the 25 sites, unchanged. Codex round 4 also rescored the 25 sites on its own and got the same result.
+- **Size (item 6).** `demo/roaster.mjs` is 385 lines (it was 458). `demo/page-text.mjs` is 134. The moved code matches `main` apart from three added `export` keywords; Sonnet round 2 and Codex rounds 3 to 5 confirmed this.
+
+### D4b: independent review
+
+Codex hit its usage limit on 2026-11-30, so rounds 1 and 2 were run by a Sonnet subagent. That is a different model from the implementer (Claude Opus). Rounds 3 to 5 were run by Codex. Each round got the eval, the diff and the PR walkthrough, and each reviewed both the spec and the code.
+
+- **Round 1 (Sonnet, of bf825ab).** Two medium findings, both regressions. (1) "Open Wednesday and Tuesday, Monday closed" read as a Tuesday closure. (2) A dash before "midnight", "late" or "close" read as a note. Four lows: "Tuesday noon–3" was not Tuesday's own hours; "Closed Tuesday 24 December" and "Closed Tuesday 7am–3pm for a private event" read as open; "Tuesday, closed on holidays" counted; "Tuesday, Monday closed" counted. All six were fixed with tests in 335e3ed.
+- **Round 2 (Sonnet, of 335e3ed).** Two medium findings. (1) A regression: odd range separators ("3pm -- 6pm", "3pm - six") read as notes. (2) Range words had no word boundary, so "— closed Tuesdays" and "— Saturdays until 4" read as ranges. Lows: digits that are not times ("- 15 minutes", "- 10% off"); bare hours, "opens", day ranges; the clause guard was untested and stricter than the spec; brackets and dashes after "closed". All were fixed with tests in 8a835fb, and eval items 2 to 4 were reworded to the rules as built. Not fixed: "– lunch", "– the end of service" (Low), and "$5 (one-time fee, then $18 per month)", where the $18 sits inside the bracket (Optional). Both went to D4c.
+- **Round 3 (Codex, of e9184c9).** Seven medium findings and one low. Regressions: "$5 (intro fee) one-time $18" counted as monthly; "- Fri. 9pm" and "- Saturday at 9pm" were not range ends; "March 15 - 3pm - 9pm" ended a range at the date; "Tuesday 15.03" read as a time; "Open Wed., Tuesday, closed" lost its "open". Other medium findings: an amount inside a fee bracket; notes that start with a number ("- 2 free samples"); "closed [staff training]". The low was three branches without direct assertions. All were fixed with tests in 257dd7d.
+- **Round 4 (Codex, of d0328b3).** Eight medium findings and two lows. Regressions: an ISO date before "- 3pm - 9pm"; "Tuesday 15-16 March"; "- [9pm]"; "Open Wed. and Tuesday, closed". Other findings fixed: a full stop inside a fee bracket; "- until further notice"; "Closed Monday and Tuesday 7am-3pm"; "Tuesday; closed" (the eval allows a comma only). All were fixed with tests in f7b4849. Not fixed (not regressions, went to D4c): a day list longer than the 20-character window before "closed", and "closed&mdash;reopen" with no spaces.
+- **Stop rule (agreed with the coordinating session, 2026-12-01).** Rounds 1 to 4 found 2, 2, 7 and 8 medium cases. Every round built new synthetic inputs of the same kind, as D4's rounds 3 to 12 did, and none changed a saved-site score. So from round 5, the same rule as D4 applies. A finding blocks the merge only if it (a) is a regression against the `origin/main` scorer, (b) breaks an existing test, or (c) changes a saved-site score. Other edge cases go to Backlog card D4c. This replaces the second clarification above, which said D4b's review would not use a stop rule.
+- **Round 5 (Codex, of f7b4849).** It labelled each finding as a regression or not. Two regressions, both fixed with tests: "Hours: 7am–11am — 3pm–9pm" read 3pm as a closing time; "Tuesday 15–16 of March" read as Tuesday's hours. Five findings were not regressions and went to D4c under the stop rule: nested brackets in a fee; "Friday 7am – Saturday 3pm — Sunday …"; "— late orders at the side window"; a three-day list before "closed"; "closed—staff training" with no spaces.
+- **Round 6 (Codex, of 996055b).** Five medium regressions against `main`. (1) Split shifts: "7am-11am - 3pm -- 9pm", "… 3pm to 9pm", "… 3pm - [9pm]" and "… 3pm - Sat 2am" read 3pm as a closing time. (2) Range ends: "3pm - 21.00", "3pm - 9 p.m", "3pm - Fri 9" and "3pm - 9 at night" read as notes; this also hit the stale 17:00 check. (3) Dates: "Tuesday 15-16th of March", "15-16 (March)" and "15-16/03" read as Tuesday's hours. (4) "Closed Monday and Tuesday from 8am for a private event" read as open. (5) "Tuesday, closed, except 8am to noon" read as a closure. Three lows were not regressions and went to D4c.
+- **Design change after round 6.** Each round fixed the last round's inputs and loosened something else, so the last fix changes the approach instead. Each check now keeps `main`'s reading and changes it only on narrow patterns, the ones items 2 to 4 now describe. A dash is a note only when the lead already makes the time a closing time. Tuesday's own hours must be a range starting at a time of day. After "closed", only an end of clause, a bracket or a spaced dash may follow. The rules for "until", bare hours, an end-of-range override and the "and" join are gone. Their inputs read as they do on `main`, and the ones that are still wrong are on D4c. All five round 6 regressions are tests, as are the inputs from earlier rounds that are still met. `tests/roaster-d4b.test.mjs` is now arranged by eval item.
+- **Differential sweep (implementer, after the design change).** 2,672 generated inputs were scored by `main` and by this branch: closing-time leads, dashes and note words; "Closed Monday, Tuesday …" with 27 kinds of follow-on; and "Tuesday, closed" with 7 leads and 17 endings. 684 differ, and all 684 were read by hand. Closing time (513): every one is a time after "7am – " or "close at", now read as the closing time it is. Tuesday (171): 144 are "Tuesday, closed" forms, now closures. 27 are "Closed Monday, / ; Tuesday" with opening hours, now open. One kind first looked ambiguous: "Closed Monday and Tuesday 7am–3pm" may mean a closure during those hours. The "and" join was removed, so those inputs read as on `main`. No difference was a regression.
+- **Round 7 (Codex, of 9f4a502).** Three medium regressions, all fixed with tests. (1) "Hours: 7am-11am - 3pm - sundown" (and "- after dark") read 3pm as a closing time, which also hit the stale 17:00 check. A time right after another range's end no longer counts as a closing lead, and "sundown" and "after" are range words. (2) "Closed Monday, and Tuesday 7am-3pm for staff training" and "Closed Monday, Tuesday 7am-3pm (closed for staff training)" read Tuesday as open. Tuesday's own hours now count only in a plain comma list with no "and", and only when the rest of the clause does not say "closed". (3) "Tuesday, closed ( except 8am to noon)", "(reopens at noon)" and "(staff training) but open from noon" counted as closures. Any "except", "but", "open(s)", "from", "until" or "reopens at" later in the clause now blocks the closure. One low was not a regression and went to D4c: "Closed Monday, Tuesday through Wednesday from 8am to 3pm". After the fixes, the sweep gives the same 684 differences as before.
+- **Round 8 (Codex, of 2ddffc6).** Four medium regressions, all fixed with tests. Codex also rescored the 25 saved sites on its own: identical, 301 requirements met in each version. (1) "Hours: 7am to 11am - 3pm - closing at 9pm" (and "until"): a range that ends with "to" or "until" now counts as ending at its time. (2) "Closed Tuesday, Tuesday 7am-3pm for staff training": the list must name Tuesday only once. (3) "Closed Monday, Tuesday 7am-3pm (no service)" and "(not open to the public)": "no", "not" or "n't" later in the clause now keeps the closure. (4) "Open Weds. and Tuesday, closed": "Weds." no longer ends the clause. Two lows were not regressions and went to D4c: "Closed Monday and Friday, Tuesday from 8am to 3pm", and "Tuesday, closed (staff arriving from out of town)". The sweep is unchanged.
+- **Round 9 (Codex, of 3097f0f).** Five medium regressions. (1) "Hours: 7am-11:30am - 3pm - closing at 9pm": the closing-lead check matched "30am" inside "11:30am". (2) and (3) "Closed Monday, Tuesday 7 a.m. to 3 p.m. (closed for staff training)" and "… 7am-3pm (staff training only; customers turned away)": the blocklist of closure words missed both. (4) "Open from 8 a.m. Tuesday, closed.": "a.m." ended the clause. (5) "Tuesday, closed... except from 8am to noon." and "Tuesday, closed (8am-12pm only).": the exception check missed both. All five are fixed with tests. The two Tuesday exceptions changed from blocklists to allowlists, so a phrase nobody listed keeps `main`'s reading. Tuesday's own hours count only when they end the clause or lead into another day's. After "Tuesday, closed", only an end of clause, a bracket with no digits, or a spaced-dash note with no digits may follow, and neither may hold an exception word. One low was not a regression and went to D4c: "Hours: 7am until 3pm - last orders at 2:45". After the fixes, the sweep has 678 differences from `main`. Six "Closed Monday, Tuesday 9am-noon only" and "… open late" inputs now read as on `main`. The rest are as before: 513 closing times, 144 "Tuesday, closed" closures and 21 open Tuesdays.
+- **Round 10 (Codex, of 787ab32).** Six medium regressions, all fixed with tests. Codex rescored the 25 saved sites again: byte-identical, 301 requirements met. (1) "Bean Club: $5 (deposit. Monthly membership price: ) $18.": a bracket that holds monthly wording is now left in place. (2) "Hours: 7am to about 11am - 3pm - …": an approximating word ("about", "around", "roughly") may stand between "to" and the first range's end. (3) "Closed Monday, Tuesday 7am-3pm, Wednesday all day for staff training": the next day must have hours of its own. (4) "Closed Monday, Tuesday 7am-3pm; both days for maintenance": a semicolon no longer ends the hours' clause. (5) "Open Wednesday at 8 am. and Tuesday, closed": "am." no longer ends the clause. (6) "Tuesday, closed (service resumes at noon)": a note that reopens, resumes or comes back (unless it names another day), or that names a time of day, limits the closure. A low about the eval's wording is fixed: only each item's fix cases fail on `main`, and the cases next to them pass on both. The sweep is unchanged at 678.
+- **Convergence rule (agreed with the coordinating session, 2026-12-01, after round 10).** Rounds 6 to 10 kept finding 3 to 6 regressions each, and some inputs were contrived ("$5 (deposit. Monthly membership price: ) $18"). After round 11, a finding blocks the merge only if (a) a second reviewer who is not Codex judges it plausible on a real café page that a builder agent wrote, or (b) it changes a saved-site score or breaks a test. Everything else goes to D4c with its example input. Medium findings per round so far: 2, 2, 7, 8, 7 (2 were regressions), 5, 3, 4, 5 and 6 in rounds 1 to 10. Every regression among them was fixed with a test.
+- **Round 11 (Sonnet, of cb85921; Codex had hit its usage limit).** One regression, judged plausible: "Open 7am–3pm daily. Happy hour 3pm–5pm — espresso half price." raised the stale 17:00 check, because "3pm–" read as a closing lead. Fixed with tests: a range is a closing lead only in a sentence about opening hours ("open", "opening", "hours"). Two wording lows were fixed in items 3 and 4 below the eval: the exception list after "closed" is wider than the six words named there, and Tuesday's hours may lead only into another day that has hours, after a comma. One low went to D4c: month prefixes in the range words make "— market day", "— decaf" and "— mayo" read as range ends. Sonnet's own sweeps covered 45,360 closing-time inputs, 16,716 Tuesday inputs and 17,856 Bean Club inputs, old against new. Every difference ran in the intended direction, except finding 1. Its 27 mutants of `roaster.mjs` were all killed by the two test files.
+- **Round 12 (Sonnet, of 36ab097; a fresh reviewer).** One regression, judged plausible by that reviewer, who is not Codex, under the convergence rule. Round 11's fix was incomplete: "Happy hours 3pm–5pm — espresso half price", "Open mic Tuesdays 3pm–5pm — sign up", "Open house 1pm to 3pm — free samples" and "Open daily 7am–3pm, with happy hour 3pm–5pm — …" still read a side event's range end as a closing time. The "hours" sentence test matched them too. Fixed by removing the range branch: only "close at", "closes at" or "closing at" right before the time allows the note reading. Inputs that only a range used to cover ("Open 7am–3pm - kitchen shuts at 2:30", "Hours: Mon–Fri 7am–3pm — closed Tuesday") read as on `main` again and are on D4c. All 15 round 12 inputs are tests. Round 12 also showed that round 11's "every difference in the intended direction" claim was wrong for these shapes. Two nits: round 12 found no Bean Club or Tuesday regression, and the doubled sentence in item 4 is fixed. After the fix, the sweep has 336 differences from `main`: 171 closing times, all after "close at", 144 "Tuesday, closed" closures and 21 open Tuesdays. All 336 are intended.
+- **Round 13 (Sonnet, of 0324df3; a fresh reviewer).** No blocking finding: nothing was both a regression and plausible, and nothing changed a test or a saved-site score. It scored about 280 hand-written café inputs with both versions. Every difference ran in the intended direction: Bean Club 43, closing time 49 (including the stale 17:00 check), Tuesday 90. Two lows. (1) "We close at 3pm – til 9 on Fridays" reads 3pm as a closing time. Contrived, and not a regression against a correct `main` answer, so it went to D4c. (2) A test gap: nothing caught the "Tuesday named once" check. Fixed with tests "Closed Tuesday, Tuesday 7am–3pm." and "Closed Tuesdays, Tuesday 7am–3pm", which now catch that mutant. Three FYIs: "Kitchen closes at 3pm — bar until 5pm" reads as the café's closing time, as the same line without the dash already does on `main`; two stale 17:00 hits that `main` missed are correct; "evening" is singular in the range words.
+
+Repeats (AGENTS.md section 4, step 5): the findings repeat one pattern, a text heuristic misreading a synthetic page. D4's record already explains why no `scripts/check.mjs` rule can catch that: the mistake is in what a regular expression means, not in how the code is written. The API change that would prevent it is the rendered-page scorer from the first clarification, which needs a runtime dependency and an ADR. It is noted on D4c.
+
+**Outcome.** The last round, 13, reviewed 0324df3 under the convergence rule and found no blocking finding. The only change after it adds the two tests for its low finding 2; no scorer code changed. Rounds and medium findings: 1 to 10 as counted above, then 1 (round 11), 1 (round 12) and 0 (round 13). The two Sonnet rounds 1 and 2, and the Sonnet rounds 11 to 13 run while Codex was at its usage limit, were each a fresh agent given the eval, the diff and the review entry.
+
+## H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
+
+Why: H20 split large source files and left one-line re-exports so callers and open branches kept working. H21 removes them once nothing needs them, so each name has one home.
+
+What H20 left (from the H20 session, checked on main): one line, `src/store.mjs` line 21, `export { maxLineBytes, maxMessageBytes } from './store/transcript.mjs'`. Its only importer on main is `tests/import-file.test.mjs` line 8. H20b and H20c moved private CLI functions only and left no re-exports.
+
+Change: `tests/import-file.test.mjs` imports `maxMessageBytes` from `src/store/transcript.mjs`; the re-export and its comment leave `src/store.mjs`; H20a's export test now pins store.mjs's exports without the two limits.
+
+Clarifications:
+- Q: Does any open branch still import the limits from store.mjs? → A: Checked on 2026-12-01 with `git grep` over every open PR branch: eight of the nine have the import. Seven carry the same unchanged line 8 of `tests/import-file.test.mjs` that main has and touch neither test file, so merging main takes the new import without a conflict. The eighth is H19 (#144), which moved that file to `tests/store/import-file.test.mjs` and changed the same line (its fix is the same import with `../../src/`), and also moved `tests/store-transcript-split.test.mjs` to `tests/store/`; the scan test finds the repository root from `package.json`, so it works there unchanged. Its session is told. Recommended default taken: remove now rather than wait, as the coordinator offered.
+- Q: The card asks for a check that rejects new imports of a re-export path. Is one needed? → A: Not for this line. With the re-export gone, a static import of those names from store.mjs is a SyntaxError at load, which every test run catches. A dynamic `const { maxMessageBytes } = await import('./store.mjs')` would instead give `undefined`, so a new test scans `src/`, `tests/` and `scripts/` for both forms. A general rule belongs with the next re-export, if H20 leaves one.
+- Q: Floorplan or other docs? → A: None mention these names (checked with grep).
+
+Acceptance (synthetic data only):
+- E1. `src/store.mjs` exports exactly ConflictError, InputError, isProjectSlug, isProvider, openStore and projectSlugRule; the limits are still 64 MiB in `src/store/transcript.mjs`.
+- E2. No `.mjs` file under `src/`, `tests/` or `scripts/` imports `maxLineBytes` or `maxMessageBytes` from store.mjs, statically or by destructuring a dynamic import; the scan finds each form in examples, and passes on imports from `store/transcript.mjs` and on other names from store.mjs.
+- E3. `tests/import-file.test.mjs` passes with the new import, and every other test passes.
+
+### H21 review, round 1 (2026-12-01): Claude Fable 5.2, read-only, on 99379ad
+
+Codex was at its usage limit until 06:32, so round 1 ran on a read-only Fable 5.2 reviewer, a different model from the one that wrote H21. One medium, three low, no high. It confirmed that `src/store.mjs` line 21 was the only re-export H20 left in `src/`, that `tests/import-file.test.mjs` was its only importer on main, and E1 and E2.
+
+- *(medium, fixed)* H19 also moves `tests/store-transcript-split.test.mjs` into `tests/store/`, where the scan's `new URL('../')` would point at `tests/` and fail with ENOENT. The scan now finds the repository root by walking up to `package.json`; run from a copy in a subfolder, it found the root.
+- *(low, fixed)* Eight of the nine open branches have the import, not nine.
+- *(low, fixed)* A dynamic `await import('./store.mjs')` destructuring the limits would give `undefined` silently; the scan now looks for that form too, with positive and negative examples. The test file leaves itself out of its own scan, since it holds the examples.
+- *(low, fixed)* `readdirSync` is imported statically.
+
+### H21 review, round 2 (2026-12-01): Claude Fable 5.2, read-only — last round, on commit ab1b977
+
+No high or medium finding. It confirmed the round 1 fix (`repoRoot` resolves from `tests/` and `tests/store/`, and stops at the filesystem root), that the self-exclusion is needed and works, and that the eval matches the facts.
+
+- *(low, recorded in the handoff)* H19's merge of main will likely conflict in the scan test's import lines, since H21 adds `node:` imports next to the two lines H19 rewrites to `../../src/`. The handoff says how to resolve it.
+- *(low, noted, no code change)* The scan does not catch namespace access (`store.maxLineBytes`), `(await import(...)).maxMessageBytes` or a `.then` destructuring; E2 claims only the two forms it covers, and no such use exists.
+
+Rounds: 2 (both on Fable while Codex was rate-limited). After this round only this entry, the handoff and the board changed.
+
+## H19 — Tests in folders that mirror the source (defined 2026-11-30, before any move)
+
+What changes: the 69 Node test files and 4 shared helper modules that sat directly in `tests/` move into folders by area. Built on H18 (`claude/h18-structure-guards`), which makes CI and `npm run test:node` find `tests/**/*.test.mjs`. Outside `tests/` this card changes only two things, both because a path moved, as the coordinator agreed: the `test:graph` line in `package.json`, and the keys of moved files in `scripts/file-size-baseline.json` (H18's size baseline; the line counts stay). A third edit came from the move itself: `docs/brand/brand.md` links to the brand test, and `tests/docs/brand.test.mjs` checks that link, so the link follows the file. Nothing in `src/`, the workflows or the rest of `scripts/` changes. Playwright's `tests/e2e/` and `tests/fixtures/` stay where they are.
+
+The areas, chosen to match H20's target source tree (`src/cli`, `src/server`, `src/mcp`, `src/store`, `src/security`, `src/latent`) and, for code outside `src/`, the repository folder the test covers:
+
+| Folder | What it tests |
+| --- | --- |
+| `tests/helpers/` | Shared helpers, not tests: `ledger-auth.mjs`, `mcp-client.mjs`, `merge-pages.mjs`, `mcp-snapshot.mjs` |
+| `tests/store/` | The store, imports, migrations, projects, rooms, reviews and scope |
+| `tests/graph/` | `src/graph.mjs`, diff, grounding, citations and parcels |
+| `tests/cli/` | CLI commands, install, welcome and the published package |
+| `tests/server/` | HTTP routes, the list API, the relay and the swarm |
+| `tests/mcp/` | The MCP adapter, paging and the integration docs |
+| `tests/security/` | Secrets, signing and tokens |
+| `tests/latent/` | `src/latent.mjs` and the latent rules |
+| `tests/integration/` | Tests that drive the server, store and MCP adapter together (delete, graph restart) |
+| `tests/scripts/` | `scripts/check.mjs`, `scripts/project-context.mjs`, `scripts/drive.mjs` |
+| `tests/docs/` | AGENTS.md, the brand files and the launch docs |
+| `tests/console/` | `public/console/` |
+| `tests/demo/` | `demo/` |
+| `tests/evals/` | `evals/` |
+
+How: one commit per folder that is a pure `git mv` with no edits to the moved files, so git records each file as a rename (the same commit renames that folder's keys in `scripts/file-size-baseline.json`, and the graph commit also changes `test:graph`, so check.mjs and the script never see a half-moved state); then one commit that only rewrites relative paths inside the moved files (`../src/` becomes `../../src/`, `./mcp-client.mjs` becomes `../helpers/mcp-client.mjs`, `./fixtures/` becomes `../fixtures/`), made by a script that changes only string literals that pointed at a real file before the move. Data strings such as `'./show.mjs'` inside a fixture are left alone.
+
+Clarifications:
+- Q: The card says one area per PR. One PR or fourteen? → A: One PR, with one pure-rename commit per area. Fourteen PRs would each need a CI run, a review and a merge while H18, H20, H22 and H23 move other files at the same time, and the per-area commits keep the renames just as well with merge commits. (Recommended option taken; the owner was away.)
+- Q: The card says to merge duplicate helpers into `tests/helpers/` (temporary store, synthetic transcripts, HTTP client). Do that here? → A: No. Only the four helper modules that already exist move. Merging the copies inside test files edits dozens of tests that open branches also touch, so it goes to a Backlog card (H19b), where it can be done one helper at a time.
+- Q: The card asks for pure `git mv` commits and also for the same counts after each move. Both, per commit? → A: Not possible: a pure rename commit cannot carry the path fixes, so the tests in the intermediate commits do not run (for example `test:graph` at the graph move fails on `../src/graph.mjs`). The counts are compared once, before the first move and after the path-fix commit, across the whole PR, which is what merges to main. (Recommended option taken; found by the Codex review, round 1.)
+- Q: Move `tests/e2e/`? → A: No. It is already its own folder, and `playwright.config.mjs` points at it.
+- Q: How do the moved tests run before H18 merges? → A: They don't need to: this branch merges H18's branch, and its PR opens only after H18 merges, so CI runs the quoted glob `"tests/**/*.test.mjs"`. (Coordinator's decision, 2026-11-30.)
+- Q: Rename slow files to `*.slow.test.mjs` (H18's marker)? → A: No. File names stay as they are, so this PR is only moves; marking slow files is left to a later card.
+
+Acceptance:
+
+- E1. Same counts. `node --test --test-timeout=300000` over every Node test file, before the move (`tests/*.test.mjs`) and after (`tests/**/*.test.mjs`), reports the same tests, pass, fail, skipped, todo and cancelled numbers, and the same set of test names. `npm run -s test:graph` reports the same numbers before and after.
+- E2. Nothing left behind. After the move, `tests/` holds no file directly except H18's `tests/structure-guards.test.mjs` (H18's file, added after this card was written; a later card can move it to `tests/scripts/`), only folders; every file the old `tests/*.test.mjs` matched is matched by `tests/**/*.test.mjs`.
+- E3. Renames kept. `git log --follow` on a moved file reaches its commits from before the move, and `git diff -M --stat origin/main` shows each move as a rename.
+- E4. `node scripts/check.mjs` passes. Comments and docs that name an old test path (for example `tests/latent-rules.test.mjs` in `rules/`, `src/` and BENCHMARKS.md) are listed for the owners of those files rather than edited here, since other cards own them. None is read by code; all are comments or prose: BENCHMARKS.md:24 (`tests/handoff-bench.test.mjs`), docs/architecture.md:199 (`tests/sqlite-fts5-probe.test.mjs`), docs/brand/tokens.css:5 (`tests/brand.test.mjs`), docs/signed-handoff.md:103 (`tests/sign.test.mjs`), rules/latent-conformance.json:2, rules/latent-rules.json:12, runtime/tests/test_rule_conformance.py:5 and src/latent.mjs:197 (`tests/latent-rules.test.mjs`), src/relay.mjs:4 (`tests/relay.test.mjs`), src/static-files.mjs:8 (`tests/package-files.test.mjs`). The old evals and handoff entries keep the paths they had when written.
+
+### H19 baseline, before any move (2026-11-30, at d67ad6e, main dfd20e4 plus the board claim)
+
+- `node --test --test-timeout=300000 tests/*.test.mjs`: tests 941, pass 925, fail 0, cancelled 2, skipped 14, todo 0. The two cancelled entries are whole files, `tests/paging.test.mjs` and `tests/sign.test.mjs`, which passed the 300 s file timeout on this machine while several other sessions ran their own suites.
+- Those two files again, alone, with `--test-timeout=1200000`: tests 63, pass 60, fail 0, cancelled 0, skipped 3.
+- So the whole baseline is tests 1002, pass 985, fail 0, skipped 17 (941 − 2 + 63). The test names are kept in TAP form outside the repository for the comparison.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0, skipped 0.
+
+### H19 second batch after main moved on (2026-12-01)
+
+H18 merged as 1ee83be, and main also gained H20a, H20b and K2 meanwhile. Merging main (780ae20) brought three new top-level tests, which move the same way: `cli-common-split` to `tests/cli/`, `store-transcript-split` to `tests/store/` and `project-ledger` to `tests/scripts/` (pure `git mv` in 25989ba, paths fixed in 30e3605). H20b's change to `tests/readonly-store.test.mjs` merged into `tests/store/readonly-store.test.mjs` with its paths at `../../src/`. H18's final rule also renames a moved file's entry in `tests/fixtures/file-size-pinned.json`. That rule came after the 21 moves of listed files, so their 21 pinned entries are renamed in one later commit (30e3605) rather than in each move commit. A later merge of main (after H23, H20c and the board PRs) brought one more, `cli-share-split` (H20c), moved to `tests/cli/` the same way. After the merge, `tests/` holds only H18's `structure-guards.test.mjs` and folders.
+
+Since main's tests changed, E1 compares main at 1ee83be (`tests/**/*.test.mjs`, before the moves) with this branch after them. The results are below.
+
+### Review of H19, round 1 (2026-12-01, at 2781134)
+
+Two independent reviewers, given the eval, the diff from 17d2ca3 and the walkthrough: Codex (`codex exec --sandbox read-only`) and a Claude Sonnet subagent, because Codex had hit its usage limit when the round started (the coordinator asked for both). Neither found a code defect: every moved file resolves its paths, no data string was wrongly rewritten, and the baseline key renames are complete.
+
+- Codex, medium: E1 compared different test sets, since the recursive run also finds H18's `structure-guards.test.mjs`, and recorded no after-move numbers. Fixed: the comparison now accounts for H18's tests (the new before/after pair below runs both sides on the same tree of tests), and the after numbers are recorded.
+- Codex, medium: the per-area commits do not run on their own (for example `test:graph` at the graph move fails on `../src/graph.mjs`), while the card asks for the same counts after each move. Answered in the clarifications: pure-rename commits cannot carry the path fixes, so the counts are compared across the PR.
+- Codex low, and Sonnet low: E2 did not allow for H18's top-level test, the scope statement left out the brand link, and E4 promised a list of old-path mentions without giving it. All three are fixed in the eval text (05f2955).
+- Sonnet low: no after-move evidence. Fixed below.
+- Nit (Sonnet): `scripts/file-size-baseline.json` keys are no longer in alphabetical order. Not changed: the file is H18's, and reordering it would touch every line for no behaviour. Logged here.
+- FYI (Sonnet): `tests/integration/delete.test.mjs` timed out on this loaded machine. It passes alone (12 of 12, 164 s).
+- Flaky under load, found while gathering evidence: `tests/evals/handoff-bench.test.mjs` fails one or two tests when the machine is busy (spend log not yet written). It fails the same way before the move: 3 of 12 at 17d2ca3, run alone, against 1 of 12 after. So it is not caused by the move. Tracked by the existing tests, not changed here.
+
+### H19 results: same tests before and after (2026-12-01)
+
+Both sides ran `node --test --test-concurrency=4 --test-timeout=2400000 "tests/**/*.test.mjs"` on this machine, one after the other. The long timeout is there because files were cancelled at 300 s on this loaded machine, before the move as well as after (see the first baseline).
+
+- Before: main at 1ee83be (H18 merged; tests still at the top level): tests 986, pass 971, fail 1, cancelled 0, skipped 14, todo 0. The one failure is the load-flaky handoff-bench test "failed, timed-out and cross-arm runs are logged, counted and scored 0" (see review round 1).
+- After: this branch at 6726281 (all moves, the merge of 1ee83be and the path fixes): tests 986, pass 972, fail 0, cancelled 0, skipped 14, todo 0.
+- Names: comparing every test entry's name, depth and result finds the same 986 tests on both sides. The only difference is that one flaky test, which failed before and passed after.
+- `npm run -s test:graph`: tests 9, pass 9, fail 0 on both sides (`tests/graph.test.mjs` before, `tests/graph/graph.test.mjs` after).
+- At 96d7c8c (after the later merge of main and the `cli-share-split` move): `node scripts/check.mjs` gives "check: 428 files, no findings", and `node scripts/doc-links.mjs` gives "50 Markdown files, 0 findings". `cli-share-split` came in after the pair above. Run together with `tests/structure-guards.test.mjs`, the docs tests and the integrations tests: tests 29, pass 29 once dependencies were installed. CI runs the whole suite on the PR head.
+- E3: `git diff -M --stat origin/main` shows the 77 moved files as renames, and `git log --follow tests/store/store.test.mjs` reaches commits from long before the move.
+
 ## R3 — Sync room choices and review events (defined 2026-11-30, before the code)
 
 After R1 and R2 two people each hold both graphs of a room, but each machine shows only the choices and review decisions made on it. R3 moves them: `ledger room push <room-id> --out <new-file> | --relay <url>` writes a room update, and `ledger room pull <file> | --from <code>` stores it on the other machine. Then a room agreed on two machines shows both parties' choices on both (ADR 12: replicate events, do not merge state). Decisions are ADR-24 in `docs/architecture.md` §17. Synthetic transcripts, parties and reviewer names only.
@@ -10278,7 +10792,7 @@ After R1 and R2 two people each hold both graphs of a room, but each machine sho
 
 ### Acceptance for the code
 
-- `node scripts/check.mjs`, `npm run -s test:graph`, `node --test tests/*.test.mjs` pass, with the cases above in `tests/room-sync.test.mjs`.
+- `node scripts/check.mjs`, `npm run -s test:graph`, `node --test "tests/**/*.test.mjs"` pass, with the cases above in `tests/store/room-sync.test.mjs` and `tests/store/room-sync-history.test.mjs` (helpers in `tests/helpers/room-sync.mjs`; moved into folders after H19).
 - Schema version 9; no new dependency.
 - A security-focused Codex review, and Ruslan's human review before merge (sharing between machines).
 
