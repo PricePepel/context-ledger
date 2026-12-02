@@ -19,6 +19,11 @@ Branch `claude/a1-mcp-revision-ae647d`, stacked on #159 (A0). One adapter proces
 Files and exports changed in `src/mcp/` (for A5, which changes `src/mcp/tools.mjs`): `tools.mjs` is untouched. New `src/mcp/modern.mjs` exports `modernVersions`, `selectsModern(params)` and `modernEra({ serverInfo, instructions, toolList, callTool })`, which returns the chooser `select(method, params)`. `src/mcp/protocol.mjs`: `serve(table, chooseModern)` takes the chooser as an optional second argument; the cancellation set and the escaping of modern answers live there. `src/mcp/common.mjs`: `RpcError` takes an optional third argument, `data`. `src/mcp.mjs` builds `serverInfo` once and passes `toolList` and `callTool` to `modernEra`. A5 can change the tool list freely: both eras read the same `toolList`.
 
 Next owner:
+- **State (2026-12-02):** draft PR #163, board state In review. Three review rounds are recorded in the A1 eval; the last (Sonnet 5.5, d981f7d) approved with low findings only, now on card A1c. Local results on ae117fc are under "A1 results" in the eval:
+  - check, graph and A1 tests pass.
+  - The full node suite has 2 handoff-bench failures under load; they pass alone.
+  - Every Playwright test passed in at least one of three runs. The failures were timeouts, a stale-port cookie, or a shared temp folder; no browser test starts the adapter.
+  - Docs merges wait for H17; leave #163 as a draft until Ruslan says otherwise.
 - Merge main after #159 and H17 land (H17 moves board, eval and handoff text into `docs/cards/`).
 - Check the modern path with a real client on a quiet machine: run Claude Code with `--debug` and look for `"protocolEra":"modern"` on the context-ledger connection.
 - A1a (abort cancelled ledger requests, after A5) and A1b (whether to echo 2025-11-25) are Backlog.

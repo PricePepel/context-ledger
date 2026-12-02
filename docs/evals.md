@@ -9415,3 +9415,23 @@ A read-only `code-reviewer` subagent on a model that wrote none of the code (the
 Low findings, all on Backlog card A1c: no test cancels a modern request that then fails; one cancellation silences every in-flight request sharing its id (only a client that breaks the spec's id rule can trigger it); the step 9 tests rely on timed waits; a cancellation arriving before its request is dropped (allowed by the spec). Low, fixed in the docs: step 11 and this round were not yet recorded here (see below and "A1 results"). Nit: a comment on why the in-flight entry is added before the first `await` (A1c).
 
 Codex reached its usage limit during round 2, so rounds 2 and 3 used Claude reviewers on other models, as Ruslan asked on 2026-12-01 (relayed by the coordinating session).
+
+### A1 results (2026-12-01 and 2026-12-02, Windows, commit ae117fc)
+
+Run after the last change to code or tests (d981f7d, then the merge of the A0 branch, ae117fc), on a machine running many other sessions at once (often over 120 `node` processes):
+
+- `node scripts/check.mjs`: "check: 491 files, no findings".
+- `npm run -s test:graph`: 9 tests, 9 pass.
+- `node scripts/run-tests.mjs all`: 1094 tests, 1078 pass, 14 skipped, 2 fail. Both failures are in `tests/evals/handoff-bench.test.mjs` ("fake-CLI runs append one aggregate-only spend line…" and "failed, timed-out and cross-arm runs…"), whose fake CLI never starts the adapter. Rerun alone on 2026-12-02 they pass (`node --test --test-name-pattern=… tests/evals/handoff-bench.test.mjs`: 2 tests, 2 pass), and the whole file passed alone earlier (12 of 12).
+- `node --test tests/mcp/mcp-eras.test.mjs`: 13 tests, 13 pass (in the full run, and by the round 3 reviewer on d981f7d).
+- `node tests/helpers/mcp-snapshot.mjs .` is byte-identical to the snapshot taken before any change (checked after each commit, and by reviewers in rounds 2 and 3).
+- Playwright, three runs, because port 4318 was busy at first:
+  - On port 4391, from an uncommitted copy of the config: 73 passed, 1 skipped, 1 failed. The failure, `auth.spec.mjs:20`, sets a stale cookie named for port 4318, which a server on another port does not clear. On port 4318 that file passes alone: 3 passed.
+  - On port 4318, the committed config: 70 passed, 1 skipped, 4 failed. Three of the failures are 30-second timeouts (`graph.spec.mjs:52`, `handoff.spec.mjs:10`, `auth.spec.mjs:20`). The fourth is `drive-cli.spec.mjs:15`: a shared `ledger-drive-*` temp folder that existed before the test was gone after it.
+  - Those four rerun on 4318: 1 passed, 3 timed out.
+  - Every test passed in at least one run on this commit. No browser test starts the MCP adapter (`tests/e2e` never names `src/mcp`), so A1 cannot have caused these failures, and the pass/fail mix follows machine load.
+- Python checks in `runtime/`: not run. A1 does not touch `runtime/`.
+- Step 11, real clients:
+  - Claude Code 2.1.330 lists all 14 tools and calls `graph_schema`. It probes with `server/discover` first, but on this machine `node` took 2 to 8 seconds to start, past its probe deadline, so all four runs fell back to `initialize` 2025-11-25 and were answered with 2025-06-18. Its debug log says a late `DiscoverResult` marks the server as modern, so the server is not remembered as legacy.
+  - Codex 0.171.0 sends `initialize` 2025-06-18 only and lists all 14 tools. Its call to `graph_schema` was blocked by its own approval policy in `exec` mode, not by the adapter.
+  - **Not verified:** a real client completing a session in the modern era.
