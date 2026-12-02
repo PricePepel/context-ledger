@@ -12,14 +12,14 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 
 Branch `claude/a2a-communication-research-a2b864`, docs only. [a2a-communication.md](a2a-communication.md) surveys how agents exchange context today, from sources opened on 2026-12-01: A2A 1.0, MCP 2026-07-28, ACP (archived, merged into A2A), AGNTCY, ANP, and the hand-offs in Claude Code, Codex, the OpenAI Agents SDK, LangGraph, AutoGen with Microsoft Agent Framework, and CrewAI. It then sets the ledger against them and proposes cards A1 to A9.
 
-- **Finding.** No surveyed protocol covers shared memory, and only the archived ACP had a citation record, unchecked; so nothing replaces the cited graph. Several have what the ledger lacks: change notices (A2A, MCP, Claude Code agent teams, AutoGen Core) and keys for an agent's identity (AGNTCY, ANP; A2A can sign an agent card). No surveyed page describes a receipt of what an agent was served; D4 shows the ledger needs one.
+- **Finding.** In the pages opened (listed in the document), no protocol covers shared memory, and only the archived ACP had a citation record, unchecked; so nothing replaces the cited graph. Several have what the ledger lacks: change notices (A2A, MCP, Claude Code agent teams, AutoGen Core) and keys for an agent's identity (AGNTCY, ANP; A2A can sign an agent card). No surveyed page describes a receipt of what an agent was served; D4 shows the ledger needs one.
 - **A fact to act on.** `src/mcp.mjs` speaks MCP revisions up to 2025-06-18 with the `initialize` handshake. The current revision, 2026-07-28, is stateless and says a modern-only client that meets such a server fails (a dual-era client can fall back). Whether Claude Code and Codex already send modern requests was not verified.
 - **Recommendation.** Keep the graph as the one memory behind MCP. Proposed: treat the warm and mapped caches as a transport choice under one hand-off, not as lanes beside the graph, and keep the latent team as research. No A2A server now.
 - **Measured.** The 14 tool objects of `tools/list`, serialised compactly, are 11,606 characters; the three latent tools are 4,020 of them.
 
 Next owner:
 - A1 (both MCP eras), A2 (inbox) and A3 (delivery receipts) need no GPU, no spend and no decision. Start with A1.
-- A7 (keys) waits for Ruslan's yes, A8 for a spend decision, A9 for the pivot decision that card E0 holds.
+- A7 (keys) waits for Ruslan's yes, A8 for a spend decision, A9 is built only if Ruslan decides the ledger will hand tasks to agents (the question card E0 holds), and is closed unbuilt otherwise.
 - The outside pages change. Open them again before building on a detail; the document lists what was not verified.
 
 ## Current checkpoint: R3 room sync between two machines (2026-12-01)

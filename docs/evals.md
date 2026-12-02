@@ -8993,3 +8993,27 @@ Clarifications:
 
 - Q: Does A0 answer whether to pivot to a Hermes-like agent system? → A: No. Card E0 holds that question; A0 says what each answer means for the protocol choice (recommended answer taken, the owner being away).
 - Q: May outside pages be quoted at length? → A: No. One short sentence is quoted and the rest is paraphrased with its source (recommended answer taken).
+
+### A0 results (2026-12-01, Windows)
+
+- `node scripts/check.mjs`: check: 469 files, no findings.
+- `node scripts/doc-links.mjs`: 51 Markdown files, 0 findings.
+- Measured: the 14 tool objects of `tools/list` from `node src/mcp.mjs`, each serialised compactly, are 11,606 characters by JavaScript string length; the three latent tools are 4,020. Codex reproduced both, and 11,665 for the whole reply.
+- The Node, Playwright and Python suites were not run: A0 changes no file they check.
+- Outside sources were fetched on 2026-12-01 by two Claude research subagents and spot-checked by the author in the fetched copies (the MCP changelog and versioning pages, the A2A spec's delivery note and citation example, the ACP banner). A reviewer can check what the pages say, not the day they were opened.
+
+### A0 review (2026-12-01, Codex, read-only, two parts each round)
+
+| Round | Commit reviewed | High | Medium | Low |
+| --- | --- | --- | --- | --- |
+| 1 | c1b2307 | 0 | 9 | 7 |
+| 2 | d822179 | 0 | 6 | 5 |
+| 3 | bb91826 | 0 | 7 | 10 |
+
+Every finding of rounds 1 to 3 was fixed in the text. A document has no code to test, so the fixes carry no regression tests; the checks above were run again after each round. What the rounds changed, by kind:
+
+- **Claims wider than their evidence.** The first draft said every surveyed system had push, read records and verified identity, that latent hand-offs "carry no facts", and that L4 proved every route needs a mapper or the hub. Each now names the systems, cards and numbers that support it.
+- **The ledger described wrongly.** G9b was cited as a missed pull; it was a misleading scoped reply. D4's 12 requests were 12 tool requests, 9 of them pages. Parcels, relay payloads, room updates and signed folders were described as one protection; each is now described apart. A third MCP client can publish against an imported session and cite artifacts.
+- **Proposals read as facts.** The three-level model, the common receipt (E5, on another branch) and hiding `latent_team` are now marked as proposed.
+- **Card evals that could pass without showing anything.** A1 names the error a modern client must get. A2's notices need a resource to subscribe to. A3 records what was served, not what a model read. A5 has three cases. A8 stores a processed-through position, since the last cited line is not one. A2, A4, A6, A7, A8 and A9 have pass conditions.
+- **Sources.** Direct URLs for every entry, keys on table cells, and the scope of each "not found".
