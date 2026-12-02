@@ -66,6 +66,7 @@ Card H17 moves the board, the eval log and the handoff into one folder per card;
 ### Research and direction
 
 - [Many agents on one small GPU](latent-gpu-plan.md).
+- [Stack research (2026-11)](stack-research-2026-11.md): whether Node and JavaScript fit, and the options for typing, storage, runtimes and Python tooling. The evidence for ADR-21 (P1g).
 - [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
 - [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
 - Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
