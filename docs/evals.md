@@ -43,7 +43,6 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [H20c](evals/H20c.md): H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
 - [H20d](evals/H20d.md): H20d — Install helpers split out of `src/install.mjs` (defined 2026-12-02, before the move)
 - [H20e](evals/H20e.md): H20e — CLI import commands split out (defined 2026-12-02, before the move)
-- [H20f](evals/H20f.md): H20f — CLI signing, verifying and redaction commands split out (defined 2026-12-02, before the move)
 - [H21](evals/H21.md): H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
 - [H22](evals/H22.md): H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
 - [H23](evals/H23.md): H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
