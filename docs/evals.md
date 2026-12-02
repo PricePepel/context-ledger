@@ -3,6 +3,8 @@
 Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.md`; `docs/evals/history.md` holds the sections from before H17 that name no card.
 
 <!-- BEGIN GENERATED: evals (node scripts/docs-index.mjs; do not edit by hand) -->
+- [A0](evals/A0.md): A0 — Agent-to-agent communication analysis (defined 2026-12-01, before the document)
+- [A4](evals/A4.md): A4 — Briefing of what changed (defined 2026-12-01, before the code; revised the same day after the first measurement)
 - [C3](evals/C3.md): Cycle 3 — Semantic graph handoff
 - [C10](evals/C10.md): Cycle 10 — Bounded MCP results and discovery (defined 2026-11-11, before implementation)
 - [C11](evals/C11.md): Cycle 11 — Latent runtime performance baseline (defined 2026-11-12, before measuring)
@@ -39,6 +41,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [H20a](evals/H20a.md): H20a — Store transcript parser split out (defined 2026-11-30, before the move)
 - [H20b](evals/H20b.md): H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
 - [H20c](evals/H20c.md): H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+- [H20d](evals/H20d.md): H20d — Install helpers split out of `src/install.mjs` (defined 2026-12-02, before the move)
 - [H20e](evals/H20e.md): H20e — CLI import commands split out (defined 2026-12-02, before the move)
 - [H20f](evals/H20f.md): H20f — CLI signing, verifying and redaction commands split out (defined 2026-12-02, before the move)
 - [H21](evals/H21.md): H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
