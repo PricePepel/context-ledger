@@ -54,12 +54,12 @@ export function sinceView(older, newer, lookupGraph) {
   // A removed node takes its edges and links with it; only the ones that went while
   // their nodes stayed are named.
   const linkName = link => `${lookupGraph?.(link.graph)?.packet.party ?? 'unknown'}@${link.graph.slice(0, 12)}`;
+  const edgesRemoved = diff.edges.removed.filter(edge => present.has(edge.from) && present.has(edge.to));
+  const linksRemoved = diff.links.removed.filter(link => present.has(link.from));
   const removed = [
     ...diff.nodes.removed.map(node => `removed: ${node.kind} ${node.id}: ${inlineText(node.label)}`),
-    ...diff.edges.removed.filter(edge => present.has(edge.from) && present.has(edge.to))
-      .map(edge => `removed edge: ${edge.from} ${edge.type} ${edge.to}`),
-    ...diff.links.removed.filter(link => present.has(link.from))
-      .map(link => `removed link: ${link.from} ${link.type} ${linkName(link)}:${link.to}`),
+    ...edgesRemoved.map(edge => `removed edge: ${edge.from} ${edge.type} ${edge.to}`),
+    ...linksRemoved.map(link => `removed link: ${link.from} ${link.type} ${linkName(link)}:${link.to}`),
   ];
   const summary = [
     ...count(counts.added, 'node added', 'nodes added'), ...count(counts.changed, 'node changed', 'nodes changed'),
@@ -67,8 +67,10 @@ export function sinceView(older, newer, lookupGraph) {
     ...count(counts.answered, 'question answered', 'questions answered'), ...count(counts.opened, 'question opened', 'questions opened'),
     ...count(counts.readyGained, 'action now ready', 'actions now ready'),
     ...count(counts.readyLost, 'action no longer ready', 'actions no longer ready'),
-    ...count(diff.edges.added.length, 'edge added', 'edges added'), ...count(diff.edges.removed.length, 'edge removed', 'edges removed'),
-    ...count(diff.links.added.length, 'link added', 'links added'), ...count(diff.links.removed.length, 'link removed', 'links removed'),
+    // A4 review round 1: the edges and links a removed node took with it are counted with
+    // the node, so each count matches the lines it summarises.
+    ...count(diff.edges.added.length, 'edge added', 'edges added'), ...count(edgesRemoved.length, 'edge removed', 'edges removed'),
+    ...count(diff.links.added.length, 'link added', 'links added'), ...count(linksRemoved.length, 'link removed', 'links removed'),
   ].join(', ');
   const total = newer.packet.nodes.length;
   const sessions = sameSession ? '' : '; citations not compared, the graphs cite different sessions';

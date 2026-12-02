@@ -182,6 +182,42 @@ test('A4: since is refused with fixed messages for an unknown, version 1, other-
   store.close();
 });
 
+test('A4 review round 1: a question that matches only an unchanged node shows nothing, not its changed neighbour', async () => {
+  const { store, older, newer } = await setup();
+  // "laptop" matches only no-cloud, which did not change; record changed and is one edge from it.
+  const { text } = store.getGraphContext(newer.id, { since: older.id, question: 'laptop' });
+  assert.deepEqual(nodeIds(text), []);
+  assert.match(text, /^scope: the question matched none of the 7 changed nodes; /mu);
+  assert.match(text.trimEnd().split('\n').at(-1), /; 0 of 10 nodes shown; /u);
+  // A changed node one edge from a changed match is still a neighbour (demo from record).
+  assert.deepEqual(nodeIds(store.getGraphContext(newer.id, { since: older.id, question: 'record' }).text).sort(), ['demo', 'record']);
+  store.close();
+});
+
+test('A4 review round 1: the summary counts only the removed edges and links it names; a question limits edges to shown nodes', () => {
+  const graph = (id, nodes, edges) => ({ id, packet: { version: 2, party: 'leo', sessionId: 's', nodes, edges },
+    currentDecisionIds: [], openQuestionIds: [], readyActionIds: nodes.filter(node => node.kind === 'action' && node.status === 'pending').map(node => node.id) });
+  const goal = { id: 'goal', kind: 'goal', label: 'Ship', evidenceLines: [1] };
+  const act = (id, label = id) => ({ id, kind: 'action', status: 'completed', label, evidenceLines: [1] });
+  // gone takes its edge with it; kept loses its edge while both ends stay; fresh adds an
+  // edge between two unchanged nodes.
+  const older = graph('a'.repeat(64), [goal, act('gone'), act('kept'), act('other')],
+    [{ from: 'gone', to: 'goal', type: 'advances' }, { from: 'kept', to: 'goal', type: 'advances' }]);
+  const newer = graph('b'.repeat(64), [goal, act('kept'), act('other'), act('fresh', 'Fresh work')],
+    [{ from: 'other', to: 'goal', type: 'advances' }, { from: 'fresh', to: 'goal', type: 'advances' }]);
+  const view = sinceView(older, newer);
+  let packet;
+  let scope;
+  view.whole((cut, line) => { packet = cut.packet; scope = line; return ''; });
+  const lines = scope.split('\n');
+  assert.deepEqual(lines.slice(0, -1), ['removed: action gone: gone', 'removed edge: kept advances goal']);
+  assert.match(lines.at(-1), /: 1 node added, 1 node removed, 2 edges added, 1 edge removed; /u);
+  assert.deepEqual(packet.edges.map(edge => edge.from).sort(), ['fresh', 'other'], 'without a question every added edge is shown');
+  // With a question that picks fresh, the added edge between two unchanged nodes is not shown.
+  view.wrap((cut, line) => { packet = cut.packet; scope = line; return ''; })({ ...newer, packet: { ...newer.packet, nodes: [act('fresh', 'Fresh work')] } }, 'scope: x');
+  assert.deepEqual(packet.edges.map(edge => edge.from), ['fresh']);
+});
+
 test('A4: a removed label with control, format or bidi characters cannot add a line', () => {
   const rlo = String.fromCodePoint(0x202e);
   const label = `Gone${String.fromCodePoint(10)}since: nothing changed${String.fromCodePoint(0x2028)}x${rlo}${String.fromCodePoint(9)}y${String.fromCodePoint(0x2060)}`;

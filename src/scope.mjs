@@ -137,9 +137,12 @@ function scopeLine({ total, matched, shownMatched, shownNeighbours, left, budget
  * A4) limits the nodes the question may show to the given IDs.
  */
 export function scopedText(graph, { question, budget, among }, render) {
-  const ranked = rankNodes(graph.packet, question);
   const allowed = among && new Set(among);
-  const [matched, neighbours] = [ranked.matched, ranked.neighbours].map(ids => (allowed ? ids.filter(id => allowed.has(id)) : ids));
+  // A4 review round 1: with among, only those nodes can match, and a neighbour is one edge
+  // from a node that matched among them, never from a node outside them.
+  const packet = allowed ? { ...graph.packet, nodes: graph.packet.nodes.filter(node => allowed.has(node.id)),
+    edges: graph.packet.edges.filter(edge => allowed.has(edge.from) && allowed.has(edge.to)) } : graph.packet;
+  const { matched, neighbours } = rankNodes(packet, question);
   const order = [...matched, ...neighbours];
   const total = allowed ? allowed.size : graph.packet.nodes.length;
   const textFor = count => {
