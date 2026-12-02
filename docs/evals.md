@@ -9411,3 +9411,23 @@ An independent Claude reviewer, read-only, given the eval, the diff and the walk
 - (nit, taken) The code comment and the "Nothing is agreed" bullet said only the decision route writes `room_choices`; the carry does too, copying only rows of `room_choices`. Reworded.
 - (nit, taken) `carryInto` computed the links twice; once now.
 - FYI, unchanged: `openRoom` takes the write lock also for a room that exists (harmless with the busy timeout); the long `public/app.js` line is card A6b; marks are a snapshot taken when the room is opened; a carried mark shows beside a later pulled contradiction, as the spec says.
+
+### A6 review round 5 (independent Claude subagent, Opus, security focus, commit c0c8409)
+
+An independent Claude reviewer, read-only, given the eval, the diff and the walkthrough. It ran the room tests (33 pass), `node scripts/check.mjs` (no findings) and probes of the new triggers and the upgrade. It confirmed: `changes()` inside a trigger counts only the trigger's own update; the decision's upsert fires the update trigger also when the choice is unchanged, so the round 4 test would fail with a `WHEN OLD.choice IS NOT NEW.choice` guard; multi-row writes get distinct places; the only writers of `room_choices` are the decision upsert and the carry's plain insert; the backfill gives the right order (probe); a pulled row is never carried and only prevents a carry; node hashes are computed on this machine; the lookup uses `room_links_key`. No high, no medium, three low; as the last round, the lows go to Backlog card A6c:
+
+- (low) Schema step 10 still stops the ledger from opening when a room graph's payload is valid JSON of the wrong shape (`null`, `[]`, `{"packet":null}`, `links` not an array); round 4's `json_valid` guard does not cover it. Needs a corrupted row. A6c: read each room in step 10 inside a try/catch and skip it, with a test of those payloads. The same class as round 4's low; the API change that ends it is reading a stored payload through one guarded function, which A6c is to add.
+- (low, docs, fixed) ADR-24a still said only the decision route writes `room_choices`. Reworded (docs only).
+- (low, test gap) The upgrade test would pass with any per-choice place in the backfill, since each choice there has one log entry. A6c: a version 9 file where a choice is changed after a second room is opened, asserting the next room carries the later word (the reviewer's probe shows `max(seq)` is right today).
+- FYI, unchanged: R3's trust limits; `nodeSha256` covers citation keys, not cited text; marks are a snapshot; A6b.
+
+### A6 results (2026-12-02, Windows, commit c0c8409 plus docs)
+
+Run after the last code change (c0c8409); the check again after the last docs edit.
+
+- `node scripts/check.mjs`: "check: 494 files, no findings".
+- `npm run -s test:graph`: "# tests 9 # pass 9 # fail 0".
+- `node scripts/run-tests.mjs all`: "# tests 1102 # pass 1088 # fail 0 # skipped 14".
+- `npx playwright test -c playwright.a6.config.mjs` (the repository's config on port 4338, so it does not meet other sessions' servers; the config file is not committed): "1 failed, 1 skipped, 74 passed". The failure is `tests/e2e/auth.spec.mjs:20` ("a browser without a session is told how to sign in; a one-time link signs it in once"; line 40 expects no cookies and gets one). It fails the same way with the base branch's `src/` and `public/` put back (the A6 code taken out), so A6 did not cause it; not investigated further here. The A6 journey `tests/e2e/room-carry.spec.mjs` passes.
+- In `runtime/`, `python -m unittest discover -s tests -t .`: "Ran 905 tests … OK (skipped=200)".
+- The room tests alone after the round 4 fix: 33 pass, 0 fail (`tests/store/room-carry.test.mjs`, `room-carry-sync.test.mjs`, `room-sync.test.mjs`).

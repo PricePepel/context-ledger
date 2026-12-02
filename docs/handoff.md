@@ -8,18 +8,20 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
-## Current checkpoint: A6 rooms follow the graph (2026-12-01)
+## Current checkpoint: A6 rooms follow the graph (2026-12-01, updated 2026-12-02)
 
 Branch `claude/a6-rooms-follow-def6da`, stacked on the A0 branch (PR #159). A room's ID is a hash of its two graph snapshots, so a republish used to leave the people's choices behind. Now, when the room for the newer snapshots is first opened, each choice made in an earlier room of the same two sessions and parties is copied to the same link if both end nodes kept their `nodeSha256` (version 3 graphs). A link whose node changed starts undecided, and the room marks each party's choice as carried or reset (`carry` in the room's data, words beside the choice in the browser). The eval and the review are in the A6 section of [the eval log](evals.md); the decisions are ADR-24a in [the architecture](architecture.md) §17.
 
-- **Code.** `src/room-carry.mjs` (new: the lookup, the copy, the marks), `src/rooms.mjs` (open and decide in a transaction, `carry` in the view), schema version 10 (`room_carries` for the marks and `room_links` for the link keys, in `src/migrate-steps.mjs`), two lines of `public/app.js`.
+- **Code.** `src/room-carry.mjs` (new: the lookup, the copy, the marks), `src/rooms.mjs` (open and decide in a transaction, `carry` in the view), schema version 10 (`room_carries` for the marks, `room_links` for the link keys and `room_choice_made` for when each choice was last made, kept by triggers, in `src/migrate-steps.mjs`), two lines of `public/app.js`.
 - **Sync.** Only local choices are copied, never pulled ones. A copied choice enters `room_choice_log` through the existing trigger and travels in an ordinary version 1 room update. After a republish both machines push and pull the new room again.
 - **Not changed.** Version 1 and 2 graphs, the room update format, the decision route, R3's rule that a pulled choice counts only for the other party.
 
-It touches data that syncs between machines, so Ruslan reviews and merges it himself.
+Reviews: Codex round 1, then independent Claude (Opus) rounds 2 to 5; round 5, on c0c8409, found no high or medium. All suites pass except one Playwright test (`tests/e2e/auth.spec.mjs:20`) that fails the same way without the A6 code; results are in the eval log. It touches data that syncs between machines, so Ruslan reviews and merges it himself.
 
 Next owner:
 - For Ruslan to decide: an agent's `room_open` can trigger the copy (it decides nothing, but it is a write caused by an agent); and whether the other machine should be told that a choice was carried (that needs a new update version).
+- Backlog A6c: schema step 10 robustness for wrong-shaped payloads, and a backfill order test (round 5 lows). A6b: the room view text into a helper.
+- The `auth.spec.mjs:20` failure (a cookie where none is expected) is not A6's; worth its own look.
 - The browser does not yet say "the other machine's choice is in the earlier room; pull again". A Backlog idea, not a card yet.
 - H17 will move this text into `docs/cards/A6/`; merge main first.
 
