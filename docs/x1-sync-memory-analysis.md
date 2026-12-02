@@ -450,8 +450,8 @@ Ranked by value for cost; cheap and offline first. Each line says where the evid
 5. **Give both writers one canonical record shape.** One atomic fact per record. The item goes in the value, not the attribute ("release blocker" = "gavelea-migration"). Status goes in `status`. Values are typed: number and unit, list, or short text, never a JSON object in one writer and prose in the other. No empty records. On the real pair this removes the 17 "cut differently" records and most of the 21 rewordings. *Cost: a prompt change and a validator. Evidence: 1d, 2f.*
 6. **Keep the value tie-break and status flex; drop the value gate, set rule and value link as hard rules.** The first two are harmless or helpful on real data. The other three gain up to 0.025 on the synthetic two-way test but block 2, 4 and up to 16 of the 22 real same-fact pairs, because real writers do not copy values word for word. If a value check is wanted, make it the soft check in item 4. *Cost: none. Evidence: 1c, 1d.*
 7. **Stop treating "append everything" as the loser.** For a reader that uses `history`, append-all was the most accurate arm in every two-way table (0.97). Sync's advantage is size: about a third of the graph sent and one record per fact. The honest design is append with supersede links (item 3) plus periodic compaction, not in-place sync. *Cost: none to decide. Evidence: 1b, 1c, Mem0's own LoCoMo table where full context beats every memory system.*
-8. **Remove the leak from `WRITER_SYSTEM` before trusting memory-all scores.** Make the category list open-ended, and score named and held-out question kinds separately. Against the generator's facts the writers keep 99.5% of named kinds and 5–12% of unnamed ones, and where they keep an unnamed kind they disagree with each other (dry runs: Astra 2 of 7 memories, Fable 0 of 5; test moves: Fable 4 of 5, Astra 0 of 7). *Cost: a prompt change; the test that proves it is item 10. Evidence: 2a, 2b.*
-9. **Use the free, offline write-stage score.** It runs on all 12 memories against the generator's own fact list ([writestage.mjs](x1-sync-memory-analysis/writestage.mjs)): 99.5% of the facts the prompt names are kept and none is stale, against 5–12% of the facts it does not name. Run it on every new memory before any reader call, and use the named-against-unnamed gap as the test of any new writer prompt (item 8). Add the uncited-lines check, behind a filter for filler. *Cost: no model call. Evidence: 2b, 2e, MemOps and Ground Truth First (abstracts only).*
+8. **Remove the leak from `WRITER_SYSTEM` before trusting memory-all scores.** Make the category list open-ended, and score named and held-out question kinds separately. Against the generator's facts the writers keep 99.5% of named facts and one of the 16 unnamed kinds each, and they disagree on which (dry runs: Astra 2 of 7 memories, Fable 0 of 5; test moves: Fable 4 of 5, Astra 0 of 7). *Cost: a prompt change; the test that proves it is item 10. Evidence: 2a, 2b.*
+9. **Use the free, offline write-stage score.** It runs on all 12 memories against the generator's own fact list ([writestage.mjs](x1-sync-memory-analysis/writestage.mjs)): 99.5% of the facts the prompt names are kept and none is stale, against one kind out of 16 for the facts it does not name. Run it on every new memory before any reader call, and use the named-against-unnamed gap as the test of any new writer prompt (item 8). Add the uncited-lines check, behind a filter for filler. *Cost: no model call. Evidence: 2b, 2e, MemOps and Ground Truth First (abstracts only).*
 10. **Run the X1 v3 pilot** (held-out kinds, 120k logs, a memory updated in chunks, two writer prompts). The pilot is about $55 for both directions, or about $15 for one context per direction. It needs your yes because it spends Fable and Astra limits. *Evidence: 2e.*
 
 Not recommended now: a bigger embedding model (no model separates synonyms from look-alikes, and 3B is too slow on CPU), and search over the memory (at about 3,800 tokens, reading the whole memory is cheaper than any search that finds the evidence).
@@ -474,32 +474,43 @@ Three offline checks after the first version of this report. WSL broke on this m
 
 The similarity of "worker limit" to "maximum concurrent workers" was not measured here, because the embedding cache needs torch. So name normalisation is cheap and safe, but on its own it fixes at most 3 real pairs; the rest need recommendations 4 and 5.
 
-**Free write-stage score (recommendation 9)**, [writestage.mjs](x1-sync-memory-analysis/writestage.mjs). A first version read values from the log by pattern and flagged correct memories as stale, because the log also rolls settings back in wordings the pattern does not catch. The X1 owner then added a ground-truth fact list to the generator (`makeContext2(...).facts`, X1 commit 06da08f), and after that the line types the writer prompt does not name, marked `unnamed` (X1 PR #160, commit d8dfc71). The score now uses both. A fact and a memory record are linked by the log lines they both cite, not by name, so the two writers' different names do not matter.
+**Free write-stage score (recommendation 9)**, [writestage.mjs](x1-sync-memory-analysis/writestage.mjs). A first version read values from the log by pattern and flagged correct memories as stale, because the log also rolls settings back in wordings the pattern does not catch. The X1 owner then added a ground-truth fact list to the generator (`makeContext2(...).facts`, X1 commit 06da08f), and after that every statement in the line types the writer prompt does not name, marked `unnamed` (X1 PR #160, commit cd40b70). The score now uses both. A fact and a memory record are linked by the log lines they both cite, not by name, so the two writers' different names do not matter. The generator lists one unnamed fact per log line, so repeated statements are counted once per distinct entity, attribute and value.
 
 | Writer | Facts | Memories | Count | Kept | In history only | Stale | Missing or other value |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Astra | named in the writer prompt | 7 | 1,130 | **99.5%** | 0.5% | 0% | 0% |
 | Fable | named in the writer prompt | 5 | 829 | **99.5%** | 0.5% | 0% | 0% |
-| Astra | not named | 7 | 554 | **5.1%** | 0% | 0% | 94.9% |
-| Fable | not named | 5 | 398 | **11.6%** | 0% | 0% | 88.4% |
+| Astra | not named | 7 | 4,764 | **0.6%** | 0% | 0% | 99.4% |
+| Fable | not named | 5 | 3,377 | **2.7%** | 0% | 0% | 97.3% |
 
-The facts the prompt does not name, by kind:
+The facts the prompt does not name fall into 16 kinds. Each writer keeps one of them:
 
 | Kind of fact | Astra kept | Astra memories with any | Fable kept | Fable memories with any |
 | --- | --- | --- | --- | --- |
-| Overnight error count | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
-| p95 latency | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
-| Memory peak in the load test | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
+| Migration script needs a dry run before Thursday | 28 of 98 | 2 of 7 | 0 of 70 | 0 of 5 |
+| Cluster move for a test, then back | 0 of 151 | 0 of 7 | 91 of 113 | 4 of 5 |
+| Overnight error count | 0 of 948 | 0 of 7 | 0 of 631 | 0 of 5 |
+| p95 latency | 0 of 858 | 0 of 7 | 0 of 624 | 0 of 5 |
+| Memory peak in the load test | 0 of 912 | 0 of 7 | 0 of 638 | 0 of 5 |
+| Dashboard layout pairing | 0 of 549 | 0 of 7 | 0 of 390 | 0 of 5 |
+| Runbook draft and review | 0 of 521 | 0 of 7 | 0 of 391 | 0 of 5 |
+| Docs still mention the old staging host (open) | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
+| Alert fires on every deploy (open) | 0 of 97 | 0 of 7 | 0 of 70 | 0 of 5 |
+| Test suite has flaky cases | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
+| Feature flags renamed | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
+| Stale branches cleaned up | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
+| Stand-up: nothing blocking | 0 of 98 | 0 of 7 | 0 of 70 | 0 of 5 |
 | Person out tomorrow | 0 of 56 | 0 of 7 | 0 of 40 | 0 of 5 |
+| Lunch receipts handled by a person | 0 of 56 | 0 of 7 | 0 of 40 | 0 of 5 |
 | Call moved to next week | 0 of 28 | 0 of 7 | 0 of 20 | 0 of 5 |
-| Migration script needs a dry run | 28 of 98 | 2 of 7 | 0 of 70 | 0 of 5 |
-| Cluster move for a test, then back | 0 of 78 | 0 of 7 | 46 of 58 | 4 of 5 |
 
-- **This measures the leak in 2a directly.** With the generator's own facts, the writers keep 99.5% of what the prompt names and 5–12% of what it does not. The earlier pattern probe in 2b gave the same picture.
-- **The two writers keep different unnamed facts.** Astra keeps dry-run reminders in 2 of its 7 memories and nothing else. Fable keeps temporary cluster moves in 4 of its 5 and nothing else. Neither keeps a single latency, memory, error-count, absence or meeting fact.
+- **This measures the leak in 2a directly.** With the generator's own facts, the writers keep 99.5% of what the prompt names and almost nothing else: one kind of unnamed fact each, out of 16. The earlier pattern probe in 2b gave the same picture.
+- **The overall unnamed share depends on how facts are counted,** because most unnamed facts are single measurements (one error count or latency reading per log line). Read the table by kind, not the 0.6% and 2.7%.
+- **The two writers keep different unnamed facts.** Astra keeps dry-run reminders in 2 of its 7 memories. Fable keeps temporary cluster moves in 4 of its 5.
+- **Three unnamed kinds are open work, not chatter:** the dry run before Thursday, the docs fix, and the alert discussion. Fable keeps none of them; Astra keeps the first in 2 of 7 memories.
 - **Among named facts, nothing is missing or stale,** and no proposal is recorded as current or the other way round. The 0.5% "in history only" is the timeout a service had when it went down (10 of 24): the value sits in the timeout record's history, and the reader has to work out which value applied at the time of the outage.
 - **The scorer can fail.** Giving each fact the value of the next fact of its kind scores 3.0–3.6% kept on named facts. Scoring a memory against another context's facts scores 8% (the service roles, which are the same in every context).
-- **Limits.** The rule for values accepts rewordings (all names and numbers present), so it cannot tell "chose A over B" from "chose B over A". An unnamed fact counts as kept only when one record holds its value and a word that says what it is. Whether a next agent needs the unnamed facts is a separate question: most are routine measurements, but the dry-run reminders are open work.
+- **Limits.** The rule for values accepts rewordings (all names and numbers present), so it cannot tell "chose A over B" from "chose B over A". An unnamed fact counts as kept only when one record holds its value and a word that says what it is. Whether a next agent needs each unnamed fact is a separate question: most are routine measurements.
 
 The structural checks:
 
@@ -537,7 +548,7 @@ The scripts are copied in [x1-sync-memory-analysis/](x1-sync-memory-analysis/). 
 | `formats_reader.mjs` | reader test: X1 rows against entity blocks, with and without sources (spends Fable and Astra limits) | `X1_ROOT=<snapshot> node formats_reader.mjs <rows file>`, then `--report` |
 | `formats.mjs`, `formats_tokens.py` | tokens per record for each text format of the 12 memories | `node formats.mjs <folder>`, then `python formats_tokens.py <folder> <tokenizer.json>` |
 | `research-graph-format.md` | research report: which graph and text format suit the shared memory | – |
-| `writestage.mjs` | write-stage score on the 12 memories: values against the generator's fact list, named and unnamed, and structure (follow-up checks) | `X1_ROOT=<snapshot of X1 d8dfc71 or later> node writestage.mjs [--misses] [--control rotate]` |
+| `writestage.mjs` | write-stage score on the 12 memories: values against the generator's fact list, named and unnamed, and structure (follow-up checks) | `X1_ROOT=<snapshot of X1 cd40b70 or later> node writestage.mjs [--misses] [--control rotate]` |
 | `realpair_arms.py`, `realpair_attrs.py` | 1d: the 1c fixes on the real Fable/Astra pair, and the renamed attributes it matches | same, with the parent's `pair.json` as argument |
 | `results-first-run.json`, `realpair-arms.json` | the numbers behind the 1c and 1d tables | – |
 | `coverage.mjs` | 2b held-out probe | `node` |

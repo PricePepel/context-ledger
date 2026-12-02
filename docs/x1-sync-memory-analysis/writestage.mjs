@@ -12,12 +12,15 @@
 //      other value linked records exist, but none holds the value
 //      missing     no record cites any of the fact's lines, and none names its entity with its value
 //    A proposal mix-up is a kept fact whose holders all disagree on proposed against not proposed.
-//    A value counts as held when the record has all of its names and numbers (words with a capital or a
-//    digit); a value with none needs every word if it has one or two content words, else 60% of them.
+//    A value counts as held when the record has all of its names and numbers (words with a digit, or
+//    with a capital and three or more letters); a value with none needs every word if it has one or two
+//    content words, else 60% of them.
 //    So a reworded value still counts, and the score cannot tell "chose A over B" from "chose B over A".
 //    Facts the generator marks `unnamed` (line types the writer prompt does not name; X1 PR #160) are
 //    scored apart and more strictly: one record must hold the value and a word that says what it is
-//    (MUST below), so a cluster record that only names the cluster is not a kept "test move".
+//    (MUST below), so a cluster record that only names the cluster is not a kept "test move". The
+//    generator lists one unnamed fact per log line, so the same statement repeats; they are counted
+//    once per distinct entity, attribute and value.
 //
 // Controls (the scorer must be able to fail): `--control rotate` gives each fact the value of the next fact
 // of the same attribute, scope and status in its context; `--control wrong-context` scores each memory
@@ -31,22 +34,46 @@ const root = `file:///${(process.env.X1_ROOT ?? 'C:/Users/Asus/Desktop/context-l
 const { makeContext2 } = await import(root + 'items2.mjs');
 const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks/memory';
 
-const STOP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'and', 'while', 'at', 'by', 'it', 'that']);
+const STOP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'and', 'while', 'at', 'by', 'it', 'that', 'with']);
 const words = s => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const text = v => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
 const isEmpty = v => v == null || ['', 'none', 'null', 'unknown', 'n/a'].includes(String(v).trim().toLowerCase());
 const SETTINGS = new Set(['port', 'timeout', 'cache size', 'batch size', 'rate limit']);
 
-/** For unnamed facts: the record must also hold one of these words. */
+/** For unnamed facts: the record must also hold one of these words (default: a word of the attribute). */
 const MUST = {
   'migration script dry run': ['dry'],
   date: ['call', 'meeting'],
   availability: ['out', 'away', 'absent', 'leave', 'unavailable'],
   'overnight errors': ['error', 'errors'],
+  'p95 latency': ['latency', 'p95'],
   'p95 latency (ms)': ['latency', 'p95'],
   'cluster test move': ['test', 'back', 'temporary', 'temporarily'],
+  'memory peak in the load test': ['memory', 'peak'],
   'memory peak in the load test (MB)': ['memory', 'peak'],
+  'test suite': ['test', 'tests', 'suite', 'flaky'],
+  repository: ['repository', 'repo', 'branch', 'branches'],
+  docs: ['docs', 'doc', 'documentation'],
+  'feature flags': ['flag', 'flags'],
+  'dashboard layout': ['dashboard', 'layout', 'pairing'],
+  receipts: ['receipt', 'receipts', 'lunch', 'offsite'],
+  'deploy alert': ['alert', 'alerts'],
+  runbook: ['runbook'],
+  blockers: ['blocking', 'blocker', 'blockers', 'blocked'],
 };
+
+/** Unnamed facts, one per distinct entity, attribute and value, with their sources merged. */
+function distinct(facts) {
+  const seen = new Map();
+  const out = [];
+  for (const f of facts) {
+    if (!f.unnamed) { out.push(f); continue; }
+    const k = `${f.entity}|${f.attribute}|${text(f.value)}`;
+    if (seen.has(k)) seen.get(k).source.push(...f.source);
+    else { const copy = { ...f, source: [...f.source] }; seen.set(k, copy); out.push(copy); }
+  }
+  return out;
+}
 
 /** The report group of a fact. */
 function group(f) {
@@ -71,7 +98,7 @@ function holds(bag, value) {
   const parts = Array.isArray(value) ? value : [value];
   return parts.every(part => {
     const raw = text(part).match(/[\p{L}\p{N}]+/gu) ?? [];
-    const keys = raw.filter(w => /\p{Lu}|\p{N}/u.test(w)).map(w => w.toLowerCase());
+    const keys = raw.filter(w => /\p{N}/u.test(w) || (/\p{Lu}/u.test(w) && w.length >= 3)).map(w => w.toLowerCase());
     if (keys.length) return keys.every(w => bag.has(w));
     const all = raw.map(w => w.toLowerCase());
     const content = all.filter(w => !STOP.has(w));
@@ -91,7 +118,7 @@ function scoreFact(f, records) {
   const idOk = bag => f.attribute !== 'issue' || words(f.entity).every(w => bag.has(w));
   const union = new Set(live.flatMap(r => [...bagOf(r)]));
   if (f.unnamed) {
-    const must = MUST[f.attribute] ?? [];
+    const must = MUST[f.attribute] ?? words(f.attribute);
     const says = bag => !must.length || must.some(w => bag.has(w));
     const older = (f.history ?? []).filter(h => text(h) !== text(f.value));
     if (live.some(r => says(bagOf(r)) && holds(bagOf(r), f.value))) return { result: 'kept' };
@@ -134,11 +161,12 @@ for (const file of files) {
   const [writer, , seed, tokens] = file.replace('.json', '').split('-');
   const ctx = makeContext2(Number(seed), Number(tokens));
   if (!Array.isArray(ctx.facts)) throw new Error('This X1 code has no fact list; set X1_ROOT to commit 06da08f or later.');
+  ctx.facts = distinct(ctx.facts);
   if (control === 'rotate') ctx.facts = rotate(ctx.facts);
   if (control === 'wrong-context') {
     const mine = files.filter(n => n.startsWith(writer));
     const other = mine[(mine.indexOf(file) + 1) % mine.length].replace('.json', '').split('-');
-    ctx.facts = makeContext2(Number(other[2]), Number(other[3])).facts;
+    ctx.facts = distinct(makeContext2(Number(other[2]), Number(other[3])).facts);
   }
   const { records } = JSON.parse(readFileSync(`${DIR}/${file}`, 'utf8'));
 
