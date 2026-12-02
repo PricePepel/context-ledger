@@ -14,9 +14,10 @@ Branch `claude/x2-experience-analysis`. [experience-analysis.md](experience-anal
 
 - **Finding.** The product has three ways to share context (cited graph, warm cache, mapped cache) and a text fallback, but a new user meets a "transcript library" and cannot reach the model features without a dozen environment variables. The mapped-cache lane and its hub cannot be used by anyone yet: no manifest ships and a verified route answers 501.
 - **Three first-run defects** seen in the walk: the sign-in messages name `npm run ledger -- login` on an installed copy (`signInHelp` in `src/server.mjs`, `linkFailure` in `public/login.js`); a page opened at `localhost` says "Sign in first" without saying the address is the cause; the empty library and console give no next step.
-- **Cards E1 to E9** are on the board as Backlog. E1 (first five minutes), E2 (find my sessions) and E3 (`doctor`) need no GPU and no decision, and are the recommended first three. E6 (`models add`) waits for T1b, T1c or T1e and two decisions of Ruslan's.
+- **Direction, decided by Ruslan on 2026-12-01:** Context Ledger is a development environment for AI agents that equips and observes them (memory, harness, model routes, workers, review). It is not an agent and does not start Claude Code or Codex sessions.
+- **Cards E1 to E10** are on the board as Backlog. Order: E1 (first five minutes), E3 (`doctor`), E4 (routes page), then E8 (agent profiles) and E10 (harness loop). E2 (find my sessions) waits for H20e. E6 (`models add`) waits for T1b, T1c or T1e and two decisions of Ruslan's.
 
-Next owner: get a Codex review of the analysis, then claim E1. Section 6 of the analysis lists four decisions that are Ruslan's (the one-sentence description, publishing to npm, the Qwen2.5-3B licence and manifest signing, a `localhost` redirect).
+Next owner: get a Codex review of the analysis, then claim E1. Section 6 of the analysis lists four decisions that are Ruslan's (the wording of the one-sentence description, publishing to npm, the Qwen2.5-3B licence and manifest signing, a `localhost` redirect).
 
 ## Current checkpoint: R3 room sync between two machines (2026-12-01)
 

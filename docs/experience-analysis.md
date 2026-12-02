@@ -1,6 +1,6 @@
 # Experience analysis: one memory, three lanes (E0)
 
-*Written 2026-12-01 for Ruslan, from `main` at 232fb8b. It reads the board, the handoff notes, the mapper hub design and the user docs, and it includes one walk through a fresh install on an empty database (section 3). No GPU was used and no product code changed. The proposed work is cards E1 to E9 on [the delivery board](delivery-board.md).*
+*Written 2026-12-01 for Ruslan, from `main` at 232fb8b. It reads the board, the handoff notes, the mapper hub design and the user docs, and it includes one walk through a fresh install on an empty database (section 3). No GPU was used and no product code changed. The proposed work is cards E1 to E10 on [the delivery board](delivery-board.md).*
 
 ## Short answers
 
@@ -13,6 +13,24 @@
 4. **Closed models cannot take a latent lane.** No hosted API hands out a KV cache or accepts one. For Claude, GPT and every other closed model the graph is the bridge, which makes the graph the centre of the product and the latent lanes an accelerator between open models.
 5. **The latent team should stay research.** C13, C14, C15 and C17 all found that latent thoughts between agents carry no facts and never beat one model alone. Showing it to users as "swarm telepathy" would promise what four cards failed to measure.
 6. **The cheapest large gain is the first five minutes.** Three defects found in one walk (section 3) and one missing command (find my sessions) decide whether a new user ever sees the rest.
+
+## Direction, decided by Ruslan on 2026-12-01
+
+After reading this analysis Ruslan set the direction. It changes the order of the cards in section 4, not the findings.
+
+- **Context Ledger is a development environment for AI agents.** It is not an agent of its own, and it is more than an MCP server. Agents work in it; it is not one of the workers.
+- **It equips and observes.** It gives the agents a person already uses their memory, their harness and their routes between models, and it shows what they did. It does not start or run Claude Code or Codex sessions. The local swarm stays the one thing it launches itself. This keeps it underneath agent workspaces such as T3 Code and Capy instead of competing with them.
+- **What the environment is made of:**
+
+| Part | What it gives an agent | State |
+| --- | --- | --- |
+| Memory | The cited graph every agent reads and writes | Shipped |
+| Harness | Each agent's setup and instructions, improved from its own transcripts, with a person approving every change | Only the fixed block that `install` writes |
+| Model routes | Which models are connected and which lane each pair uses | Cards E3 and E4; the hub is unproven |
+| Workers | The local swarm for cheap parallel jobs | Works live with a model server |
+| Observation and review | The console, the evidence panel, review events | Shipped, read-only |
+
+The harness part is the new one (card E10). The idea comes from two public sources, opened on 2026-12-01 through secondary write-ups, so the details are unconfirmed: Hermes Agent (Nous Research) keeps memory and skills that it refines from its own sessions, and Meta-Harness (arXiv 2603.28052) improves the harness around a fixed model by letting a proposer read the raw traces and scores of earlier attempts. The ledger already stores raw transcripts with line numbers and has an eval per card, which is what such a loop reads. A loop that turns transcript text into instructions is also an injection path, so no change reaches an agent's instruction file without a person's approval.
 
 ## 1. What the product is, in one picture
 
@@ -92,8 +110,9 @@ Each is a Backlog card with its eval still to be written. Order is by how many u
 | **E7 Runtime in one command** | `runtime/start.sh` (and a Windows wrapper that calls WSL) starts vLLM and the pool, waits until both answer, and prints the two settings the ledger needs. `runtime/README.md` loses its machine paths | Runtime defaults are Ali's to approve |
 | **E8 Agent profiles** | A table per agent: where its transcripts are and their format, its instruction file, how its MCP server is registered. `install` and `import` read the table, so a third agent is a table row and a parser, not a new code path | A third provider needs a schema step (noted in D3's handoff) |
 | **E9 Tutorial for an installed copy** | "Your first hand-off in ten minutes": install, find a session, connect both agents, publish, read the briefing in the other agent. User pages use `context-ledger` commands | Fits H23's second half; agree with its owner |
+| **E10 Harness loop** | The ledger proposes a change to an agent's instruction block from that agent's own transcripts (a repeated correction, a step it keeps missing), with the lines that support it. A person approves or rejects it as a review event, and only an approved change is written. A hand-off benchmark run before and after says whether it helped | After E8. An eval that scores a harness change; a human security review, since it writes instruction files from transcript-derived text |
 
-**Recommended first PRs:** E1, then E2, then E3. They need no GPU and no decision, they do not depend on each other, and together they take a new user from install to a first hand-off without reading a document.
+**Order after the direction above:** E1, then E3, then E4, then E8 and E10. E1 decides whether a new user stays. E3, E4 and E8 are the environment itself: what is connected, which lane each pair takes, and one profile per agent. E10 builds on E8. E2 waits for H20e, which moves the import commands, or for the coordinator's word. None of these needs the GPU.
 
 **The hub's own order is unchanged** and already on the board: T1b (chain test, about 1.5 GPU hours) tells us whether L5's files can ship as a pivot hub with no more training. If it passes, E6 can ship on those files. If it fails, T1c (about 14 GPU hours of training, plus evals) comes first.
 
@@ -106,7 +125,7 @@ Each is a Backlog card with its eval still to be written. Order is by how many u
 
 ## 6. Decisions that are Ruslan's
 
-1. **The one sentence.** Proposed: "Context Ledger is shared memory for your AI agents: they hand each other cited graphs instead of transcripts, and local open models can also hand over what they have already read." The README, the home page heading and the package description would follow it. Today the product has three names in the interface (Context Ledger, CTM, Console).
+1. **The one sentence.** The direction is decided; the wording is not. Proposed: "Context Ledger is a development environment for AI agents: shared memory, a harness that improves, and routes between your models." The README, the home page heading and the package description would follow it, and the console would become the front door with the transcript library as one room in it. Today the product has three names in the interface (Context Ledger, CTM, Console).
 2. **Publishing to npm**, which shortens every first command (P5's open item).
 3. **The Qwen2.5-3B licence and manifest signing** (T1a's open items), which gate E6.
 4. **Whether E1 may redirect `localhost` pages to `127.0.0.1`** instead of only saying so. A redirect is friendlier and touches the server's host handling, so it is his call.
