@@ -9075,3 +9075,36 @@ Torch arms on `astra-v2-61000`, commit 2b602e0. Accuracy was not looked at, as f
   So the suffix is followed, and **no prompt or coercion rule changes**. The "Answer:" label is left unparsed: it shows up only in a control, and parsing it could only raise that control.
 - **Change 1, timing: an untimed warm-up of every arm** on a one-record memory before anything is measured. The first `bridge` build took 59.0 s, against 7.8 s for `bridge_wrong` right after it with the same mapper, a first-call cost that is not the arm's.
 - **Change 2, budget: 120 minutes for the torch arms, up from 90.** The dev context took about 9 minutes, so 11 test contexts take about 100. Most of it is the controls (`bridge_zero`, `team_sealed`) running their replies to the 48-token cap at 0.1 to 0.2 s per token, which is Hugging Face's step-by-step decoding with a growing cache. The arms, the token cap and the rules are unchanged.
+
+### O1 review round 1 (Codex, read-only, commit acc7cdc, before the test run's results)
+
+Codex reviewed the eval, the diff and a walkthrough: 2 high, 8 medium and 3 low findings. A first test run had written 7 rows before the review came back; it was stopped and set aside ungraded, and the test run started again from commit 6ded135. What each finding changed:
+
+1. **High: `team_think` changes the turn layout as well as adding thoughts, and the sealed team's closing tokens were computed with the memory in view.** Two controls were added: `team_turns` (same turns as `team_think`, 0 thoughts) and `team_sealed0` (sealed, 0 thoughts, so only the closing tokens are visible). They're reported as exploratory comparisons: `team_turns` − `team`, `team_think` − `team_turns`, `team_sealed` − `team_sealed0`, `team_sealed0` − `none3`. The fixed comparisons are unchanged. `team_sealed` − `none3` is read as "what passes through the thoughts *and* the closing tokens".
+2. **High: the bridge's mapper ran with gradients enabled**, so its graph was kept through the answers, inflating build time and peak memory. Every arm now runs in `torch.inference_mode()`. A tiny-model test checks that the mapper is called in inference mode. The first test context shows the effect: bridge peak 9.25 GiB, against 11.33 GiB with gradients.
+3. **Medium: `grade.mjs --dev` computed accuracy on the dev context, whose questions are a test context's.** Dev mode now reports parse rates only and never calls X1's grader; a test checks that. The dev check above was read from parse rates alone, with a separate script.
+4. **Medium: token boundaries and the bf16 RoPE round trip.** Kept, with the reasons:
+   - Every torch arm, text and latent alike, goes through the same remove-then-apply RoPE path (`latent_transfer.kv`). So the torch comparisons are unaffected, and the bridge needs position-free keys anyway.
+   - A tiny-model test checks that the shared cache and the re-read give identical replies.
+   - `text7` in vLLM prefills natively, so its difference from `text3` includes the engine, as stated.
+5. **Medium: the wrong-memory control also changes the memory's length.** Each `bridge_wrong` row records the wrong memory's chunk and token counts, and the results give both lengths.
+6. **Medium: the coercion wording was looser than the code.** The definition's "Grading" bullet is corrected here, before any result:
+   - Every reply loses wrapping quotes and a trailing full stop (outside or inside the quotes).
+   - A list reply may be comma-, semicolon- or line-separated, or a JSON array.
+   - X1's `reason` items give credit when exactly one candidate's words appear without a negation (X1's `namedReason`). That is X1's grader, used unchanged; "no contains credit" holds for `value` items.
+7. **Medium: a partial run could print a reading word.** Words now need all 11 contexts; fewer give "provisional", with the missing contexts listed. Floor comparisons are labelled exploratory.
+8. **Medium: resume could mix rows from another input, and grading trusted whatever X1 code was there.**
+   - Rows carry the input file's SHA-256, and only rows for the current input count.
+   - A torn last line is dropped. Each (context, arm) resolves to its last success.
+   - Grading refuses unless X1's `evals/bridge` equals the export commit (06da08f). The X1 worktree has since moved to other branches, so grading runs from a detached worktree at 06da08f. There every test context's questions are identical to the export, and all 8 value answers of each context appear in its memory.
+9. **Medium: budget and cost reporting.**
+   - The runner's budget is counted from process start, warm-up included. The test run uses 140 minutes, because the two added controls cost about 2 minutes per context.
+   - vLLM rows record how many prompt tokens came from the prefix cache, so reuse is shown rather than assumed.
+   - Torch peak and vLLM GPU use are separate columns.
+   - The extra prefill that sizes a re-read arm's KV stays outside its timing, since no agent pays it.
+10. **Medium: the tests did not reach the cache paths.** Added:
+    - `runtime/tests/latent_bench/test_arms_tiny.py`, on a random tiny Qwen2 (runs where torch is installed, skips on Windows): the sealed hide row passed to decoding, a fresh cache per question, shared-cache replies equal to re-read replies, the mapper in inference mode, the zeroed sender reaching the mapper, and the wrong memory.
+    - A fake-engine test of the vLLM keeper.
+11. **Low:** a chunking failure is now an error row and the run goes on. **12. Low:** terminal output escapes control, format and bidi characters (Python `visible`, Node `visibleText`). **13. Low:** the runner tests clean up their temporary folders.
+
+**Timing caveat**, found while the test run was going: Hugging Face's one-row decoding is launch-bound, and the GPU sat at P4, about 525 MHz, about 29% busy, with the only throttle reason "idle". The same arm's time per answer varied by up to 2.5× between runs 20 minutes apart. Times are compared only between arms of the same run, and should be read as this implementation on this laptop, not as the arms' best case.

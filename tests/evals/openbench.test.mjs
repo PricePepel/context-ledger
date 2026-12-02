@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exportContexts } from '../../evals/openbench/export.mjs';
-import { gradeRows, tables } from '../../evals/openbench/grade.mjs';
-import { asReply, coerce, compare, pairedInterval, summarize, wellFormed, word } from '../../evals/openbench/score.mjs';
+import { checkX1, current, fingerprint, gradeRows, tables } from '../../evals/openbench/grade.mjs';
+import { COMPARISONS, EXPLORATORY, asReply, coerce, compare, pairedInterval, summarize, wellFormed, word } from '../../evals/openbench/score.mjs';
 
 test('coerce: booleans need a leading true/yes or false/no', () => {
   assert.equal(coerce('boolean', 'True.'), true);
@@ -77,6 +77,8 @@ test('word: beats, loses, matches inside ±0.10, else inconclusive', () => {
   assert.equal(word({ n: 11, low: -0.11, high: 0.05 }), 'inconclusive');
   assert.equal(word({ n: 11, low: 0, high: 0 }), 'matches', 'identical arms match');
   assert.equal(word({ n: 1, low: -Infinity, high: Infinity }), 'no verdict');
+  assert.equal(word({ n: 2, low: 0.2, high: 0.4 }, 11), 'provisional', 'a partial run claims nothing');
+  assert.equal(word({ n: 11, low: 0.2, high: 0.4 }, 11), 'beats');
   assert.equal(word(null), 'no verdict');
 });
 
@@ -109,6 +111,25 @@ test('gradeRows grades test rows, keeps dev rows apart and lists failed rows', (
   assert.deepEqual(gradeRows(fakeX1, inputs, rows, { dev: true }).graded.map(g => g.key), ['astra-v2-9-48000']);
 });
 
+test('dev grading reports parse rates and never calls the answer-key grader', () => {
+  const blind = { ...fakeX1, gradeReply2: () => { throw new Error('grader called for the dev context'); },
+    makeContext2: () => { throw new Error('answer key built for the dev context'); } };
+  const { graded } = gradeRows(blind, inputs, [row(9, 'text3', '4305'), row(9, 'team', 'port 4305')], { dev: true });
+  assert.deepEqual(graded.map(g => [g.arm, g.parseRate, g.accuracy]), [['text3', 1, undefined], ['team', 0.5, undefined]]);
+  const md = tables(summarize(graded), []);
+  assert.match(md, /\| `text3` \| 1 \| — \| — \| 1\.00 \|/);
+});
+
+test('current keeps one outcome per (context, arm) for this input', () => {
+  const ok = { key: 'k', arm: 'a', inputs: 'f1', replies: { q1: '1' } };
+  const failed = { key: 'k', arm: 'a', inputs: 'f1', error: 'boom' };
+  const other = { key: 'k', arm: 'b', inputs: 'f0', replies: {} };
+  assert.deepEqual(current([failed, ok, { ...failed }], 'f1'), { rows: [ok], stale: 0 }, 'a later failure does not hide a success');
+  assert.deepEqual(current([failed], 'f1').rows, [failed]);
+  assert.deepEqual(current([ok, other], 'f1'), { rows: [ok], stale: 1 });
+  assert.equal(fingerprint(Buffer.from('abc')), 'ba7816bf8f01cfea', 'the first 16 hex of SHA-256, as latent_bench.run');
+});
+
 test('gradeRows refuses a row whose context does not match its seed', () => {
   const bad = { ...row(1, 'text3', '4305'), context: 'v2-2-48000' };
   assert.throws(() => gradeRows(fakeX1, inputs, [bad]), /seed gives v2-1-48000/);
@@ -123,14 +144,20 @@ test('summarize and compare: per arm, per kind and paired over shared contexts',
   assert.equal(summary.none3.accuracy, 0);
   assert.deepEqual(summary.team.byKind, { latest: { accuracy: 1, n: 3 } }, 'the unknown item is not an accuracy kind');
   assert.equal(summary.team.answerMs, 20);
-  const byName = Object.fromEntries(compare(graded).map(c => [`${c.arm}-${c.against}`, c]));
+  const byName = Object.fromEntries(compare(graded, [...COMPARISONS, ...EXPLORATORY], 3).map(c => [`${c.arm}-${c.against}`, c]));
   assert.equal(byName['team-text3'].word, 'matches');
   assert.equal(byName['text3-none3'].word, 'beats');
   assert.equal(byName['bridge-text3'].interval.n, 1, 'only the context both arms ran');
+  assert.deepEqual(byName['bridge-text3'].missing, ['astra-v2-2-48000', 'astra-v2-3-48000']);
   assert.equal(byName['bridge-text3'].word, 'no verdict');
-  const md = tables(summary, compare(graded));
-  assert.match(md, /\| `team` \| 3 \| 1\.00 \| 0\.00 \| 1\.00 \| 0\.9 \| 20 \| 10\.00 \| 200 \| 5800 \|/);
+  assert.equal(compare(graded)[0].word, 'provisional', 'three contexts are fewer than the eleven a word needs');
+  assert.ok(!COMPARISONS.some(([a, b]) => b.startsWith('none') && a.startsWith('text')), 'floors are exploratory');
+  const md = tables(summary, compare(graded, COMPARISONS, 3), compare(graded, EXPLORATORY, 3));
+  assert.match(md, /\| `team` \| 3 \| 1\.00 \| 0\.00 \| 1\.00 \| 0\.9 \| 20 \| 10\.00 \| — \| 200 \| 5800 \|/);
   assert.match(md, /\| `team` − `text3` \| 3 \| 0\.00 \| 0\.00 to 0\.00 \| matches \|/);
+  const explored = md.slice(md.indexOf('Exploratory'));
+  assert.ok(md.indexOf('Exploratory') > md.indexOf('`team` − `text3`'), 'exploratory rows come after the fixed ones');
+  assert.match(explored, /\| `text3` − `none3` \|/);
   assert.match(md, /\| latest \(3\) \|/);
 });
 
@@ -142,4 +169,11 @@ test('exportContexts renders records and keeps only the question fields the arms
   assert.equal(out[1].dev, true);
   assert.ok(!JSON.stringify(out).includes('secret'), 'answers never reach the models');
   assert.throws(() => exportContexts(fakeX1, [{ writer: 'astra', seed: 404 }]), /no usable astra memory/);
+});
+
+test('checkX1 refuses X1 code that differs from the export commit', () => {
+  const calls = [];
+  checkX1('x1', 'abc', (cmd, args) => { calls.push([cmd, ...args]); });
+  assert.deepEqual(calls, [['git', '-C', 'x1', 'diff', '--quiet', 'abc', '--', 'evals/bridge']]);
+  assert.throws(() => checkX1('x1', 'abc', () => { throw new Error('exit 1'); }), /differs from abc/);
 });

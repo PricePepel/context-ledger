@@ -83,6 +83,38 @@ class KeeperTest(unittest.TestCase):
         config = {"num_attention_heads": 28, "num_key_value_heads": 4, "hidden_size": 3584, "num_hidden_layers": 28}
         self.assertEqual(kv_bytes_per_token(config), 2 * 28 * 4 * 128 * 2)
 
+    def test_keeper_reads_the_memory_once_then_asks_on_top_of_it(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from latent_bench.keeper_vllm import Keeper
+
+        prompts = []
+
+        class Engine:
+            def generate(self, batch, params, use_tqdm=False):
+                prompts.append((batch[0], params))
+                reply = SimpleNamespace(text=" 4305 ")
+                return [SimpleNamespace(outputs=[reply], num_cached_tokens=len(prompts[0][0]) if len(prompts) > 1 else 0)]
+
+        keeper = object.__new__(Keeper)
+        keeper.llm, keeper.params, keeper.warm, keeper.utilization = Engine(), "answer", "warm", 0.8
+        keeper.tokenizer = lambda text, add_special_tokens=False: {"input_ids": text.split()}
+        keeper.per_token = 2**20
+        questions = [{"id": "q1", "format": "value", "question": "What port?"}]
+        with mock.patch("latent_bench.keeper_vllm.gpu_used_mib", return_value=12000):
+            row = keeper.run("text7", ["<|im_start|>user\nRead this passage.\n\nM1 a b", "<|im_start|>user\nM2 c"], questions)
+        self.assertEqual(prompts[0][1], "warm", "a memory-only request first")
+        self.assertTrue(prompts[1][0].startswith(prompts[0][0]) and prompts[1][1] == "answer")
+        self.assertEqual(row["replies"], {"q1": "4305"})
+        self.assertGreater(row["cachedTokensMin"], 0)
+        self.assertEqual(row["kvMiB"], row["memoryTokens"])
+        self.assertEqual(row["gpuUsedMiB"], 12000)
+        with mock.patch("latent_bench.keeper_vllm.gpu_used_mib", return_value=None):
+            none = keeper.run("none7", ["ignored"], questions)
+        self.assertEqual((none["memoryTokens"], none["buildMs"]), (0, 0))
+        with self.assertRaises(ValueError):
+            keeper.run("bridge", [], questions)
+
     def test_kv_bytes_without_gqa_or_explicit_head_dim(self):
         config = {"num_attention_heads": 8, "hidden_size": 512, "num_hidden_layers": 2, "head_dim": 32}
         self.assertEqual(kv_bytes_per_token(config, dtype_bytes=4), 2 * 2 * 8 * 32 * 4)

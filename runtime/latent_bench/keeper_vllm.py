@@ -48,7 +48,9 @@ class Keeper:
         return [lambda text, t=tok: len(t(text, add_special_tokens=False)["input_ids"]) for tok in self.chunkers]
 
     def generate(self, prompt, params):
-        return self.llm.generate([prompt], params, use_tqdm=False)[0].outputs[0].text.strip()
+        """The reply text, and how many prompt tokens vLLM served from its prefix cache."""
+        result = self.llm.generate([prompt], params, use_tqdm=False)[0]
+        return result.outputs[0].text.strip(), getattr(result, "num_cached_tokens", None)
 
     def run(self, arm, docs, questions, wrong_docs=None):
         if arm not in ARMS:
@@ -58,13 +60,17 @@ class Keeper:
         start = time.perf_counter()
         self.generate(memory, self.warm)          # the memory read once into the prefix cache
         build_ms = (time.perf_counter() - start) * 1000
-        replies, times = {}, []
+        replies, times, cached = {}, [], []
         for q in questions:
             start = time.perf_counter()
-            replies[q["id"]] = self.generate(memory + suffix(q["question"], q["format"]), self.params)
+            replies[q["id"]], hit = self.generate(memory + suffix(q["question"], q["format"]), self.params)
             times.append((time.perf_counter() - start) * 1000)
+            cached.append(hit)
         memory_tokens = tokens if arm == "text7" else 0
+        known = [c for c in cached if isinstance(c, int)]
         return {"replies": replies, "buildMs": round(build_ms) if arm == "text7" else 0,
                 "answerMs": round(sum(times) / len(times)), "memoryTokens": memory_tokens,
+                # The evidence that answers reused the memory: prompt tokens served from vLLM's prefix cache.
+                "cachedTokensMin": min(known) if len(known) == len(cached) else None,
                 "kvMiB": round(memory_tokens * self.per_token / 2**20, 1), "gpuUsedMiB": gpu_used_mib(),
                 "vllmUtilization": self.utilization, "peakGiB": None}

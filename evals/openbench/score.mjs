@@ -1,15 +1,21 @@
 // O1 scoring helpers (docs/evals.md, "O1 — Open models sharing project memory"). Pure functions:
 // the grader itself is X1's gradeReply2, passed in by grade.mjs.
 
-/** The comparisons fixed before the run: [arm, against]. */
+/** The comparisons fixed before the run: [arm, against]. These carry the reading words. */
 export const COMPARISONS = [
   ['team', 'text3'], ['team_think', 'team'], ['team_sealed', 'none3'],
   ['bridge', 'text15'], ['bridge', 'text3'], ['bridge', 'bridge_zero'], ['bridge', 'bridge_wrong'],
   ['text7', 'text3'],
-  ['text3', 'none3'], ['text15', 'none15'], ['text7', 'none7'],
 ];
-export const ARM_ORDER = ['none3', 'text3', 'team', 'team_think', 'team_sealed', 'none15', 'text15', 'bridge',
-  'bridge_zero', 'bridge_wrong', 'none7', 'text7'];
+/** Shown for context, labelled exploratory: floors, and the zero-thought controls Codex review round 1 added. */
+export const EXPLORATORY = [
+  ['text3', 'none3'], ['text15', 'none15'], ['text7', 'none7'],
+  ['team_turns', 'team'], ['team_think', 'team_turns'], ['team_sealed', 'team_sealed0'], ['team_sealed0', 'none3'],
+];
+/** A reading word needs every test context; fewer give "provisional". */
+export const FULL_CONTEXTS = 11;
+export const ARM_ORDER = ['none3', 'text3', 'team', 'team_turns', 'team_think', 'team_sealed', 'team_sealed0', 'none15',
+  'text15', 'bridge', 'bridge_zero', 'bridge_wrong', 'none7', 'text7'];
 
 const NULLS = new Set(['null', 'unknown', 'none', '']);
 
@@ -72,9 +78,10 @@ export function pairedInterval(diffs) {
   return { n, mean, low: mean - half, high: mean + half };
 }
 
-/** The word for a paired interval, by the rule fixed in docs/evals.md. */
-export function word(interval) {
+/** The word for a paired interval, by the rule fixed in docs/evals.md; below `full` contexts it is provisional. */
+export function word(interval, full = 2) {
   if (!interval || interval.n < 2) return 'no verdict';
+  if (interval.n < full) return 'provisional';
   if (interval.low > 0) return 'beats';
   if (interval.high < 0) return 'loses';
   if (interval.low >= -0.10 && interval.high <= 0.10) return 'matches';
@@ -90,11 +97,10 @@ export function summarize(graded) {
   const out = {};
   for (const [arm, rows] of by) {
     const kinds = {};
-    for (const row of rows) for (const item of row.items) if (item.kind !== 'unknown') (kinds[item.kind] ??= []).push(item.score);
+    for (const row of rows) for (const item of row.items ?? []) if (item.kind !== 'unknown') (kinds[item.kind] ??= []).push(item.score);
     const pick = key => mean(rows.map(r => r[key]).filter(x => typeof x === 'number'));
     out[arm] = {
-      contexts: rows.length, accuracy: mean(rows.map(r => r.accuracy)), fabricated: mean(rows.map(r => r.fabricated)),
-      parseRate: mean(rows.map(r => r.parseRate)),
+      contexts: rows.length, accuracy: pick('accuracy'), fabricated: pick('fabricated'), parseRate: pick('parseRate'),
       byKind: Object.fromEntries(Object.entries(kinds).map(([k, xs]) => [k, { accuracy: mean(xs), n: xs.length }])),
       buildMs: pick('buildMs'), answerMs: pick('answerMs'), peakGiB: Math.max(...rows.map(r => r.peakGiB ?? -1)),
       kvMiB: pick('kvMiB'), memoryTokens: pick('memoryTokens'), gpuUsedMiB: pick('gpuUsedMiB'),
@@ -103,12 +109,13 @@ export function summarize(graded) {
   return out;
 }
 
-/** The fixed comparisons over contexts both arms ran. */
-export function compare(graded, pairs = COMPARISONS) {
+/** The comparisons over contexts both arms ran; `full` is how many a reading word needs. */
+export function compare(graded, pairs = COMPARISONS, full = FULL_CONTEXTS) {
   const acc = new Map(graded.map(r => [`${r.arm}|${r.key}`, r.accuracy]));
   return pairs.map(([arm, against]) => {
     const keys = [...new Set(graded.map(r => r.key))].filter(k => acc.has(`${arm}|${k}`) && acc.has(`${against}|${k}`));
     const interval = pairedInterval(keys.map(k => acc.get(`${arm}|${k}`) - acc.get(`${against}|${k}`)));
-    return { arm, against, interval, word: word(interval) };
+    const missing = [...new Set(graded.map(r => r.key))].filter(k => !keys.includes(k));
+    return { arm, against, interval, word: word(interval, full), missing };
   });
 }
