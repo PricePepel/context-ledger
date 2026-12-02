@@ -1,5 +1,5 @@
 // X1: paired intervals over contexts, list-price cost, and the pass rule fixed in
-// docs/evals.md ("X1: pass rule"). Standard library only.
+// docs/evals/X1.md ("X1: pass rule"). Standard library only.
 
 /** List prices per million tokens, checked 2026-11-30 on the official pricing pages. */
 export const PRICES = {

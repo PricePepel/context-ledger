@@ -6,7 +6,7 @@ causal mask says which sender tokens each receiver token may read.
 
 Spans are half-open [start, end) character offsets, as returned by a fast
 tokenizer's offset mapping. Real tokenizers do not always return a clean partition
-of the text (L3 audit, docs/evals.md):
+of the text (L3 audit, docs/evals/L3.md):
 
 - the byte pieces of one character (an emoji, a rare CJK character) all report that
   character's whole span, so several tokens share one span;
