@@ -8,6 +8,40 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — X1 Fable and Astra hand-off pilot (2026-12-01)
+
+Branch `claude/x1-bridge-pilot`. Code in `evals/bridge/`, tests in `tests/evals/bridge-*.test.mjs`, results in the X1 sections of [the eval log](evals.md).
+
+- **Shared memory works in both directions.** One model writes a structured project memory once, and the other reads all of it. Astra → Fable scored 1.00 and Fable → Astra 0.97, against 1.00 for the full log, at about a tenth of the per-hand-off cost. Querying the memory loses facts (0.78 and 0.65).
+- **The 1.00 may be inflated.** `WRITER_SYSTEM` names most of the checklist's categories.
+- **Exploratory, outside the pass rule:**
+  - An open model keeping the memory: the L5 mapper hop equals the receiver reading text, but Qwen 1.5B and 3B answer poorly.
+  - An offline graph sync: matching entities by name or alias and embedding only attribute names gets 97% of facts right on synthetic variations. Between two real writers it finds no factual conflicts but overstates the delta, because of wording and fact splitting.
+- **Paused by Ruslan:** the v2 five-arm test run, with 4 of 6 contexts on the Astra side incomplete.
+
+Next owner:
+1. Run a held-out test where the writer is not told the checklist categories, and the 120k size.
+2. Add value-equivalence and a shared fact schema before any delta sync.
+3. Run seed 61005 of the reverse memory run.
+
+A separate analysis session (graph-sync-analysis) is writing a deeper report on the sync and the 1.00 audit.
+
+## Current checkpoint: R3 room sync between two machines (2026-12-01)
+
+PR #131 (`claude/r3-room-sync-99ba60`). It adds `ledger room push <room-id> --out <file> | --relay <url> [--full]` and `ledger room pull <file> | --from <code> [--as <party>]`, with `room status`, `room forget` and `room renew-origin` (`src/room-sync.mjs`, `src/room-update.mjs`, `src/cli/commands/room.mjs`). They move one room's choices and review events between the two machines whose parties made its graphs. Schema version 9 adds:
+
+- a choice log, filled by triggers;
+- an origin ID for each ledger;
+- tables that hold pulled data apart from the local review chain.
+
+Decisions are ADR-24 in `docs/architecture.md` §17. User docs are the "Keep a room in step" section of `docs/user/how-to/share-a-graph.md` (H23 moved it from `docs/parcels.md`). A pulled choice counts only for the other party, never for this machine's own, so no update can agree a proposal. Updates are linked in a chain per room, and a history that changed is refused; a restored machine renews its origin and the other forgets the old one.
+
+It touches sharing between machines, so Ruslan reviews and merges it himself.
+
+Next owner:
+- R3b (Backlog) prunes pulled data.
+- Signing parcels and updates with the P4a key is still a later card.
+
 ## Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
 
 Branch `claude/g9c-scoped-briefing-a6be6d`. A `context_for` briefing scoped to a question now ends its state section with one `left out: <kind> <id>: <label>` line per current decision and constraint it did not show, so an agent that asked a narrow question sees which requirements it missed (D4 round 1). Labels pass through `inlineText`. The lines count toward the budget. Because they can make a briefing with fewer nodes longer, `scopedText` tries every node count from the most down and refuses with the smallest size seen. Unscoped briefings are unchanged byte for byte. The eval, results and three review rounds (Sonnet, since Codex was rate-limited) are in the G9c section of [the eval log](evals.md).

@@ -463,7 +463,7 @@ test('R1: deleting an excerpt session removes its mark', t => {
 test('R1: schema version 8 adds the excerpts table to a version 7 file and changes nothing else', t => {
   const a = vera(t);
   a.store.close();
-  assert.equal(schemaVersion, 8);
+  assert.ok(schemaVersion >= 8, 'the excerpts step is version 8');
   const raw = new DatabaseSync(a.path);
   raw.exec('DROP TABLE session_excerpts; PRAGMA user_version = 7;');
   const rows = () => JSON.stringify(['projects', 'sessions', 'messages', 'graphs'].map(table => raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()));
@@ -472,7 +472,7 @@ test('R1: schema version 8 adds the excerpts table to a version 7 file and chang
   const store = openStore(a.path);
   const check = new DatabaseSync(a.path, { readOnly: true });
   try {
-    assert.equal(check.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(check.prepare('PRAGMA user_version').get().user_version, schemaVersion);
     assert.equal(check.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'session_excerpts'").get().n, 1);
     assert.equal(JSON.stringify(['projects', 'sessions', 'messages', 'graphs'].map(table => check.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())), before);
     assert.equal(store.get(a.session.id).excerpts, undefined);
