@@ -115,6 +115,28 @@ class KeeperTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             keeper.run("bridge", [], questions)
 
+    def test_keeper_turns_off_the_flashinfer_sampler_before_vllm_starts(self):
+        import os
+        import sys
+        from types import SimpleNamespace
+        from unittest import mock
+        from latent_bench.keeper_vllm import Keeper
+
+        seen = {}
+
+        def engine(**kwargs):
+            seen["sampler"] = os.environ.get("VLLM_USE_FLASHINFER_SAMPLER")
+            return object()
+
+        config = {"num_attention_heads": 28, "num_key_value_heads": 4, "hidden_size": 3584, "num_hidden_layers": 28}
+        auto = SimpleNamespace(from_pretrained=lambda name: SimpleNamespace(to_dict=lambda: config))
+        fakes = {"vllm": SimpleNamespace(LLM=engine, SamplingParams=lambda **kw: kw),
+                 "transformers": SimpleNamespace(AutoConfig=auto, AutoTokenizer=SimpleNamespace(from_pretrained=lambda n: n))}
+        env = {k: v for k, v in os.environ.items() if k != "VLLM_USE_FLASHINFER_SAMPLER"}
+        with mock.patch.dict(sys.modules, fakes), mock.patch.dict(os.environ, env, clear=True):
+            Keeper()
+        self.assertEqual(seen["sampler"], "0", "the JIT sampler needs nvcc, which the venv lacks")
+
     def test_kv_bytes_without_gqa_or_explicit_head_dim(self):
         config = {"num_attention_heads": 8, "hidden_size": 512, "num_hidden_layers": 2, "head_dim": 32}
         self.assertEqual(kv_bytes_per_token(config, dtype_bytes=4), 2 * 2 * 8 * 32 * 4)

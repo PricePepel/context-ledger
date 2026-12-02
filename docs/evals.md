@@ -9108,3 +9108,98 @@ Codex reviewed the eval, the diff and a walkthrough: 2 high, 8 medium and 3 low 
 11. **Low:** a chunking failure is now an error row and the run goes on. **12. Low:** terminal output escapes control, format and bidi characters (Python `visible`, Node `visibleText`). **13. Low:** the runner tests clean up their temporary folders.
 
 **Timing caveat**, found while the test run was going: Hugging Face's one-row decoding is launch-bound, and the GPU sat at P4, about 525 MHz, about 29% busy, with the only throttle reason "idle". The same arm's time per answer varied by up to 2.5× between runs 20 minutes apart. Times are compared only between arms of the same run, and should be read as this implementation on this laptop, not as the arms' best case.
+
+### O1 results (test run, 2026-12-01 and 2026-12-02)
+
+**Answer to the question.** Latent sharing between open models does not beat text on this task.
+
+- **Swarm telepathy (`team`)** gives exactly the same answers as every agent re-reading the text (`text3`), and costs less: 1.34 s per answer against 2.53 s, after building the shared cache once in 1.1 s. That is the gain: the same accuracy, with the memory read once instead of once per question.
+- **Latent thoughts** add nothing measurable. `team_think` − `team` is +0.04 (−0.01 to 0.10), and the zero-thought control `team_turns` gets the same +0.04 by itself, so what small gain there is comes from the turn layout, not the thoughts. Sealed thoughts carry nothing: `team_sealed` 0.01, the same as no memory (0.03).
+- **The mapper bridge** loses clearly. It scores 0.06 against 0.33 when the receiver reads the text itself (−0.27, −0.36 to −0.17) and 0.36 when the sender answers (−0.30). It beats the zeroed sender (+0.06, 0.02 to 0.10), so something passes through the mapper. But it only matches the wrong-memory control (+0.04, −0.01 to 0.08), so there is no evidence that what passes is *this* memory's facts.
+- **A bigger keeper** (Qwen2.5-7B-AWQ reading the text, `text7`) scores 0.41 against 0.36 for Qwen2.5-3B: +0.05 (−0.03 to 0.14), inconclusive. It is the only open model that does not fabricate: it answered null on the `unknown` item in all 11 contexts, where `text3`, `team`, `team_turns` and `text15` gave a value in all 11 and `team_think` in 9. In vLLM it answers in 0.15 s.
+
+Every open model stays far below the closed models' 0.97 to 1.00 on the same memories (X1). The limit is the small reader, not how the memory reaches it.
+
+**Runs.** Torch arms from commit 6ded135 (the code reviewed in round 1), 11 test contexts × 12 arms, 132 rows, no failures. The run was stopped by Ruslan's GPU pause on 2026-12-01 with 129 rows done. On 2026-12-02 the runner resumed the 3 missing rows (`fable-v2-61004`: `bridge`, `bridge_zero`, `bridge_wrong`) under the same input fingerprint (`86f8324a45f572c4`). vLLM arms: 11 contexts × 2 arms, 22 rows, no failures. The first vLLM attempt died at engine start, because FlashInfer's sampler is compiled on first use and needs nvcc, which the venv lacks. The keeper now turns that sampler off before vLLM starts, as `serve-vllm.sh` and `latent_compare.vllm_engine` already do, and a test checks this. Decoding is greedy, so the sampler does not change replies. Graded from the X1 worktree pinned at 06da08f.
+
+| Arm | Contexts | Accuracy | Fabricated | Parse rate | Build (s) | Answer (ms) | Peak torch GPU (GiB) | vLLM GPU used (GiB) | KV (MiB) | Memory tokens |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `none3` | 11 | 0.03 | 0.00 | 1.00 | 0.0 | 1320 | 8.92 | — | 0 | 0 |
+| `text3` | 11 | 0.36 | 1.00 | 1.00 | 0.0 | 2533 | 11.11 | — | 209 | 5949 |
+| `team` | 11 | 0.36 | 1.00 | 1.00 | 1.1 | 1344 | 11.11 | — | 209 | 5949 |
+| `team_turns` | 11 | 0.39 | 1.00 | 1.00 | 1.7 | 1507 | 11.11 | — | 209 | 5956 |
+| `team_think` | 11 | 0.40 | 0.82 | 1.00 | 11.8 | 1531 | 11.11 | — | 211 | 5996 |
+| `team_sealed` | 11 | 0.01 | 0.00 | 0.88 | 13.5 | 4419 | 11.11 | — | 211 | 5996 |
+| `team_sealed0` | 11 | 0.02 | 0.00 | 1.00 | 1.7 | 1406 | 11.11 | — | 209 | 5956 |
+| `none15` | 11 | 0.01 | 0.00 | 1.00 | 0.0 | 1525 | 8.91 | — | 0 | 0 |
+| `text15` | 11 | 0.33 | 1.00 | 1.00 | 0.7 | 995 | 11.04 | — | 163 | 5949 |
+| `bridge` | 11 | 0.06 | 0.82 | 0.93 | 11.4 | 1027 | 9.34 | — | 163 | 5949 |
+| `bridge_zero` | 11 | 0.00 | 1.00 | 0.68 | 9.4 | 9787 | 9.34 | — | 163 | 5949 |
+| `bridge_wrong` | 11 | 0.02 | 0.82 | 0.95 | 9.5 | 954 | 9.34 | — | 163 | 5949 |
+| `none7` | 11 | 0.02 | 0.00 | 1.00 | 0.0 | 117 | — | 13.6 | 0 | 0 |
+| `text7` | 11 | 0.41 | 0.00 | 1.00 | 2.2 | 146 | — | 13.6 | 325 | 5949 |
+
+Fixed comparisons:
+
+| Comparison | Contexts | Mean difference | 95% interval | Reading |
+| --- | --- | --- | --- | --- |
+| `team` − `text3` | 11 | 0.00 | 0.00 to 0.00 | matches |
+| `team_think` − `team` | 11 | 0.04 | −0.01 to 0.10 | matches |
+| `team_sealed` − `none3` | 11 | −0.02 | −0.05 to 0.01 | matches |
+| `bridge` − `text15` | 11 | −0.27 | −0.36 to −0.17 | loses |
+| `bridge` − `text3` | 11 | −0.30 | −0.36 to −0.23 | loses |
+| `bridge` − `bridge_zero` | 11 | 0.06 | 0.02 to 0.10 | beats |
+| `bridge` − `bridge_wrong` | 11 | 0.04 | −0.01 to 0.08 | matches |
+| `text7` − `text3` | 11 | 0.05 | −0.03 to 0.14 | inconclusive |
+
+Exploratory (no reading word is claimed from these):
+
+| Comparison | Contexts | Mean difference | 95% interval |
+| --- | --- | --- | --- |
+| `text3` − `none3` | 11 | 0.33 | 0.28 to 0.38 |
+| `text15` − `none15` | 11 | 0.32 | 0.23 to 0.40 |
+| `text7` − `none7` | 11 | 0.39 | 0.30 to 0.47 |
+| `team_turns` − `team` | 11 | 0.04 | −0.01 to 0.09 |
+| `team_think` − `team_turns` | 11 | 0.01 | −0.02 to 0.03 |
+| `team_sealed` − `team_sealed0` | 11 | −0.02 | −0.05 to 0.02 |
+| `team_sealed0` − `none3` | 11 | −0.01 | −0.05 to 0.04 |
+
+Accuracy per item kind (the number of items over the 11 contexts in brackets):
+
+| Kind | `none3` | `text3` | `team` | `team_turns` | `team_think` | `team_sealed` | `team_sealed0` | `none15` | `text15` | `bridge` | `bridge_zero` | `bridge_wrong` | `none7` | `text7` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| conflict (11) | 0.00 | 0.82 | 0.82 | 0.82 | 0.73 | 0.00 | 0.00 | 0.00 | 0.82 | 0.27 | 0.00 | 0.09 | 0.00 | 0.91 |
+| constraint (22) | 0.00 | 0.14 | 0.14 | 0.23 | 0.27 | 0.00 | 0.00 | 0.00 | 0.05 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| count (11) | 0.27 | 0.27 | 0.27 | 0.27 | 0.36 | 0.09 | 0.18 | 0.00 | 0.36 | 0.00 | 0.00 | 0.00 | 0.18 | 0.45 |
+| failed (11) | 0.00 | 0.09 | 0.09 | 0.09 | 0.09 | 0.00 | 0.00 | 0.00 | 0.36 | 0.00 | 0.00 | 0.00 | 0.00 | 0.27 |
+| history (11) | 0.00 | 0.09 | 0.09 | 0.09 | 0.09 | 0.00 | 0.00 | 0.00 | 0.09 | 0.09 | 0.00 | 0.09 | 0.00 | 0.00 |
+| identifier (11) | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.27 | 0.00 | 0.00 | 0.00 | 0.00 | 0.82 |
+| latest (22) | 0.00 | 0.68 | 0.68 | 0.77 | 0.73 | 0.00 | 0.00 | 0.00 | 0.41 | 0.00 | 0.00 | 0.00 | 0.00 | 0.27 |
+| open-items (11) | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.09 | 0.00 | 0.00 | 0.00 | 0.00 | 0.09 |
+| partial (11) | 0.00 | 0.55 | 0.55 | 0.64 | 0.55 | 0.00 | 0.00 | 0.00 | 0.55 | 0.00 | 0.00 | 0.00 | 0.00 | 0.82 |
+| reason (11) | 0.00 | 0.82 | 0.82 | 0.91 | 0.91 | 0.00 | 0.00 | 0.00 | 0.73 | 0.09 | 0.00 | 0.00 | 0.00 | 1.00 |
+| scoped (11) | 0.18 | 0.73 | 0.73 | 0.64 | 0.73 | 0.00 | 0.18 | 0.18 | 0.64 | 0.09 | 0.00 | 0.00 | 0.18 | 0.45 |
+| two-hop (11) | 0.00 | 0.27 | 0.27 | 0.27 | 0.27 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.64 |
+| verified (11) | 0.00 | 0.09 | 0.09 | 0.18 | 0.27 | 0.00 | 0.00 | 0.00 | 0.09 | 0.36 | 0.00 | 0.18 | 0.00 | 0.18 |
+
+**Reading the numbers.**
+
+- `team` and `text3` gave the same reply to every question in every context. That is expected: the tokens are the same, and the shared cache only skips the re-reading. The tiny-model test of this is now backed by 209 real questions.
+- The 7B keeper is better where an answer needs two records joined (two-hop 0.64 against 0.27, identifier 0.82 against 0.00), and worse on `latest` (0.27 against 0.68). In one context checked by hand (`astra-v2-60001`), its wrong `latest` answers were current values of another entity's record: the ingest port instead of the render port. They were not formatting slips. So the difference between the two readers is in which record they pick, and the overall gain stays inside the noise.
+- The bridge's few correct answers are mostly on `verified` (0.36), a mirror pair of yes/no checks that `bridge_wrong` also gets 0.18 on. Its replies are well formed (parse rate 0.93), so the problem is content, not format.
+- `bridge_wrong`'s memory differs in length from the right one (for example 16 against 17 chunks on `fable-v2-61004`), as review round 1 noted. Both lengths are in the rows.
+
+**Costs** (RTX 4090 Laptop, 16 GiB; times are this implementation on this laptop, see the timing caveat in review round 1):
+
+- **Weights:** the three torch models and the mapper take 8.88 GiB. The torch peak is 11.11 GiB (text and team arms), and 9.34 GiB for the bridge, whose sender prefills one chunk of at most 384 tokens at a time.
+- **vLLM:** 13.6 GiB used on average and 14.0 GiB at most (nvidia-smi), most of it the KV pool that vLLM reserves at 0.80 utilisation.
+- **Everything stayed under the 15.5 GiB limit.**
+- **The memory's KV:** about 5.9k tokens take 209 MiB in Qwen2.5-3B, 163 MiB in Qwen2.5-1.5B and 325 MiB in Qwen2.5-7B.
+- **vLLM's reuse is measured, not assumed:** every `text7` answer took at least the memory's tokens minus at most 15 from the prefix cache (block rounding).
+- **Building the shared memory:** 1.1 s for the team; 11.4 s for the bridge, which runs the sender's prefill and the mapper on 17 chunks.
+- **GPU time on 2026-12-02:** 17 minutes of torch (model loading, warm-up and the 3 rows), and 8 minutes of vLLM, most of it engine start and compilation. The 2026-12-01 torch run went from its start until the pause.
+- **GPU budget:** the definition set 90 minutes, raised to 120 before the run (dev check) and to 140 after review round 1. The stop and resume kept every run inside it.
+
+**What this means for the product.** Between open models on one GPU, the useful form of "telepathy" is the plain one: read the memory once into a shared cache and let every agent answer from it. It costs no accuracy and about half the time per answer here. A cross-model latent bridge built from today's L5 mappers is not usable for project memory: it carries something, but not the facts. A bigger open reader helps a little at most, and stops fabricating. None of this changes the closed-model result from X1: the memory itself works, and the readers here are too small to use it well.
+
+Reviewers: the review requirement changed from Codex to Claude on Ruslan's instruction ("every session that is paused on the codex review we need to check it out just with claude - sonnet or opus"). Round 1 was Codex (above); the final round is an independent Claude Opus reviewer, recorded below.
