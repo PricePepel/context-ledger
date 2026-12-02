@@ -12,7 +12,7 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 
 Branch `claude/a6-rooms-follow-def6da`, stacked on the A0 branch (PR #159). A room's ID is a hash of its two graph snapshots, so a republish used to leave the people's choices behind. Now, when the room for the newer snapshots is first opened, each choice made in an earlier room of the same two sessions and parties is copied to the same link if both end nodes kept their `nodeSha256` (version 3 graphs). A link whose node changed starts undecided, and the room marks each party's choice as carried or reset (`carry` in the room's data, words beside the choice in the browser). The eval and the review are in the A6 section of [the eval log](evals.md); the decisions are ADR-24a in [the architecture](architecture.md) §17.
 
-- **Code.** `src/room-carry.mjs` (new: the lookup, the copy, the marks), `src/rooms.mjs` (open and decide in a transaction, `carry` in the view), schema version 10 (`room_carries`, in `src/migrate-steps.mjs`), two lines of `public/app.js`.
+- **Code.** `src/room-carry.mjs` (new: the lookup, the copy, the marks), `src/rooms.mjs` (open and decide in a transaction, `carry` in the view), schema version 10 (`room_carries` for the marks and `room_links` for the link keys, in `src/migrate-steps.mjs`), two lines of `public/app.js`.
 - **Sync.** Only local choices are copied, never pulled ones. A copied choice enters `room_choice_log` through the existing trigger and travels in an ordinary version 1 room update. After a republish both machines push and pull the new room again.
 - **Not changed.** Version 1 and 2 graphs, the room update format, the decision route, R3's rule that a pulled choice counts only for the other party.
 

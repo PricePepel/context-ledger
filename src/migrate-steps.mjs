@@ -1,7 +1,7 @@
 // Schema steps from version 8 on, kept out of src/migrate.mjs so that file stays within its
 // size budget (card H18). They run inside the transaction migrate() holds, after the steps
 // before them, and each checks the schema itself, so they are safe to repeat.
-import { roomCarrySchema } from './room-carry.mjs';
+import { indexRoomLinks, roomCarrySchema } from './room-carry.mjs';
 import { roomSyncSchema } from './room-sync-schema.mjs';
 
 /** Steps 8 and later for a file at `version`. */
@@ -20,6 +20,15 @@ export function laterSteps(database, version) {
   }
   // Card R3 (ADR-24): a log of room choices, and what other machines sent, kept apart.
   if (version < 9) database.exec(`${roomSyncSchema} PRAGMA user_version = 9;`);
-  // Card A6: which choices of a room were carried from an earlier room, and which were reset.
-  if (version < 10) database.exec(`${roomCarrySchema} PRAGMA user_version = 10;`);
+  // Card A6: which choices of a room were carried from an earlier room, and which were reset,
+  // and the link key of every proposal, recorded here for the rooms that already exist.
+  if (version < 10) {
+    database.exec(roomCarrySchema);
+    const graphOf = database.prepare('SELECT payload FROM graphs WHERE id = ?');
+    const read = id => ({ id, ...JSON.parse(graphOf.get(id).payload) });
+    for (const room of database.prepare('SELECT id, graph_a AS a, graph_b AS b FROM rooms').all()) {
+      indexRoomLinks(database, room.id, [read(room.a), read(room.b)]);
+    }
+    database.exec('PRAGMA user_version = 10;');
+  }
 }

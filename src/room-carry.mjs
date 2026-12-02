@@ -1,7 +1,7 @@
 // Card A6: rooms follow the graph. A room's ID is a hash of its two graph snapshots, so a
-// party that publishes again gets a new room. When that room is first opened, each choice a
-// person made in an earlier room of the same two sessions and parties is copied to the same
-// link, if both of the link's end nodes kept their nodeSha256 (version 3 graphs; P2c keeps
+// party that publishes again gets a new room. When that room is first opened, each party's
+// last choice on the same link, in any earlier room of the same two sessions and parties, is
+// copied if both of the link's end nodes kept their nodeSha256 (version 3 graphs; P2c keeps
 // review decisions the same way). A link whose node changed starts undecided again, and the
 // room says which choices were carried and which were reset.
 //
@@ -9,6 +9,11 @@
 // those. A choice pulled from another machine (card R3) is never copied: it arrives again
 // when that machine carries its own and pushes. A copied choice goes through the
 // room_choices trigger into room_choice_log, so it syncs like a made one.
+//
+// "Last" is the place in room_choice_log. Each room records a key for every link it holds
+// (room_links), the same in every room of the two sessions and parties, so the last choice
+// on a link is found by index however many rooms there are (review round 3: a window of
+// recent rooms let opened rooms push a person's later word out of reach).
 import { createHash } from 'node:crypto';
 import { selfParty } from './room-sync.mjs';
 
@@ -17,10 +22,7 @@ const digest = (...parts) => createHash('sha256').update(parts.join('\0')).diges
 /** The ID of the proposal a link makes in a room: the snapshot that holds it, and the link. */
 export const proposalIdOf = (graphId, link) => digest('proposal', graphId, link.type, link.from, link.to);
 
-/** At most this many earlier rooms are read when a room is opened, most recently opened first. */
-export const maxEarlierRooms = 32;
-
-/** The version 10 table (src/migrate-steps.mjs): one mark per proposal and party of a room. */
+/** The version 10 tables (src/migrate-steps.mjs): marks, and the link key of each proposal. */
 export const roomCarrySchema = `
   CREATE TABLE IF NOT EXISTS room_carries (
     room_id TEXT NOT NULL REFERENCES rooms(id),
@@ -33,7 +35,14 @@ export const roomCarrySchema = `
     PRIMARY KEY (room_id, proposal_id, party),
     CHECK ((outcome = 'carried') = (reason IS NULL))
   ) STRICT;
-  -- When each local choice of a room was last made, found by index when a room is opened.
+  CREATE TABLE IF NOT EXISTS room_links (
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    proposal_id TEXT NOT NULL,
+    link_key TEXT NOT NULL CHECK (length(link_key) = 64),
+    PRIMARY KEY (room_id, proposal_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS room_links_key ON room_links (link_key, room_id);
+  -- When each choice of a room was last made, found by index when a room is opened.
   CREATE INDEX IF NOT EXISTS room_choice_log_latest ON room_choice_log (room_id, proposal_id, party, seq);
 `;
 
@@ -41,25 +50,33 @@ export const roomCarrySchema = `
 const hashesOf = graph => new Map(graph.packet.version === 3 && Array.isArray(graph.nodeHashes) ? graph.nodeHashes.map(entry => [entry.id, entry.sha256]) : []);
 
 /**
- * The links between two graphs of a room, keyed by what stays the same across snapshots
- * (the session and party that hold the link, its type and its node IDs), each with its
- * proposal ID in this room and the hashes of its two end nodes (undefined without hashes).
+ * The links between two graphs of a room, keyed by what stays the same across snapshots:
+ * the session and party that hold the link and of the other graph, its type and its node
+ * IDs. Each has its proposal ID in this room and the hashes of its two end nodes
+ * (undefined without hashes).
  */
-function linksBetween(graphs) {
+export function linksBetween(graphs) {
   const hashes = graphs.map(hashesOf);
   const links = new Map();
   for (const [index, graph] of graphs.entries()) {
     const other = graphs[1 - index];
     for (const link of graph.packet.links ?? []) {
       if (link.graph !== other.id) continue;
-      links.set(JSON.stringify([graph.packet.sessionId, graph.packet.party, link.type, link.from, link.to]),
-        { id: proposalIdOf(graph.id, link), from: hashes[index].get(link.from), to: hashes[1 - index].get(link.to) });
+      const key = digest('link', JSON.stringify([graph.packet.sessionId, graph.packet.party, other.packet.sessionId, other.packet.party,
+        link.type, link.from, link.to]));
+      links.set(key, { id: proposalIdOf(graph.id, link), from: hashes[index].get(link.from), to: hashes[1 - index].get(link.to) });
     }
   }
   return links;
 }
 
-/** Rows of (proposalId, party, value) as a map of proposal to a map of party to its values. */
+/** Records the link key of every proposal of a room (when it is made, and in schema step 10). */
+export function indexRoomLinks(database, roomId, graphs) {
+  const insert = database.prepare('INSERT OR IGNORE INTO room_links (room_id, proposal_id, link_key) VALUES (?, ?, ?)');
+  for (const [key, link] of linksBetween(graphs)) insert.run(roomId, link.id, key);
+}
+
+/** Rows of (proposalId, party, choice) as a map of proposal to a map of party to its choices. */
 function byProposal(rows) {
   const map = new Map();
   for (const { proposalId, party, choice } of rows) {
@@ -79,79 +96,55 @@ export function mountRoomCarry(database, readGraph) {
     return prepared.get(sql);
   };
 
+  /** One earlier room as the carry needs it, read once per open. */
+  function earlierRoom(roomId) {
+    const row = statement('SELECT graph_a AS a, graph_b AS b FROM rooms WHERE id = ?').get(roomId);
+    const graphs = [readGraph(row.a), readGraph(row.b)];
+    // What other machines last said, per origin, counted as the room view counts it (R3):
+    // not at all while this machine's own party is unknown, and never for its own party.
+    const self = selfParty(database, roomId, graphs);
+    const pulled = byProposal(self === null ? [] : statement(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
+      WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
+        WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party)`).all(roomId)
+      .filter(entry => entry.party !== self));
+    return { hashed: graphs.every(graph => hashesOf(graph).size > 0), links: linksBetween(graphs), pulled };
+  }
+
   return {
     /**
      * Fills a room that was just created, inside the caller's transaction. `graphs` are its
-     * two graphs. For each proposal and party, among the 32 most recently opened earlier
-     * rooms, the local choice on the same link that was made last (by its place in
-     * room_choice_log, so a person's later word in an older room wins; review round 2)
+     * two graphs, read under the lock. It records the room's link keys; then, for each
+     * proposal and party, the choice made last on the same link in any earlier room
      * decides: same node hashes and no dispute there, and the choice is copied; otherwise
      * the party starts undecided and the mark says why (a dispute before a changed node).
      * Without node hashes on both graphs, of this room or of that earlier one, nothing is
      * carried and nothing is marked.
      */
     carryInto(roomId, graphs) {
+      indexRoomLinks(database, roomId, graphs);
       if (!graphs.every(graph => hashesOf(graph).size > 0)) return;
-      const wanted = linksBetween(graphs);
-      if (wanted.size === 0) return;
-      const [x, y] = graphs.map(graph => graph.packet);
-      const earlier = statement(`SELECT r.id, r.graph_a AS a, r.graph_b AS b FROM rooms r
-          JOIN graphs ga ON ga.id = r.graph_a JOIN graphs gb ON gb.id = r.graph_b
-        WHERE r.id <> $room AND ((ga.session_id = $sx AND ga.party = $px AND gb.session_id = $sy AND gb.party = $py)
-          OR (ga.session_id = $sy AND ga.party = $py AND gb.session_id = $sx AND gb.party = $px))
-        ORDER BY r.rowid DESC LIMIT $n`).all({ $room: roomId, $sx: x.sessionId, $px: x.party, $sy: y.sessionId, $py: y.party, $n: maxEarlierRooms });
-      // Each local choice of those rooms on a wanted link, with when it was made.
-      const latestMade = statement(`SELECT c.proposal_id AS proposalId, c.party, c.choice, (SELECT max(l.seq) FROM room_choice_log l
-        WHERE l.room_id = c.room_id AND l.proposal_id = c.proposal_id AND l.party = c.party) AS made FROM room_choices c WHERE c.room_id = ?`);
-      const candidates = [];
-      for (const row of earlier) {
-        const made = latestMade.all(row.id);
-        if (made.length === 0) continue;
-        const keyOf = new Map([...linksBetween([readGraph(row.a), readGraph(row.b)])].map(([key, link]) => [link.id, key]));
-        for (const entry of made) {
-          const key = keyOf.get(entry.proposalId);
-          if (key !== undefined && wanted.has(key)) candidates.push({ ...entry, key, row });
-        }
-      }
-      // The latest first; a choice with no log entry (impossible after version 9) counts as oldest.
-      candidates.sort((p, q) => (q.made ?? 0) - (p.made ?? 0));
-      const settled = new Set();
-      const decided = new Map();
-      for (const candidate of candidates) {
-        const mark = `${candidate.key}\0${candidate.party}`;
-        if (settled.has(mark)) continue;
-        settled.add(mark);
-        if (!decided.has(candidate.row.id)) decided.set(candidate.row.id, { row: candidate.row, entries: [] });
-        decided.get(candidate.row.id).entries.push(candidate);
-      }
-      for (const { row, entries } of decided.values()) {
-        const local = byProposal(entries);
-        const olderGraphs = [readGraph(row.a), readGraph(row.b)];
-        const hashed = olderGraphs.every(graph => hashesOf(graph).size > 0);
-        const before = linksBetween(olderGraphs);
-        // What other machines last said, per origin, counted as the room view counts it (R3):
-        // not at all while this machine's own party is unknown, and never for its own party.
-        const self = selfParty(database, row.id, olderGraphs);
-        const pulled = byProposal(self === null ? [] : statement(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
-          WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
-            WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party)`).all(row.id)
-          .filter(entry => entry.party !== self));
-        for (const [key, link] of wanted) {
-          const old = before.get(key);
-          if (!old) continue;
-          for (const party of [x.party, y.party]) {
-            const choice = [...local.get(old.id)?.get(party) ?? []][0];
-            if (choice === undefined) continue;
-            // That party's last word was on content without hashes: it cannot be compared, so
-            // nothing is carried and nothing is claimed about it.
-            if (!hashed) continue;
-            const changed = ['from', 'to'].filter(end => old[end] !== link[end]);
-            const disputed = [...pulled.get(old.id)?.get(party) ?? []].some(other => other !== choice);
-            const reason = disputed ? 'disputed' : changed.length === 2 ? 'both' : changed[0] ?? null;
-            if (reason === null) statement('INSERT INTO room_choices (room_id, proposal_id, party, choice) VALUES (?, ?, ?, ?)').run(roomId, link.id, party, choice);
-            statement('INSERT INTO room_carries (room_id, proposal_id, party, outcome, choice, from_room, reason) VALUES (?, ?, ?, ?, ?, ?, ?)')
-              .run(roomId, link.id, party, reason === null ? 'carried' : 'reset', choice, row.id, reason);
-          }
+      const lastMade = statement(`SELECT l.room_id AS roomId, l.choice FROM room_links k
+        JOIN room_choice_log l ON l.room_id = k.room_id AND l.proposal_id = k.proposal_id
+        WHERE k.link_key = ? AND k.room_id <> ? AND l.party = ? ORDER BY l.seq DESC LIMIT 1`);
+      const rooms = new Map();
+      const parties = [...new Set(graphs.map(graph => graph.packet.party))];
+      for (const [key, link] of linksBetween(graphs)) {
+        for (const party of parties) {
+          // The log's last entry for a room, proposal and party is that room's current choice.
+          const last = lastMade.get(key, roomId, party);
+          if (!last) continue;
+          if (!rooms.has(last.roomId)) rooms.set(last.roomId, earlierRoom(last.roomId));
+          const earlier = rooms.get(last.roomId);
+          // That party's last word was on content without hashes: it cannot be compared, so
+          // nothing is carried and nothing is claimed about it.
+          if (!earlier.hashed) continue;
+          const old = earlier.links.get(key);
+          const changed = ['from', 'to'].filter(end => old[end] !== link[end]);
+          const disputed = [...earlier.pulled.get(old.id)?.get(party) ?? []].some(other => other !== last.choice);
+          const reason = disputed ? 'disputed' : changed.length === 2 ? 'both' : changed[0] ?? null;
+          if (reason === null) statement('INSERT INTO room_choices (room_id, proposal_id, party, choice) VALUES (?, ?, ?, ?)').run(roomId, link.id, party, last.choice);
+          statement('INSERT INTO room_carries (room_id, proposal_id, party, outcome, choice, from_room, reason) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(roomId, link.id, party, reason === null ? 'carried' : 'reset', last.choice, last.roomId, reason);
         }
       }
     },

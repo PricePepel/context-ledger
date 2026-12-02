@@ -205,7 +205,7 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         if (Number(insertRoom.run(id, first, second).changes) > 0) carry.carryInto(id, graphIds.map(readGraph));
         database.exec('COMMIT');
       } catch (error) {
-        database.exec('ROLLBACK');
+        try { database.exec('ROLLBACK'); } catch { /* SQLite already rolled back: keep the first error */ }
         throw error;
       }
       return view(id);
@@ -230,7 +230,7 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
         carry.clear(id, proposalId, party);
         database.exec('COMMIT');
       } catch (error) {
-        database.exec('ROLLBACK');
+        try { database.exec('ROLLBACK'); } catch { /* SQLite already rolled back: keep the first error */ }
         throw error;
       }
       return view(id);

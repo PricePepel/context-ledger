@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { schemaVersion } from '../../src/migrate.mjs';
-import { maxEarlierRooms } from '../../src/room-carry.mjs';
 import { openStore } from '../../src/store.mjs';
 import { claude, count, restore, uuid } from '../helpers/room-sync.mjs';
 import { cite, anaNodes, benNodes, benLinks, relabel, extra, of, solo, chooseAll, pulledRow } from '../helpers/room-carry.mjs';
@@ -122,21 +121,6 @@ test('A6: a later reject in an older room wins over an earlier confirm carried i
   assert.equal(of(third, 'matches').state, 'rejected');
   assert.equal(of(third, 'matches').carry.ana.fromRoomId, room.id);
   assert.deepEqual(third.agreedProposalIds, []);
-});
-
-test('A6: an older pair opened late takes the choices made last, whatever room they are in', t => {
-  const fixture = solo(t);
-  const { store, ana, ben, decide, room, ga, gb } = fixture;
-  decide(room.id, 'matches', 'ana', 'confirm');
-  const ga2 = ana([...anaNodes, extra(1)]);
-  const gb2 = ben(benNodes, ga2.id);
-  const second = store.openRoom({ graphIds: [ga2.id, gb2.id] });
-  decide(second.id, 'matches', 'ana', 'reject');
-  // A third pair of snapshots of the same sessions, opened after both: the reject is the last word.
-  const ga3 = ana([...anaNodes, extra(2)]);
-  const third = store.openRoom({ graphIds: [ga3.id, ben(benNodes, ga3.id).id] });
-  assert.equal(of(third, 'matches').choices.ana, 'reject');
-  void ga; void gb;
 });
 
 test('A6: an earlier room of the same parties in another session, or a renamed node, carries nothing', t => {
@@ -275,49 +259,57 @@ test('A6: with the own party of this machine unknown, pulled rows are not counte
   }
 });
 
-test('A6: the 32 most recently opened earlier rooms are read, and no more', t => {
-  assert.equal(maxEarlierRooms, 32);
+test('A6: a later word survives any number of rooms opened in between', t => {
+  // Review round 3 (high): with a window of 32 recent rooms, rooms with no links pushed the
+  // room that holds the later reject out of reach, and a stale carried confirm agreed it.
   const fixture = solo(t);
-  const { store, ana, ben, decide, room } = fixture;
+  const { store, ana, ben, decide, room, gb } = fixture;
   decide(room.id, 'matches', 'ana', 'confirm');
-  // Rooms with no choice between the first room and the next: 31 of them leave the first
-  // room as the 32nd earlier one, which is still read (Codex round 1: both sides of the bound).
-  let ga;
-  for (let n = 1; n <= 31; n += 1) {
+  decide(room.id, 'matches', 'ben', 'confirm');
+  const ga2 = ana([...anaNodes, extra(1)]);
+  const second = store.openRoom({ graphIds: [ga2.id, ben(benNodes, ga2.id).id] });
+  assert.equal(of(second, 'matches').state, 'agreed');
+  decide(room.id, 'matches', 'ana', 'reject');
+  // Forty rooms with no links (Ben's graph still names Ana's first snapshot), as G11's
+  // newer-graph button or an agent's room_open makes them.
+  let ga = ga2;
+  for (let n = 2; n <= 41; n += 1) {
     ga = ana([...anaNodes, extra(n)]);
-    store.openRoom({ graphIds: [ga.id, fixture.gb.id] });
+    assert.deepEqual(store.openRoom({ graphIds: [ga.id, gb.id] }).proposals, []);
   }
-  const near = store.openRoom({ graphIds: [ga.id, ben(benNodes, ga.id).id] });
-  assert.equal(of(near, 'matches').choices.ana, 'confirm', 'the 32nd earlier room is read');
-  assert.equal(of(near, 'matches').carry.ana.fromRoomId, room.id);
-  // That room now holds the choice. Thirty-two empty rooms after it put it out of reach.
-  for (let n = 32; n <= 63; n += 1) {
-    ga = ana([...anaNodes, extra(n)]);
-    store.openRoom({ graphIds: [ga.id, fixture.gb.id] });
-  }
-  const far = store.openRoom({ graphIds: [ga.id, ben(benNodes, ga.id).id] });
-  assert.equal(of(far, 'matches').choices.ana, null, 'the 33rd earlier room is beyond the bound');
-  assert.equal(far.carry, undefined);
+  const next = store.openRoom({ graphIds: [ga.id, ben(benNodes, ga.id).id] });
+  assert.deepEqual(of(next, 'matches').choices, { ana: 'reject', ben: 'confirm' });
+  assert.equal(of(next, 'matches').carry.ana.fromRoomId, room.id);
+  assert.deepEqual(next.agreedProposalIds, []);
 });
-
-test('A6: schema version 10 adds the marks table to a version 9 file and keeps its choices', t => {
+test('A6: schema version 10 upgrades a version 9 file: its rooms get link keys and their choices carry', t => {
   assert.ok(schemaVersion >= 10, 'the carry step is version 10');
   const fixture = solo(t);
   chooseAll(fixture);
-  const { path, room } = fixture;
+  const { path, room, ga, gb } = fixture;
   fixture.store.close();
   const raw = new DatabaseSync(path);
-  raw.exec('DROP TABLE room_carries; PRAGMA user_version = 9;');
+  // Back to version 9: every version 10 object gone (review round 3: the index too).
+  raw.exec('DROP TABLE room_carries; DROP TABLE room_links; DROP INDEX room_choice_log_latest; PRAGMA user_version = 9;');
   raw.close();
   const store = openStore(path);
   try {
     assert.equal(of(store.getRoom(room.id), 'matches').state, 'agreed');
     assert.equal(store.getRoom(room.id).carry, undefined);
+    // The room made before the upgrade is found by its link keys.
+    const packet = store.getGraph(ga.id).packet;
+    const ga2 = store.publishGraph({ ...packet, nodes: [...packet.nodes, extra(1)] });
+    const gb2 = store.publishGraph({ ...store.getGraph(gb.id).packet, links: benLinks(ga2.id) });
+    const next = store.openRoom({ graphIds: [ga2.id, gb2.id] });
+    assert.deepEqual(next.carry, { carried: 4, reset: 0 });
+    assert.equal(of(next, 'conflicts').state, 'rejected');
   } finally {
     store.close();
   }
   const check = new DatabaseSync(path, { readOnly: true });
   assert.equal(check.prepare('PRAGMA user_version').get().user_version, schemaVersion);
-  assert.equal(check.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'room_carries'").get().n, 1);
+  const objects = check.prepare("SELECT type, name FROM sqlite_schema WHERE name IN ('room_carries', 'room_links', 'room_links_key', 'room_choice_log_latest') ORDER BY name").all()
+    .map(row => `${row.type} ${row.name}`);
+  assert.deepEqual(objects.sort(), ['index room_choice_log_latest', 'index room_links_key', 'table room_carries', 'table room_links']);
   check.close();
 });
