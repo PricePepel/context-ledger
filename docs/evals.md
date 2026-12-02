@@ -7779,6 +7779,26 @@ With 3 contexts this is a direction, not a measurement, and the report says so.
 
 Clarifications: none.
 
+### X1 v3 results (run 2026-12-01 to 2026-12-02)
+
+**`broad` passes the rule on all 3 contexts.** It answers 2 of the 3 held-out questions in every context, where `named` answers none, and it keeps the whole checklist. With 3 contexts this is a direction, not a measurement.
+
+| Context | `named` checklist | `broad` checklist | `named` held-out | `broad` held-out | `named` records | `broad` records |
+| --- | --- | --- | --- | --- | --- | --- |
+| 61000 | 1.00 | 1.00 | 0 of 3 | 2 of 3 | about 180 | 301 |
+| 61001 | 0.93 | 1.00 | 0 of 3 | 2 of 3 | 183 | 296 |
+| 61002 | 0.93 | 1.00 | 0 of 3 | 2 of 3 | 184 | 251 |
+| Mean | 0.96 | 1.00 | 0.00 | 0.67 | 180 | 283 |
+
+- **Latency and memory peak (h1, h2):** `broad` keeps them as current values with their history, and Astra answers both in every context. `named` drops them.
+- **Runbook author (h3):** missed by both arms in every context. The `broad` memory lists the runbook drafts but not which was reviewed most recently, so the reader can't pick the latest one. Each chatter line is its own observation with no order kept in the memory.
+- **Checklist:** `named` missed the open release blockers (`open-items`) in 61001 and 61002, and `broad` missed nothing. Its larger memory cost no named facts.
+- **Size and cost:** `broad` memories are about 1.6 times larger (8.7k tokens against 4.4k) and cost $1.85 per writer call against $1.27. A read costs about $0.10 against $0.05.
+
+**Spend.** $6.08 at list price: 3 Fable writer calls for the `broad` memories ($5.55) and 6 Astra reads. The `named` memories were reused from v2. Four extra reads ended as infrastructure rows and were rerun: three hit the Codex usage limit, and one hit a 429 rate limit. None of them was graded.
+
+**Next.** Ask the writer to keep the order of repeated observations (a date or line for each, or "most recent" marked), then re-test h3. Repeat on more contexts before changing `WRITER_SYSTEM`.
+
 ## L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
 
 L2 measured eight models and found a trained mapper for one ordered pair of 56 (Phi-3.5-mini to Qwen2.5-1.5B, M2b-S). L4 showed that a closed-form alignment does not replace the mapper (0 of 28 checks). So the other pairs need a trained mapper each. This card trains them where the laptop GPU allows and measures each one the way M2b-S was measured. Some pairs are expected to fail: a published audit (arXiv 2603.18908) reports that transfer quality follows tokenizer overlap and that receivers under 2B tend to fail. A failed pair is a result and is reported as one.
