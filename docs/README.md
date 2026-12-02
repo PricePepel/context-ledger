@@ -68,7 +68,6 @@ Since card H17 each card has three files: its board row in `cards/<ID>.md`, its 
 - [Many agents on one small GPU](latent-gpu-plan.md).
 - [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
 - [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
-- [Graph sync and shared memory (X1 analysis)](x1-sync-memory-analysis.md), with its [research notes](x1-sync-memory-analysis/research.md) and [graph format research](x1-sync-memory-analysis/research-graph-format.md).
 - Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
 
 ### Brand and video
