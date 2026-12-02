@@ -1,0 +1,293 @@
+{
+ "known_same_pairs": 22,
+ "arms": [
+  {
+   "arm": "hybrid",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 21,
+    "only_sender": 12,
+    "known_kept": 21,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 21,
+    "only_sender": 37,
+    "known_kept": 21,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "hybrid",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 21,
+    "only_sender": 64,
+    "known_kept": 21,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 21,
+    "only_sender": 89,
+    "known_kept": 21,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+strip_the",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 21,
+    "only_sender": 12,
+    "known_kept": 21,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 21,
+    "only_sender": 37,
+    "known_kept": 21,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+strip_the",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 21,
+    "only_sender": 64,
+    "known_kept": 21,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 21,
+    "only_sender": 89,
+    "known_kept": 21,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+value_tiebreak",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 21,
+    "only_sender": 12,
+    "known_kept": 21,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 21,
+    "only_sender": 37,
+    "known_kept": 21,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+value_tiebreak",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 21,
+    "only_sender": 64,
+    "known_kept": 21,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 21,
+    "only_sender": 89,
+    "known_kept": 21,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+value_gate",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 19,
+    "only_sender": 14,
+    "known_kept": 19,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 19,
+    "only_sender": 39,
+    "known_kept": 19,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+value_gate",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 19,
+    "only_sender": 66,
+    "known_kept": 19,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 19,
+    "only_sender": 91,
+    "known_kept": 19,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+set_rule",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 17,
+    "only_sender": 16,
+    "known_kept": 17,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 17,
+    "only_sender": 41,
+    "known_kept": 17,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+set_rule",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 17,
+    "only_sender": 68,
+    "known_kept": 17,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 17,
+    "only_sender": 93,
+    "known_kept": 17,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+status_flex",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 22,
+    "only_sender": 11,
+    "known_kept": 22,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 22,
+    "only_sender": 36,
+    "known_kept": 22,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "+status_flex",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 22,
+    "only_sender": 63,
+    "known_kept": 22,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 22,
+    "only_sender": 88,
+    "known_kept": 22,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "all_rules",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 16,
+    "only_sender": 17,
+    "known_kept": 16,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 16,
+    "only_sender": 42,
+    "known_kept": 16,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "all_rules",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 16,
+    "only_sender": 69,
+    "known_kept": 16,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 16,
+    "only_sender": 94,
+    "known_kept": 16,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "all_rules+value_link",
+   "tau": 0.7,
+   "fable_to_astra": {
+    "same": 141,
+    "differ": 6,
+    "only_sender": 27,
+    "known_kept": 6,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 141,
+    "differ": 6,
+    "only_sender": 52,
+    "known_kept": 6,
+    "other_differ": []
+   }
+  },
+  {
+   "arm": "all_rules+value_link",
+   "tau": 0.8,
+   "fable_to_astra": {
+    "same": 89,
+    "differ": 6,
+    "only_sender": 79,
+    "known_kept": 6,
+    "other_differ": []
+   },
+   "astra_to_fable": {
+    "same": 89,
+    "differ": 6,
+    "only_sender": 104,
+    "known_kept": 6,
+    "other_differ": []
+   }
+  }
+ ]
+}

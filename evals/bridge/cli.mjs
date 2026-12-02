@@ -3,7 +3,7 @@
 // context is turned off, because an unstripped call loaded 662k tokens of tools and was
 // billed $10.59 at list price. Astra runs through codex exec with user config and rules
 // ignored, in an empty read-only folder. Each CLI's fixed overhead is measured with
-// empty calls and subtracted (docs/evals.md, "X1: metrics"). Nothing runs on import.
+// empty calls and subtracted (docs/evals/X1.md, "X1: metrics"). Nothing runs on import.
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

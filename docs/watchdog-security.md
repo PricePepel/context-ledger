@@ -208,7 +208,7 @@ We cannot say:
 - A stored working memory would be a stored transcript. It needs the same access and retention rules, and encryption.
 - A thought record is never part of an API response, because a client could keep it. It can be read only through a local debug switch that the machine's operator turns on, only for a flagged run, never when the memory is labelled sensitive, and it is never logged. It is labelled as the tokens fed in, not the meaning.
 
-## Evals (to write into `docs/evals.md` when a card is claimed)
+## Evals (to write into the card's `docs/evals/<ID>.md` when it is claimed)
 
 Pinned setting unless stated: the M2c pipeline as measured in cycle 9, Qwen2.5-3B-Instruct, no adapter, soft thoughts, m = 40, GSM8K test, seed 0. The unit is one question's squad. Any threshold is set on one block of 200 and scored on a disjoint block.
 
@@ -273,7 +273,7 @@ W1 implementation choices (2026-11-22), each the simplest that meets the design:
 
 ## Measured on W1 (2026-11-22)
 
-On Qwen2.5-3B-Instruct with soft thoughts, m = 40, GSM8K test (the numbers are in [the eval log](evals.md), "W1 results"):
+On Qwen2.5-3B-Instruct with soft thoughts, m = 40, GSM8K test (the numbers are in [W1's eval log](evals/W1.md), "W1 results"):
 
 - **Replay is an exact check.** Clean replays matched on 100% of 200 scored questions on answer, every top token and the memory at every hand-off, and the memories were bitwise equal, so the replay tolerance is 0.0. The tables above stand as written.
 - **The statistical scores stay measured, not trusted.** Their false-alarm rate out of sample was 2.5% (the supervisor's rule), so about 1 run in 40 falls back to the solver alone; they catch changes to the thoughts or the memory's values on every question and structural faults only at that false-alarm rate. They are no signal of a wrong answer (AUROC 0.38 and 0.62).

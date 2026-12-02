@@ -56,7 +56,7 @@ Grader A checks for keywords, like `gradeHandoff` in `demo/fixtures.mjs`. It can
 
 Grader B extracts every value of the fact's type from the field (ports, weekdays, people, amounts, regions, times, intervals, identifiers) and checks them against an explicit current value, explicit superseded values and values that were only mentioned. Any other asserted value fails the field.
 
-`evals/handoff/labelled.json` holds 82 synthetic answers to single fields, each labelled by hand: right, paraphrase, superseded, superseded but marked as old, negated, hedged, missing, and right plus an added false detail. Run `node evals/handoff/agreement.mjs` for each grader's agreement with the labels and with each other, and for every disagreement. The current numbers are in `docs/evals.md` under G10.
+`evals/handoff/labelled.json` holds 82 synthetic answers to single fields, each labelled by hand: right, paraphrase, superseded, superseded but marked as old, negated, hedged, missing, and right plus an added false detail. Run `node evals/handoff/agreement.mjs` for each grader's agreement with the labels and with each other, and for every disagreement. The current numbers are in `docs/evals/history.md`, section "Housekeeping H1–H5 and G10" (moved there by H17).
 
 Known limit: grader B does not look at claims of another type. "Thursday at 09:00" for the launch day adds a time the transcript never gives, and B still passes it.
 
