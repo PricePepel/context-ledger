@@ -12,13 +12,13 @@ Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at 
 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
 - 2026-12-02 [H20d](handoff/H20d.md): Current checkpoint — H20d (2026-12-02)
+- 2026-12-02 [X1](handoff/X1.md): Current checkpoint — X1 analysis of sync, the memory audit and the memory format (2026-12-02)
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
 - 2026-12-01 [H17](handoff/H17.md): Current checkpoint — H17 one file per card (2026-12-01)
 - 2026-12-01 [H19](handoff/H19.md): Current checkpoint — H19 tests in folders (2026-12-01)
 - 2026-12-01 [H21](handoff/H21.md): Current checkpoint — H21 re-exports removed (2026-12-01)
 - 2026-12-01 [R3](handoff/R3.md): Current checkpoint: R3 room sync between two machines (2026-12-01)
-- 2026-12-01 [X1](handoff/X1.md): Current checkpoint — X1 Fable and Astra hand-off pilot (2026-12-01)
 - 2026-11-30 [C17](handoff/C17.md): Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
 - 2026-11-30 [H18](handoff/H18.md): Current checkpoint — H18 structure guards (2026-11-30)
 - 2026-11-30 [H20](handoff/H20.md): Current checkpoint — H20 first wave and H24 (2026-11-30)
