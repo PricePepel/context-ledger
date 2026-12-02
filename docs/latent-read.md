@@ -195,4 +195,4 @@ A fallback can hold up to 512 KiB of numbered text, which is more than one MCP r
 
 ## Gate (from the roadmap)
 
-On the synthetic codebase Q&A set in `evals/latent/`, `latent_read` should match the closed model's accuracy when that model reads everything, using a small fraction of its tokens. Recorded result: it does not match. The Qwen2.5-7B pool scores 14/16 to Claude Sonnet's 16/16, with a slice of 5–9% of the prefix tokens. See `docs/evals.md`, cycle 6 ("Gate verdict").
+On the synthetic codebase Q&A set in `evals/latent/`, `latent_read` should match the closed model's accuracy when that model reads everything, using a small fraction of its tokens. Recorded result: it does not match. The Qwen2.5-7B pool scores 14/16 to Claude Sonnet's 16/16, with a slice of 5–9% of the prefix tokens. See `docs/evals/history.md`, cycle 6 ("Gate verdict").

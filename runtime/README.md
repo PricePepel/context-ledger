@@ -90,7 +90,7 @@ The tests run against a fake vLLM (`tests/helpers.py`) that answers per role, re
 
 ## Not verified yet
 
-- These checks need the live model (`docs/evals.md`, cycle 5): warm-cache numbers against real vLLM (`cachedTokens` of at least 90% of the prefix after the reader), answer quality, and whether a 64-token budget is enough for a structured slice. A small budget can cut the synthesizer off, which returns 502.
+- These checks need the live model (`docs/evals/history.md`, cycle 5): warm-cache numbers against real vLLM (`cachedTokens` of at least 90% of the prefix after the reader), answer quality, and whether a 64-token budget is enough for a structured slice. A small budget can cut the synthesizer off, which returns 502.
 - The guard against a symlink swapped in between the check and the read assumes a single local user.
 
 ## Cross-model comparison harness (L2)

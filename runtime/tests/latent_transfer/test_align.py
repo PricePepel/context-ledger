@@ -4,7 +4,7 @@ The span arithmetic and the calibration reference need only the standard library
 batch and tensor checks skip without torch; the real-tokenizer check skips unless
 transformers and locally cached tokenizers are present.
 
-Span fixtures are the offsets real tokenizers returned in the audit (docs/evals.md, L3),
+Span fixtures are the offsets real tokenizers returned in the audit (docs/evals/L3.md, L3),
 plus the counterexamples from the two Codex review rounds.
 """
 import json

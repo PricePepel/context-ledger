@@ -1,4 +1,4 @@
-"""T1d: regression tests for the findings of the Codex review, round 9 (docs/evals.md)."""
+"""T1d: regression tests for the findings of the Codex review, round 9 (docs/evals/T1d.md)."""
 import os
 import sys
 import types

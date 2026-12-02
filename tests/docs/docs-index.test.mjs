@@ -110,6 +110,7 @@ test('card H17 round 1: exact states and five cells only, and nothing is written
     'docs/cards/A3.md': '| A3 Three | A | - | a \\| b | Done (merged 2026-12-01) |\n',
     'docs/cards/A4.md': '| A4 Four | A | - | S | Done (merged |\n',
     'docs/cards/A5.md': '| A5 Five | A | - | S | Done (merged 2026-11-30, #127): gate failed |\n',
+    'docs/cards/A6.md': '| A6 Six | A | - | S | In review: PR #160, waiting for Ruslan |\n',
   });
   try {
     const before = readFileSync(join(root, 'docs/delivery-board.md'), 'utf8');
@@ -120,6 +121,8 @@ test('card H17 round 1: exact states and five cells only, and nothing is written
     // H17 round 2: an unclosed note is refused; a closed note with a remark after it is fine.
     assert.ok(problems.some(problem => /A4\.md: the state is not one of/u.test(problem)), problems.join('\n'));
     assert.ok(!problems.some(problem => /A5\.md/u.test(problem)), problems.join('\n'));
+    // H17 round 4: a remark after a colon, without a note, is fine too (X1's row).
+    assert.ok(!problems.some(problem => /A6\.md/u.test(problem)), problems.join('\n'));
     assert.equal(readFileSync(join(root, 'docs/delivery-board.md'), 'utf8'), before, 'nothing written');
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -134,6 +137,8 @@ test('card H17 round 1: line endings are kept, a second marker pair is refused, 
   assert.equal(withPart(`x <!-- BEGIN GENERATED: board -->\n${marker('board')}`, 'board', 'y'), null, 'a marker inside a line counts as a mention');
   // H17 round 2: BEGIN and END on one line, plus a real END later, is refused.
   assert.equal(withPart('<!-- BEGIN GENERATED: board --> <!-- END GENERATED: board -->\nx\n<!-- END GENERATED: board -->\n', 'board', 'y'), null);
+  // H17 round 4: a BEGIN for another part ("board-backup") does not pair with END board.
+  assert.equal(withPart('<!-- BEGIN GENERATED: board-backup -->\nx\n<!-- END GENERATED: board -->\n', 'board', 'y'), null);
   // H17 round 3: prose that names the part is not a marker.
   assert.equal(withPart(`${marker('board')}See GENERATED: board.\n`, 'board', 'y'), `<!-- BEGIN GENERATED: board (node scripts/docs-index.mjs; do not edit by hand) -->\ny\n<!-- END GENERATED: board -->\nSee GENERATED: board.\n`);
   const root = tree({

@@ -137,7 +137,7 @@ def _discard(anchor, folder, before, staging, staged):
     Windows, a folder that is no longer the checked one is left untouched. On POSIX the staging
     file is still open when this runs, so its inode cannot be reused by a replacement; Windows
     file IDs carry a sequence number that changes on reuse. Left open: an entry swapped in
-    between this check and the unlink (see the threat model in docs/evals.md)."""
+    between this check and the unlink (see the threat model in docs/evals/T1d.md)."""
     name, where = _at(anchor, folder, staging)
     if not staged.st_ino:
         return   # this file system gives no file identity: nothing can be removed safely

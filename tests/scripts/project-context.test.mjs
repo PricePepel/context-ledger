@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { briefing, buildProjectGraph, parseBoard, parseSections, run } from '../../scripts/project-context.mjs';
+import { sectionHeadings } from '../../scripts/check-structure.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(root, 'scripts', 'project-context.mjs');
@@ -291,8 +292,7 @@ test('on this repository: every board row and handoff heading is found, and a br
     .filter(line => line.startsWith('|') && !/^\|\s*(?:Card\s*\||:?-+)/u.test(line));
   // Card H17: the handoff is docs/handoff.md plus one file per card in docs/handoff/.
   const handoffFiles = ['docs/handoff.md', ...readdirSync(join(root, 'docs', 'handoff')).filter(name => name.endsWith('.md')).map(name => `docs/handoff/${name}`)];
-  let inFence = false;
-  const headings = handoffFiles.flatMap(path => read(path).split(/\r?\n/u).map((line, index) => (inFence = line.startsWith(fence) ? !inFence : inFence, !inFence && line.startsWith('## ') ? `${path}:${index + 1}` : '')).filter(Boolean));
+  const headings = handoffFiles.flatMap(path => sectionHeadings(read(path)).map(found => `${path}:${read(path).slice(0, found.index).split('\n').length}`)); // H17 round 4: fence state per file
   const built = JSON.parse(execFileSync(process.execPath, [script, '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
   const cards = built.nodes.filter(node => node.kind === 'card');
   assert.equal(cards.length, rows.length);

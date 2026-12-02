@@ -35,13 +35,13 @@ const naturalKey = id => id.toLowerCase().split(/(\d+)/u).map(part => (/^\d+$/u.
 // A row's cells, split on pipes that no backslash escapes.
 const cellsOf = row => row.split(/(?<!\\)\|/u).slice(1, -1).map(cell => cell.trim());
 
-// The state cell is one of the five states, alone or followed by a closed note in brackets,
-// which may itself be followed by ": " and a remark: "Done (merged 2026-12-01, #146)",
+// The state cell is one of the five states, alone, followed by a closed note in brackets,
+// by ": " and a remark, or by both: "Done (merged 2026-12-01, #146)", "In review: PR #160",
 // "Done (merged 2026-11-30, #127): gate failed". "Donezo" and an unclosed "Done (merged"
-// are refused (H17 rounds 1 and 2).
+// are refused (H17 rounds 1, 2 and 4).
 export function stateOf(row) {
   const text = cellsOf(row).at(-1) ?? '';
-  return states.find(state => text === state || new RegExp(`^${state} \\([^()]*\\)(?:: .+)?$`, 'u').test(text));
+  return states.find(state => new RegExp(`^${state}(?: \\([^()]*\\))?(?:: .+)?$`, 'u').test(text));
 }
 
 // Every card file, with the problems that would make the board wrong.
@@ -133,13 +133,15 @@ export function withPart(text, name, body) {
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/(?<=\n)/u);
   // One whole comment per marker line, with no second comment on it (H17 round 2).
-  const isBegin = line => new RegExp(`^<!-- BEGIN GENERATED: ${name}\\b(?:(?!-->)[^\\n])*-->\\r?\\n?$`, 'u').test(line);
+  // The name is followed by a space or the comment's close, so "board-backup" is not "board"
+  // (H17 round 4).
+  const isBegin = line => new RegExp(`^<!-- BEGIN GENERATED: ${name}(?: (?:(?!-->)[^\\n])*)?-->\\r?\\n?$`, 'u').test(line);
   const isEnd = line => new RegExp(`^<!-- END GENERATED: ${name} -->\\r?\\n?$`, 'u').test(line);
   const begins = lines.flatMap((line, index) => (isBegin(line) ? [index] : []));
   const ends = lines.flatMap((line, index) => (isEnd(line) ? [index] : []));
   // Every marker comment counts, two on one line included; prose that names the part does
   // not (H17 round 3).
-  const mentions = (text.match(new RegExp(`<!-- (?:BEGIN|END) GENERATED: ${name}\\b`, 'gu')) ?? []).length;
+  const mentions = (text.match(new RegExp(`<!-- (?:BEGIN|END) GENERATED: ${name}(?=[ -]|$)`, 'gmu')) ?? []).length;
   if (begins.length !== 1 || ends.length !== 1 || mentions !== 2 || ends[0] < begins[0]) return null;
   const generated = body ? `${body.split('\n').join(eol)}${eol}` : '';
   return lines.slice(0, begins[0] + 1).join('') + generated + lines.slice(ends[0]).join('');

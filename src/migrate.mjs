@@ -17,7 +17,7 @@ const now = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 export const defaultProject = 'default';
 
 // Rows for one session's stored JSON messages, keyed by line: the JSON keeps neither raw
-// lines nor record UUIDs, so u: and h: keys cannot be derived from it (docs/evals.md, P1c).
+// lines nor record UUIDs, so u: and h: keys cannot be derived from it (docs/evals/P1c.md, P1c).
 // The sessions_messages trigger uses it for a session that an older build inserts.
 // text_json is the turn's JSON string literal as stored (->, not ->>), because a round trip
 // through SQLite text loses a NUL and everything after it, and lone surrogates.

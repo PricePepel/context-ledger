@@ -46,7 +46,7 @@ class Config:
                  strict_citations=False):
         self.root = root
         # Cycle 9: the constant rule and the quote enum together. Off by default: live it
-        # helped the 14B model and cost the 7B model citations (docs/evals.md, cycle 9).
+        # helped the 14B model and cost the 7B model citations (docs/evals/history.md, cycle 9).
         self.strict_citations = bool(strict_citations)
         # Extra Host header values to accept, e.g. "host.docker.internal:4320" for Open WebUI
         # in Docker. The server still listens on 127.0.0.1 only.
