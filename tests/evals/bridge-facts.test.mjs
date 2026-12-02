@@ -56,6 +56,19 @@ test('X1 facts: each checklist answer is the matching fact, rollbacks and scopes
   }
 });
 
+test('X1 facts: the line types WRITER_SYSTEM does not name are listed too, marked unnamed', () => {
+  const c = makeContext2(61000, 48000);
+  const kinds = new Set(c.facts.filter(f => f.unnamed).map(f => f.attribute));
+  for (const want of ['availability', 'overnight errors', 'migration script dry run', 'memory peak in the load test (MB)',
+    'date', 'p95 latency (ms)', 'cluster test move']) assert.ok(kinds.has(want), want);
+  for (const f of c.facts.filter(x => x.unnamed)) {
+    assert.ok(!f.history.includes(f.value) || f.history.at(-1) !== f.value, `${f.entity} ${f.attribute}: a repeat is not a change`);
+    assert.equal(new Set(f.history.map((h, i) => `${i}:${h}:${f.history[i - 1]}`)).size, f.history.length);
+  }
+  const named = c.facts.filter(f => !f.unnamed);
+  assert.ok(named.length > 100 && named.every(f => !('unnamed' in f)), 'checklist families stay unmarked');
+});
+
 test('X1 facts: a latest value that was rolled back keeps the rolled-back value out of the current one', () => {
   let rollbacks = 0;
   for (let seed = 60000; seed < 60030; seed += 1) {

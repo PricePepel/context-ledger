@@ -15,7 +15,7 @@
 //   - Answers come from the event model that wrote the log (the generator is the solver).
 // Everything is invented. Nothing runs on import.
 import { rng } from './items.mjs';
-import { BUGS, CHATTER, COMPONENTS, CONTACT_ROLES, OPTIONS, REGIONS, SERVICES, SETTINGS, SET_VERBS, cap, finishFacts, org,
+import { BUGS, CHATTER, COMPONENTS, CONTACT_ROLES, OPTIONS, REGIONS, SERVICES, SETTINGS, SET_VERBS, cap, chatterFact, finishFacts, org,
   person, pick, shuffle, ticket, word } from './items2-data.mjs';
 
 export { SERVICES };
@@ -352,10 +352,16 @@ export function makeContext2(seed, tokens) {
       text = `filed ${id}: ${what}`;
       said = [id, 'issue', what, {}];
     } else if (x < 0.08) {
-      text = `moved ${pick(r, names)} to the ${cap(word(r, 2))} cluster for a test, then back`;
+      const name = pick(r, names);
+      const where = cap(word(r, 2));
+      text = `moved ${name} to the ${where} cluster for a test, then back`;
+      said = [name, 'cluster test move', `${where}, then back`, { unnamed: true, fold: true, status: 'closed' }];
     } else {
-      text = pick(r, CHATTER).replace('{svc}', pick(r, names)).replace('{person}', pick(r, people))
-        .replace('{org}', pick(r, orgs)).replace('{n}', String(10 + Math.floor(r() * 900)));
+      // Same draws in the same order as before: template, service, person, organisation, number.
+      const tpl = pick(r, CHATTER);
+      const v = { svc: pick(r, names), person: pick(r, people), org: pick(r, orgs), n: String(10 + Math.floor(r() * 900)) };
+      text = tpl.replace('{svc}', v.svc).replace('{person}', v.person).replace('{org}', v.org).replace('{n}', v.n);
+      said = chatterFact(tpl, v);
     }
     const item = { t: r() * 0.98, agent: pick(r, ['planner', 'builder', 'reviewer', 'ops']), text };
     filler.push(item);

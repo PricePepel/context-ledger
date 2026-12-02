@@ -7649,7 +7649,8 @@ Requested by the X1 deep analysis (PR #155). Reading values out of the log with 
   - It covers every fact family and its decoys, plus the filler lines that state facts (staging values and tickets).
   - Staging values that filler lines set again are merged in log order.
   - A latest value's `history` lists every value in force before it, so a rollback shows as the value undone followed by the restored one.
-- The word lists, tables and `finishFacts` moved to `evals/bridge/items2-data.mjs`, bringing `items2.mjs` from 417 to 389 lines.
+- The line types `WRITER_SYSTEM` does not name are listed too, marked `unnamed: true`, so the analysis can measure the prompt leak: availability ("out tomorrow"), overnight error counts, migration dry runs, memory peaks, moved calls, p95 latencies and temporary cluster test moves. A value repeated unchanged adds a source line, not a history entry.
+- The word lists, tables and `finishFacts` moved to `evals/bridge/items2-data.mjs`, bringing `items2.mjs` from 417 to 395 lines.
 
 **No context changed.** Recording facts draws nothing from the random stream. A fingerprint of 140 contexts (log text and questions for the 10 development seeds and 60 test seeds, at 12k and 48k tokens) is the same before and after, so saved rows and memories still match their contexts.
 
