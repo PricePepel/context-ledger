@@ -9014,7 +9014,7 @@ A room's ID is a hash of its two graph snapshots (`src/rooms.mjs`). When a party
 
 ### Acceptance for the code
 
-- `node scripts/check.mjs`, `npm run -s test:graph`, `node scripts/run-tests.mjs all` and `npx playwright test` pass, with the cases above in `tests/store/room-carry.test.mjs` and `tests/e2e/room-carry.spec.mjs`.
+- `node scripts/check.mjs`, `npm run -s test:graph`, `node scripts/run-tests.mjs all` and `npx playwright test` pass, with the cases above in `tests/store/room-carry.test.mjs`, `tests/store/room-carry-sync.test.mjs` (fixtures in `tests/helpers/room-carry.mjs`) and `tests/e2e/room-carry.spec.mjs`.
 - New logic in `src/room-carry.mjs`; no file in `scripts/file-size-baseline.json` grows; no new dependency; the room update format stays version 1.
 - A Codex review, and Ruslan's own review before merge (data that syncs between machines).
 
@@ -9047,3 +9047,5 @@ Codex was out of usage when round 2 was due (it resets at 8:29 PM), so, as in R3
 - (low) The changed line of `public/app.js` doubled in length, which keeps H18's line budget in letter only. Not changed here: a helper adds lines to a file that may not grow, and a new module needs a script tag in `public/index.html`, which E1 is editing. Backlog card A6b.
 - (nit) The share how-to said the other party shows undecided until both push and pull; a choice this machine's browser recorded for the other party is carried too. Corrected. (nit) The exchange how-to left out the dispute rule and which choice decides. Added.
 - FYI, unchanged: an agent can open 32 empty rooms to push a choice out of reach (it only blocks a carry); `nodeSha256` covers citation keys, not the cited text; R3's trust limits. Optional, not taken: a guard against calling `openRoom` inside another transaction (no caller does).
+
+After round 2 the carry tests passed the 400-line budget of `scripts/check.mjs` (card H18), so the two-machine cases moved to `tests/store/room-carry-sync.test.mjs` and the fixtures to `tests/helpers/room-carry.mjs`, unchanged; a test named above as in `room-carry.test.mjs` may now be in the sync file.
