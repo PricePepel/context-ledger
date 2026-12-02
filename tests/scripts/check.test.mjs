@@ -564,8 +564,8 @@ test('card H10 review 8: a shifted limit is not a lone 1', () => {
   assert.deepEqual(checkFile('src/a.mjs', utf8('if (label.length < 1) refuse();')), []);
 });
 
-// Card H16: a repeated level-2 heading in docs/evals.md is a finding, except the repeats
-// that were already there, which are listed with their count in the baseline file.
+// Card H16: a repeated level-2 heading in an evals file is a finding. The baseline of old
+// repeats H16 kept was removed by H17 along with the repeats themselves.
 test('card H16: a new repeated section heading in docs/evals.md is a finding', async () => {
   const { repeatedHeadings } = await import('../../scripts/check.mjs');
   const none = new Map();
@@ -575,8 +575,12 @@ test('card H16: a new repeated section heading in docs/evals.md is a finding', a
   const findings = checkFile('docs/evals.md', utf8(text));
   assert.deepEqual(rules(findings), ['repeated-heading']);
   assert.equal(findings[0].line, 5);
-  assert.deepEqual(rules(checkFile('docs/handoff.md', utf8(text))), [], 'only docs/evals.md');
+  assert.deepEqual(rules(checkFile('docs/handoff.md', utf8(text))), [], 'only evals files');
   assert.deepEqual(rules(checkFile('docs/evals.md', utf8(text.replace(/\n/gu, '\r\n')))), ['repeated-heading'], 'CRLF');
+  // Card H17: each card's evals file is checked the same way, and nothing else under docs/.
+  assert.deepEqual(rules(checkFile('docs/evals/H17.md', utf8(text))), ['repeated-heading']);
+  assert.deepEqual(rules(checkFile('docs/evals/sub/H17.md', utf8(text))), [], 'one level only');
+  assert.deepEqual(rules(checkFile('docs/handoff/H17.md', utf8(text))), []);
 });
 
 test('card H16: baseline repeats pass, one more copy fails, and fenced or deeper headings are ignored', async () => {
@@ -633,24 +637,4 @@ test('card H16 round 5: a fence opened on a list item hides its example, and the
   const ten = '## A\n10. ```\n    x\n    ```\n## A\n';
   assert.deepEqual(repeatedHeadings(ten, new Map()).map(repeat => repeat.index), [ten.lastIndexOf('## A')]);
   assert.deepEqual(repeatedHeadings('## A\n```\n    ```\n## A\n```\n', new Map()), [], 'outside a list, a closer indented four spaces is text');
-});
-
-test('card H16: the committed docs/evals.md has no repeats beyond the baseline', async () => {
-  const { readFileSync } = await import('node:fs');
-  const { repeatedHeadings, sectionHeadings } = await import('../../scripts/check.mjs');
-  assert.deepEqual(repeatedHeadings(readFileSync(join(repo, 'docs', 'evals.md'), 'utf8')), []);
-  const baseline = JSON.parse(readFileSync(join(repo, 'scripts', 'evals-duplicate-headings.json'), 'utf8'));
-  // The baseline may only shrink: every entry is one of the 26 repeats on main when H16
-  // landed (pinned by hash), its count is 2 at most, and the file really holds that many,
-  // so an entry cannot be added, raised or kept after its repeat is gone (H16 round 1).
-  const { createHash } = await import('node:crypto');
-  const pinned = new Set(['04a4fc7e28d6522c', '058ac9d2d8925d79', '0a4ec29d21227f78', '0b3ed36b0b7b3d11', '1478a3818911f692', '1b06518932826a25', '1b18eaa51ab5b658', '1d69f3d6a3256684', '1dee2e6d2637e22b', '3f596ae46e80ddf3', '537362d40a986ac9', '5a23cbc7bd3e21dd', '60369012a46eb2d2', '616978ac45349ca2', '6a64639796f5d87e', '708c4506b87442f8', '8c1c63ad707a7c2b', '90f4a53a9f00c862', 'bb548a9e01450dfc', 'bd4de1cb4af20abf', 'c5450b1ed6e8182f', 'cff7075f3e8a51fa', 'd11cd93b8eb1be25', 'd498f2442673e725', 'd7da0661a2b1fa27', 'db42b1c5961ebe80']);
-  const text = readFileSync(join(repo, 'docs', 'evals.md'), 'utf8');
-  for (const [heading, count] of Object.entries(baseline.headings)) {
-    assert.ok(pinned.has(createHash('sha256').update(heading).digest('hex').slice(0, 16)), `not in the H16 baseline: ${heading}`);
-    assert.ok(Number.isInteger(count) && count >= 2 && count <= 2, `count for ${heading}`);
-    // Counted with the check's own scan, so a fenced copy is not a real one (H16 round 2).
-    const copies = sectionHeadings(text).filter(found => found.heading === heading).length;
-    assert.equal(copies, count, `${heading} is listed with ${count} copies but the file has ${copies}`);
-  }
 });

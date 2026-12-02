@@ -1,0 +1,1 @@
+| P5e Launch docs | Claude Code (for Ruslan) | PR #63, `claude/p5e-launch-docs` | README: install with `npx` or globally, first run, connecting agents, data location, upgrading and removing, and what is not in this release | Done (merged 2026-11-21) |

@@ -1,4 +1,4 @@
-// X1: regression tests for the Codex review of the bridge harness (docs/evals.md, "X1: review").
+// X1: regression tests for the Codex review of the bridge harness (docs/evals/X1.md, "X1: review").
 // Synthetic data and fake CLIs only; no test calls a model. Each test goes through the entry point
 // the finding named: call(), runArm2/pilot2, pilot, the graders and the CLI path checks.
 import assert from 'node:assert/strict';

@@ -11,7 +11,7 @@ import { defaultProject, schemaVersion } from '../../src/migrate.mjs';
 import { InputError, openStore } from '../../src/store.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
-// Card P1b: projects as schema version 2 (docs/evals.md, "P1b — Projects"). Synthetic data.
+// Card P1b: projects as schema version 2 (docs/evals/P1b.md, "P1b — Projects"). Synthetic data.
 
 // The DDL of 19f6522, the last build without schema versions (as in tests/store/migrate.test.mjs).
 const versionZeroDdl = `

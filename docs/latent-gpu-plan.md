@@ -66,7 +66,7 @@ Qwen2.5-7B is unusually cheap per token for its size; newer Qwen3 4B–8B models
 
 ## What to turn on (measured, card L1)
 
-Measured on one RTX 4090 Laptop (16 GB), vLLM 0.33.0, Qwen2.5-7B-AWQ at `--gpu-memory-utilization 0.85`, one synthetic task; every number is in [docs/evals.md](evals.md), section "L1".
+Measured on one RTX 4090 Laptop (16 GB), vLLM 0.33.0, Qwen2.5-7B-AWQ at `--gpu-memory-utilization 0.85`, one synthetic task; every number is in [docs/evals/L1.md](evals/L1.md), section "L1".
 
 - **Prefix caching: on (it already is).** 100 agents with about 4K tokens each (3K shared) all fit with peak KV use at 82% of a 137,136-token pool, in 42.6 s; a 23.5K-token shared prefix served 100 agents in 29.9 s at a 98.7% hit rate.
 - **Native KV offload (`--kv-offloading-backend native`): leave off.** It exists in 0.33 but cost 10% of the KV pool, took about 4.5 minutes from process start to ready (the other starts took 45 to 125 s), and made 100 agents 2.1× slower (90.8 s against 42.6 s); the same prompts a second time gained nothing (hit rate 54.1% against 53.5%). The buffer is capped by `/dev/shm` (7.8 GiB free here).
