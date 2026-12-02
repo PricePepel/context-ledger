@@ -94,5 +94,6 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [U11](evals/U11.md): U11 — First start: sign-in steps and the live GPU (defined 2026-11-23, before the code)
 - [W1](evals/W1.md): W1 — Latent team watchdogs: integrity and audits (defined 2026-11-22, before the code)
 - [W3](evals/W3.md): W3 — Calibrated abstention: results on record (code parked, 2026-11-26)
+- [X1](evals/X1.md): X1 — Fable to Astra mediator pilot (defined 2026-11-30, before any run)
 - [history](evals/history.md): Evals history
 <!-- END GENERATED: evals -->
