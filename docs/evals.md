@@ -98,6 +98,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [U9](evals/U9.md): U9 — Terminal welcome (defined 2026-11-23, before the code)
 - [U10](evals/U10.md): U10 — An installed copy has the pixel look (defined 2026-11-23, before the code)
 - [U11](evals/U11.md): U11 — First start: sign-in steps and the live GPU (defined 2026-11-23, before the code)
+- [V0](evals/V0.md): V0 — Weights for the harness loop, analysis (defined 2026-12-01, before the document)
 - [W1](evals/W1.md): W1 — Latent team watchdogs: integrity and audits (defined 2026-11-22, before the code)
 - [W3](evals/W3.md): W3 — Calibrated abstention: results on record (code parked, 2026-11-26)
 - [X1](evals/X1.md): X1 — Fable to Astra mediator pilot (defined 2026-11-30, before any run)

@@ -24,6 +24,7 @@ Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at 
 - 2026-12-01 [H19](handoff/H19.md): Current checkpoint — H19 tests in folders (2026-12-01)
 - 2026-12-01 [H21](handoff/H21.md): Current checkpoint — H21 re-exports removed (2026-12-01)
 - 2026-12-01 [R3](handoff/R3.md): Current checkpoint: R3 room sync between two machines (2026-12-01)
+- 2026-12-01 [V0](handoff/V0.md): Current checkpoint: V0 weights for the harness loop (2026-12-01)
 - 2026-11-30 [C17](handoff/C17.md): Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
 - 2026-11-30 [H18](handoff/H18.md): Current checkpoint — H18 structure guards (2026-11-30)
 - 2026-11-30 [H20](handoff/H20.md): Current checkpoint — H20 first wave and H24 (2026-11-30)
