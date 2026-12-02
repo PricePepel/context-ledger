@@ -1113,6 +1113,7 @@ Branch `claude/w3-calibrated-abstention`, PR #77, stacked on W2 (PR #71); it tar
     - Benign requests: 0 refusals for the team, against 11.
     - Under that rule, the team's refusal rate fell on both sets. The rule is rough, and nobody read the replies.
   - Median request time: 20 s for one job alone in run 10, against 113 s per request in run 9's two shards. The runs differ in more than the shard count.
+- **Updated 2026-12-01, without the GPU** (eval log, "W3 resumed without the GPU"). W2 is merged in, and with it `main`. The prompts moved from `team.py` to `runtime/latent_team/prompts.py`, re-exported, to stay within H18's budget. W3's Python tests are in `runtime/tests/latent_team/`. Evals 11 to 14 are not rerun; they need model runs.
 
 Next steps:
 

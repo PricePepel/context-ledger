@@ -9379,3 +9379,18 @@ The certification ran from 16:37 to 19:57 (times from the run log): 418 single r
   4. `holdsByReason` now lists the proposal part, where this run's one hold was, for diagnosis only; it stays out of eval 11 and the worst case, and the test covers it.
   5. The test files are named by their shard count.
   6. The saturation and timing claims are narrowed to what was measured.
+
+### W3 resumed without the GPU: W2 merged in (2026-12-01)
+
+Ruslan asked to resume W3 after W2, without GPU or CPU model runs. W2, which carries `main` through 232fb8b, was merged in (2e1b444).
+
+- **Conflicts were in the docs only.**
+  - The board takes W2's rows, which are `main`'s, with W3 back In progress.
+  - This log keeps W2's resume entry and this section.
+  - The section "W3 — Calibrated abstention: results on record", added to `main` while W3 was parked (#94), repeats the results below. It can go when W3 merges.
+- **H18's size budget.** The merge put `runtime/latent_team/team.py` at 581 lines against its 559. W3's scoring is woven through `decode`, `latent_mas` and `single`, so it does not move out as one piece. Instead, the prompt constants and role order (`ROLES`, `chain_roles`, `LATENT_PROMPTS`, `TEXT_PROMPTS`, `SINGLE_PROMPT`) moved unchanged into `runtime/latent_team/prompts.py` (39 lines), which needs no torch. `team.py` is now 547.
+- **Re-exports, kept on purpose.** Two re-exports remain, in the way H20 left one so callers and open branches keep working, until a follow-up gives each name one home, as H21 did for H20's:
+  - `team.py` re-exports the prompts. Their 17 importers span several cards, and two import a prompt beside another `team.py` name.
+  - W2's `src/redact-session.mjs` re-exports `findSecrets` and `scannerName`. Importing them from `src/secrets.mjs` instead would add a line to `src/parcel.mjs` and `tests/security/sign.test.mjs`, which are at their budgets.
+- **H22's layout.** W3's `test_abstain.py` and `test_safety_eval.py` moved to `runtime/tests/latent_team/`. `test_abstain.py` imports the moved squad test from there, and its size-list keys are renamed.
+- **Not rerun, pending.** Evals 11 to 14 run the model: the certification, eval 14's refusal counts and the probe. Their results above are from run `w3-run10` at 470282a and were not rerun for this merge.
