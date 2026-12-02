@@ -8,6 +8,20 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — A4 briefing of what changed (2026-12-01)
+
+Branch `claude/a4-changed-briefing-65c334`, stacked on #159 (A0). `context_for` (the MCP tool and `GET /api/graphs/:id/context`) takes `since: <graph ID>`, an older graph of the same party that the reader has read. The briefing then shows only the nodes added, changed or replaced since it (built on the G11 diff), the added edges and links, `removed:` lines for what is gone, `unchanged:` lines naming the current decisions and constraints it did not repeat (by ID; the reader has their labels), and a closing `since:` line that counts the changes. The eval, results and review are in the A4 section of [the eval log](evals.md).
+
+- **Unchanged without `since`.** Every briefing and meter is byte for byte as before (SHA-256 golden test). `src/server.mjs` only lost its parameter parsing, which moved to `src/scope.mjs`.
+- **Refused.** Another party, version 1, another session outside the project, a newer graph, an unknown or malformed ID: fixed messages. A question picks among the changed nodes only; a budget still needs a question.
+- **Across sessions.** A transcript imported again is a new session, so a node whose only difference is its citations is not counted as changed there, and the `since:` line says so.
+- **Measured (roaster chat, estimated tokens).** Full briefing 458. A reader with the later graph: 352, 0.769 of it. A reader with the first graph, where most nodes changed: 469, 1.024. `meter.since.share` reports this, so a reader can see when the full briefing is as cheap.
+
+Next owner:
+- After #159 and H17 land, merge main into this branch (E1 also edits `src/server.mjs`, in another place) and move this checkpoint, the eval and the board row where H17 puts card text.
+- Card A4b (Backlog) holds the two review FYIs: name a superseded decision a question did not pick, and say in the meter when the share is at or above 1.
+- Whether a model answers as well from a `since` briefing as from the full one is not measured; it needs paid D4 runs and Ruslan's yes to spend.
+
 ## Current checkpoint — A0 agent-to-agent communication analysis (2026-12-01)
 
 Branch `claude/a2a-communication-research-a2b864`, docs only. [a2a-communication.md](a2a-communication.md) surveys how agents exchange context today, from sources opened on 2026-12-01: A2A 1.0, MCP 2026-07-28, ACP (archived, merged into A2A), AGNTCY, ANP, and the hand-offs in Claude Code, Codex, the OpenAI Agents SDK, LangGraph, AutoGen with Microsoft Agent Framework, and CrewAI. It then sets the ledger against them and proposes cards A1 to A9.
