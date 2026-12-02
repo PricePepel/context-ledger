@@ -8,6 +8,18 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: E1 first five minutes (2026-12-02)
+
+Branch `claude/e1-first-five-minutes`, stacked on E0 (PR #157). What a new user meets in the first minutes, with no route, host, origin or session check changed:
+
+- The three sign-in sentences in `src/server.mjs` name the command of the running copy (`context-ledger login` on an installed copy, `npm run ledger -- login` from a checkout), through `loginCommand` in `src/welcome.mjs`. The sign-in page's own fallback in `public/login.js` names both.
+- `public/first-run.js` (new, on the static list): at `localhost` the library says sign-in works only at `127.0.0.1` and links it; the Room and Review graph inputs suggest the newest graphs from `GET /api/graphs` (party, session title with hidden characters escaped by `pathLabel`, day, version), cleared on a 401. `public/app.js` changes one sentence and stays at 655 lines.
+- The empty archive says where Claude Code and Codex keep their session files; the empty console graph links the recorded demo in live mode.
+
+Eval, results, one Claude Opus review round (one medium, five low, all fixed) and the suite record are in the E1 section of [the eval log](evals.md).
+
+Next owner: a person runs an installed copy once and reads the three sentences. `auth.spec.mjs` only passes on port 4318 (it reads that port's storage key); a Playwright run on another port fails it. E3 (`doctor`) is the next card in the order Ruslan set.
+
 ## Current checkpoint: E0 experience analysis (2026-12-01)
 
 Branch `claude/x2-experience-analysis`. [experience-analysis.md](experience-analysis.md) is a read of the whole product from a new user's side, with one walk through a fresh install on an empty database. Docs only: no product code changed and no GPU was used.

@@ -9018,3 +9018,11 @@ Codex was out of usage, and Ruslan asked on 2026-12-01 for Claude reviewers (Son
 - *(nit, fixed)* The `window.__e1` check was empty, since the content security policy blocks inline handlers anyway; removed. The title is now compared with the list route's own row. `loginCommand` sits above `startLines`' comment. The link says "recorded demo", not a duration that can go stale, and has a style. A comment says the note's port is the page's own.
 - *(noted)* Suggestions are fetched again on each focus, by design, so a new publish shows up.
 
+### E1 suites (2026-12-02, on aac8677)
+
+- `node scripts/check.mjs`: 472 files, no findings. `npm run -s test:graph`: 9 of 9. Runtime (`python -m unittest discover -s tests -t .` in `runtime/`): 905 run, 200 skipped, OK.
+- E1's own tests: `tests/cli/first-run.test.mjs` 3 of 3; `tests/e2e/first-run.spec.mjs` 6 of 6.
+- Full Node suite (`node scripts/run-tests.mjs all`), run while five other sessions ran suites on this machine: 1,050 tests, 1,029 pass, 6 fail, 15 skipped. The six were in `tests/cli/welcome.test.mjs`, `tests/evals/handoff-bench.test.mjs` (two), `tests/security/secrets.test.mjs` (a 3 s time bound, measured 3.4 s), `tests/security/signed-review-head.test.mjs` and `tests/security/token.test.mjs`. Those five files run alone right after: 147 tests, 142 pass, 0 fail.
+- Full Playwright suite on port 4388 (4318 was in use by another session): 79 pass, 1 skipped, 1 fail, `tests/e2e/auth.spec.mjs`, which reads the session storage key of port 4318 (the A1 session found the same). `auth.spec.mjs` alone on 4318: 3 of 3.
+- So every test passed on this commit, the six Node failures and the one browser failure only under load or on the other port. None of the failing tests reads a file E1 changed, except `auth.spec.mjs`, whose expected empty-archive sentence E1 changed and which passes.
+
