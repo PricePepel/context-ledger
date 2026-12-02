@@ -26,9 +26,10 @@ jobs:
       # Card H9: the AGENTS.md section 6 rules, on every tracked file, before anything is installed.
       - run: node scripts/check.mjs
       # Card H17: the card files are well formed. Card H28: a generated part may be stale (main
-      # rebuilds it) but not edited by hand; it is compared with the base branch, or on a push
-      # with the commit before it.
-      - run: node scripts/docs-index.mjs --check --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+      # rebuilds it) but not edited by hand. It is compared with the base branch as fetched now
+      # (not the event's base.sha, which a re-run keeps), and with its merge base, so a branch
+      # that merged or rebased onto main passes too.
+      - run: node scripts/docs-index.mjs --check --base "origin/${{ github.base_ref || 'main' }}"
       - run: npm ci
       - run: npm run -s test:graph
       # A test file that hangs fails on its own after five minutes instead of holding the job.

@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mergeTexts, settle } from '../../scripts/docs-index-merge.mjs';
-import { partBody, run } from '../../scripts/docs-index.mjs';
+import { acceptedAt, partBody, run } from '../../scripts/docs-index.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const board = rows => `# Board\n\nHand-written top.\n\n<!-- BEGIN GENERATED: board (node scripts/docs-index.mjs; do not edit by hand) -->\n${rows}\n<!-- END GENERATED: board -->\n\nNotes.\n`;
@@ -73,6 +73,61 @@ test('card H28: a push that creates a branch (base all zeros) is checked against
   assert.match(out, /docs-index: (?:card files are fine|up to date)/u);
 });
 
+test('card H28 review: in a real repository, untouched, merged and rebased branches pass and a hand edit fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-h28-git-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const write = (path, text) => {
+    mkdirSync(join(root, dirname(path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  const header = '| Card | Owner | Branch or PR | Scope | State |\n| --- | --- | --- | --- | --- |';
+  const check = () => run(root, { check: true, accepted: acceptedAt(root, 'main') });
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    write('docs/cards/A1.md', '| A1 One | A | - | S | Ready |\n');
+    write('docs/evals.md', '# Evals\n\n<!-- BEGIN GENERATED: evals -->\n<!-- END GENERATED: evals -->\n');
+    write('docs/handoff.md', '# Handoff\n\n<!-- BEGIN GENERATED: handoff -->\n<!-- END GENERATED: handoff -->\n');
+    write('docs/delivery-board.md', board(`${header}\n| A1 One | A | - | S | Ready |`));
+    git('add', '-A'); git('commit', '-q', '-m', 'main');
+    git('switch', '-q', '-c', 'feature');
+    write('docs/cards/B1.md', '| B1 Two | A | - | S | Ready |\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'B1, board untouched');
+    git('switch', '-q', 'main');
+    write('docs/cards/C1.md', '| C1 Three | A | - | S | Ready |\n');
+    run(root);
+    git('add', '-A'); git('commit', '-q', '-m', 'C1 and a refresh');
+    git('switch', '-q', 'feature');
+    // Untouched since it was cut: the board matches the merge base.
+    assert.deepEqual(check().edited, []);
+    // Merged main, which took main's newer board: it matches main.
+    git('merge', '-q', '--no-edit', 'main');
+    assert.deepEqual(check().edited, []);
+    assert.deepEqual(check().problems, []);
+    // Typed by hand: matches nothing.
+    const path = join(root, 'docs/delivery-board.md');
+    writeFileSync(path, readFileSync(path, 'utf8').replace('| C1 Three', '| C1 Typed'));
+    assert.deepEqual(check().edited, ['docs/delivery-board.md']);
+    git('checkout', '--', 'docs/delivery-board.md');
+    // Rebased onto main instead: the same.
+    git('reset', '-q', '--hard', 'HEAD~1');
+    git('rebase', '-q', 'main');
+    assert.deepEqual(check().edited, []);
+    // A ref that does not exist gives no accepted bodies, and the caller checks freshness only.
+    assert.equal(acceptedAt(root, 'no-such-ref'), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('card H28 review: the driver keeps each file\'s own line endings', () => {
+  const crlf = text => text.replace(/\n/gu, '\r\n');
+  const merged = mergeTexts(crlf(board('a')), crlf(board('a')), board('a\nb'), 'docs/delivery-board.md');
+  assert.equal(partBody(merged.text, 'board'), 'a\nb');
+  assert.equal(merged.conflicts, 0);
+});
+
 test('card H28: the three files use the driver, and CI checks against the base branch', () => {
   const attributes = readFileSync(join(repo, '.gitattributes'), 'utf8');
   for (const path of ['docs/delivery-board.md', 'docs/evals.md', 'docs/handoff.md']) {
@@ -80,6 +135,8 @@ test('card H28: the three files use the driver, and CI checks against the base b
   }
   assert.match(attributes, /merge=docs-index/u);
   const workflow = readFileSync(join(repo, '.github', 'workflows', 'e2e.yml'), 'utf8');
-  assert.match(workflow, /node scripts\/docs-index\.mjs --check --base /u);
+  // H28 review: the live base branch, not the event's base.sha or the push's `before`.
+  assert.match(workflow, /node scripts\/docs-index\.mjs --check --base "origin\/\$\{\{ github\.base_ref \|\| 'main' \}\}"/u);
+  assert.doesNotMatch(workflow, /docs-index\.mjs[^\n]*(?:base\.sha|event\.before)/u);
   assert.match(workflow, /fetch-depth: 0/u);
 });

@@ -195,8 +195,9 @@ export function run(root, { check = false, accepted = null } = {}) {
   return { problems, stale: check ? stale : [], edited: check ? edited : [] };
 }
 
-// The generated bodies of `path` at the merge base of HEAD and `ref`, and at `ref` itself.
-function acceptedAt(root, ref) {
+// The generated bodies of `path` at the merge base of HEAD and `ref`, and at `ref` itself, or
+// null when `ref` cannot be read.
+export function acceptedAt(root, ref) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   let commits;
   try {
