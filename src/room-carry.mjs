@@ -10,6 +10,7 @@
 // when that machine carries its own and pushes. A copied choice goes through the
 // room_choices trigger into room_choice_log, so it syncs like a made one.
 import { createHash } from 'node:crypto';
+import { selfParty } from './room-sync.mjs';
 
 const digest = (...parts) => createHash('sha256').update(parts.join('\0')).digest('hex');
 
@@ -82,7 +83,8 @@ export function mountRoomCarry(database, readGraph) {
      * two graphs. For each proposal and party, the most recently opened earlier room in
      * which that party has a local choice on the same link decides: same node hashes and
      * no dispute there, and the choice is copied; otherwise the party starts undecided and
-     * the mark says why. Without node hashes on both graphs nothing is carried or marked.
+     * the mark says why (a dispute before a changed node). Without node hashes on both
+     * graphs, of this room or of that earlier one, nothing is carried and nothing is marked.
      */
     carryInto(roomId, graphs) {
       if (!graphs.every(graph => hashesOf(graph).size > 0)) return;
@@ -100,11 +102,16 @@ export function mountRoomCarry(database, readGraph) {
         if (settled.size === total) break;
         const local = byProposal(statement('SELECT proposal_id AS proposalId, party, choice FROM room_choices WHERE room_id = ?').all(row.id));
         if (local.size === 0) continue;
-        const before = linksBetween([readGraph(row.a), readGraph(row.b)]);
-        // What other machines last said, per origin (as the room view reads it).
-        const pulled = byProposal(statement(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
+        const olderGraphs = [readGraph(row.a), readGraph(row.b)];
+        const hashed = olderGraphs.every(graph => hashesOf(graph).size > 0);
+        const before = linksBetween(olderGraphs);
+        // What other machines last said, per origin, counted as the room view counts it (R3):
+        // not at all while this machine's own party is unknown, and never for its own party.
+        const self = selfParty(database, row.id, olderGraphs);
+        const pulled = byProposal(self === null ? [] : statement(`SELECT s.proposal_id AS proposalId, s.party, s.choice FROM synced_room_choices s
           WHERE s.room_id = ? AND s.seq = (SELECT max(t.seq) FROM synced_room_choices t
-            WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party)`).all(row.id));
+            WHERE t.origin = s.origin AND t.room_id = s.room_id AND t.proposal_id = s.proposal_id AND t.party = s.party)`).all(row.id)
+          .filter(entry => entry.party !== self));
         for (const [key, link] of wanted) {
           const old = before.get(key);
           if (!old) continue;
@@ -113,9 +120,12 @@ export function mountRoomCarry(database, readGraph) {
             const choice = [...local.get(old.id)?.get(party) ?? []][0];
             if (settled.has(mark) || choice === undefined) continue;
             settled.add(mark);
-            const changed = ['from', 'to'].filter(end => old[end] === undefined || old[end] !== link[end]);
+            // That party's last word was on content without hashes: it cannot be compared, so
+            // nothing is carried and nothing is claimed about it.
+            if (!hashed) continue;
+            const changed = ['from', 'to'].filter(end => old[end] !== link[end]);
             const disputed = [...pulled.get(old.id)?.get(party) ?? []].some(other => other !== choice);
-            const reason = changed.length === 2 ? 'both' : changed[0] ?? (disputed ? 'disputed' : null);
+            const reason = disputed ? 'disputed' : changed.length === 2 ? 'both' : changed[0] ?? null;
             if (reason === null) statement('INSERT INTO room_choices (room_id, proposal_id, party, choice) VALUES (?, ?, ?, ?)').run(roomId, link.id, party, choice);
             statement('INSERT INTO room_carries (room_id, proposal_id, party, outcome, choice, from_room, reason) VALUES (?, ?, ?, ?, ?, ?, ?)')
               .run(roomId, link.id, party, reason === null ? 'carried' : 'reset', choice, row.id, reason);

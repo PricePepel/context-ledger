@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { schemaVersion } from '../../src/migrate.mjs';
 import { maxEarlierRooms } from '../../src/room-carry.mjs';
 import { InputError, openStore } from '../../src/store.mjs';
-import { claude, count, ledger, pair, relink, send, state, sync, uuid, viaFile } from '../helpers/room-sync.mjs';
+import { claude, count, ledger, pair, relink, restore, send, state, sync, uuid, viaFile } from '../helpers/room-sync.mjs';
 
 const cite = (line, s) => [{ message: `u:${uuid(line, s)}` }];
 const anaNodes = [
@@ -159,7 +159,7 @@ test('A6: version 2 graphs have no node hashes, so a new room starts empty as be
   assert.equal(count({ path }, 'SELECT count(*) AS n FROM room_choice_log'), 4);
 });
 
-test('A6: a version 3 room after a version 2 room carries nothing: the earlier content cannot be checked', t => {
+test('A6: a version 3 room after a version 2 room carries nothing and marks nothing: the earlier content cannot be compared', t => {
   const fixture = solo(t, 2);
   const { store, ga, gb } = fixture;
   chooseAll(fixture);
@@ -169,7 +169,42 @@ test('A6: a version 3 room after a version 2 room carries nothing: the earlier c
   const next = store.openRoom({ graphIds: [ga3.id, gb3.id] });
   assert.deepEqual(next.agreedProposalIds, []);
   assert.deepEqual(of(next, 'matches').choices, { ana: null, ben: null });
-  assert.equal(of(next, 'matches').carry.ana.reason, 'both');
+  // Codex round 1: no hashes on the earlier room means no mark either, not a reset.
+  assert.equal(of(next, 'matches').carry, undefined);
+  assert.equal(next.carry, undefined);
+  assert.equal(count(fixture, 'SELECT count(*) AS n FROM room_carries'), 0);
+});
+
+test('A6: a choice in a room without hashes is the last word of that party, so an older hashed room is not used', t => {
+  const fixture = solo(t);
+  const { store, ga, gb, decide, room, path } = fixture;
+  decide(room.id, 'matches', 'ana', 'confirm');
+  const packet = store.getGraph(ga.id).packet;
+  const ga2 = store.publishGraph({ ...packet, nodes: [...packet.nodes, extra(1)] });
+  const gb2 = store.publishGraph({ ...store.getGraph(gb.id).packet, links: benLinks(ga2.id) });
+  const middle = store.openRoom({ graphIds: [ga2.id, gb2.id] });
+  assert.equal(of(middle, 'matches').choices.ana, 'confirm');
+  decide(middle.id, 'matches', 'ana', 'reject');
+  const ga3 = store.publishGraph({ ...packet, nodes: [...packet.nodes, extra(2)] });
+  const gb3 = store.publishGraph({ ...store.getGraph(gb.id).packet, links: benLinks(ga3.id) });
+  store.close();
+  // The middle snapshots as a version 3 graph stored before P2c holds them: no node hashes.
+  const raw = new DatabaseSync(path);
+  for (const id of [ga2.id, gb2.id]) {
+    const payload = JSON.parse(raw.prepare('SELECT payload FROM graphs WHERE id = ?').get(id).payload);
+    assert.ok(Array.isArray(payload.nodeHashes));
+    delete payload.nodeHashes;
+    raw.prepare('UPDATE graphs SET payload = ? WHERE id = ?').run(JSON.stringify(payload), id);
+  }
+  raw.close();
+  const reopened = openStore(path);
+  try {
+    const next = reopened.openRoom({ graphIds: [ga3.id, gb3.id] });
+    assert.equal(of(next, 'matches').choices.ana, null, 'her reject there is not replaced by the older confirm');
+    assert.equal(next.carry, undefined);
+  } finally {
+    reopened.close();
+  }
 });
 
 /** Both machines republish (Ana's port label changes when `label` is given), exchange parcels and open the new room. */
@@ -260,6 +295,7 @@ test('A6: a proposal on a changed node is not agreed by what was carried or pull
   const { a, b, roomId } = fixture;
   const conflict = of(a.store.getRoom(roomId), 'conflicts').id;
   a.store.decide(roomId, { proposalId: conflict, party: 'ana', choice: 'confirm' });
+  a.store.decide(roomId, { proposalId: conflict, party: 'ben', choice: 'confirm' });
   b.store.decide(roomId, { proposalId: conflict, party: 'ben', choice: 'confirm' });
   sync(a, b, roomId);
   sync(b, a, roomId);
@@ -276,6 +312,19 @@ test('A6: a proposal on a changed node is not agreed by what was carried or pull
   }
   assert.equal(of(a.store.getRoom(nextId), 'conflicts').carry.ana.reason, 'to');
   assert.equal(of(b.store.getRoom(nextId), 'conflicts').carry.ben.reason, 'to');
+
+  // Codex round 1: on A someone had also recorded Ben's confirm in the old room, so A marks
+  // Ben as undecided again. Ben decides on the changed node on his machine and pushes; on A
+  // his choice now shows, so the mark is no longer true and is left out.
+  assert.equal(of(a.store.getRoom(nextId), 'conflicts').carry.ben.reason, 'to');
+  const proposalId = of(b.store.getRoom(nextId), 'conflicts').id;
+  b.store.decide(nextId, { proposalId, party: 'ben', choice: 'confirm' });
+  sync(b, a, nextId);
+  const onA = a.store.getRoom(nextId);
+  assert.deepEqual(of(onA, 'conflicts').choices, { ana: null, ben: 'confirm' });
+  assert.deepEqual(Object.keys(of(onA, 'conflicts').carry), ['ana']);
+  assert.deepEqual(onA.carry, { carried: 0, reset: 1 });
+  assert.deepEqual(onA.agreedProposalIds, [], 'Ana still has to confirm the changed content herself');
 });
 
 test('A6: a dispute in the earlier room is not carried away', t => {
@@ -297,18 +346,78 @@ test('A6: a dispute in the earlier room is not carried away', t => {
   assert.equal(proposal.carry.ana.outcome, 'carried');
 });
 
-test('A6: only the most recently opened earlier rooms are read', t => {
+test('A6: a dispute is named even when the node also changed', t => {
+  const fixture = pair(t);
+  const { a, b, roomId } = fixture;
+  const conflict = of(a.store.getRoom(roomId), 'conflicts').id;
+  a.store.decide(roomId, { proposalId: conflict, party: 'ben', choice: 'confirm' });
+  b.store.decide(roomId, { proposalId: conflict, party: 'ben', choice: 'reject' });
+  sync(b, a, roomId);
+  const { onA } = republish(fixture, 'Port 4318');
+  assert.deepEqual(of(onA, 'conflicts').carry.ben, { outcome: 'reset', choice: 'confirm', fromRoomId: roomId, reason: 'disputed' });
+});
+
+const pulledRow = (roomId, proposalId, party) => `INSERT INTO synced_room_choices (origin, room_id, seq, proposal_id, party, choice)
+  VALUES ('ffffffffffffffffffffffffffffffff', '${roomId}', 1, '${proposalId}', '${party}', 'reject')`;
+
+test('A6: a pulled row for the own party of this machine is no dispute, as in the room view', t => {
+  // Codex round 1. The view ignores such a row (R3), so the carry does too.
+  const fixture = pair(t);
+  const { a, roomId } = fixture;
+  const match = of(a.store.getRoom(roomId), 'matches').id;
+  a.store.decide(roomId, { proposalId: match, party: 'ana', choice: 'confirm' });
+  a.store = restore(a, pulledRow(roomId, match, 'ana'));
+  try {
+    assert.equal(state(a.store, roomId, match).state, 'proposed', 'not disputed');
+    const { onA } = republish(fixture);
+    assert.deepEqual(of(onA, 'matches').carry, { ana: { outcome: 'carried', choice: 'confirm', fromRoomId: roomId } });
+    assert.equal(of(onA, 'matches').choices.ana, 'confirm');
+  } finally {
+    a.store.close();
+  }
+});
+
+test('A6: with the own party of this machine unknown, pulled rows are not counted, as in the room view', t => {
+  const fixture = solo(t);
+  const { decide, room, ga, gb } = fixture;
+  decide(room.id, 'matches', 'ben', 'confirm');
+  const match = of(fixture.store.getRoom(room.id), 'matches').id;
+  // Both graphs were made here, so the ledger cannot tell which party is its own.
+  const store = restore(fixture, pulledRow(room.id, match, 'ben'));
+  try {
+    assert.equal(of(store.getRoom(room.id), 'matches').state, 'proposed', 'the view does not call it disputed');
+    const packet = store.getGraph(ga.id).packet;
+    const ga2 = store.publishGraph({ ...packet, nodes: [...packet.nodes, extra(1)] });
+    const gb2 = store.publishGraph({ ...store.getGraph(gb.id).packet, links: benLinks(ga2.id) });
+    const next = store.openRoom({ graphIds: [ga2.id, gb2.id] });
+    assert.deepEqual(of(next, 'matches').carry, { ben: { outcome: 'carried', choice: 'confirm', fromRoomId: room.id } });
+  } finally {
+    store.close();
+  }
+});
+
+test('A6: the 32 most recently opened earlier rooms are read, and no more', t => {
+  assert.equal(maxEarlierRooms, 32);
   const fixture = solo(t);
   const { store, ana, ben, decide, room } = fixture;
   decide(room.id, 'matches', 'ana', 'confirm');
-  // More rooms than the bound, none with a choice, between the first room and the last.
+  // Rooms with no choice between the first room and the next: 31 of them leave the first
+  // room as the 32nd earlier one, which is still read (Codex round 1: both sides of the bound).
   let ga;
-  for (let n = 1; n <= maxEarlierRooms; n += 1) {
+  for (let n = 1; n <= 31; n += 1) {
+    ga = ana([...anaNodes, extra(n)]);
+    store.openRoom({ graphIds: [ga.id, fixture.gb.id] });
+  }
+  const near = store.openRoom({ graphIds: [ga.id, ben(benNodes, ga.id).id] });
+  assert.equal(of(near, 'matches').choices.ana, 'confirm', 'the 32nd earlier room is read');
+  assert.equal(of(near, 'matches').carry.ana.fromRoomId, room.id);
+  // That room now holds the choice. Thirty-two empty rooms after it put it out of reach.
+  for (let n = 32; n <= 63; n += 1) {
     ga = ana([...anaNodes, extra(n)]);
     store.openRoom({ graphIds: [ga.id, fixture.gb.id] });
   }
   const far = store.openRoom({ graphIds: [ga.id, ben(benNodes, ga.id).id] });
-  assert.equal(of(far, 'matches').choices.ana, null, 'the first room is beyond the bound');
+  assert.equal(of(far, 'matches').choices.ana, null, 'the 33rd earlier room is beyond the bound');
   assert.equal(far.carry, undefined);
 });
 

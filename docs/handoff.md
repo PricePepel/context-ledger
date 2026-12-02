@@ -8,6 +8,21 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: A6 rooms follow the graph (2026-12-01)
+
+Branch `claude/a6-rooms-follow-def6da`, stacked on the A0 branch (PR #159). A room's ID is a hash of its two graph snapshots, so a republish used to leave the people's choices behind. Now, when the room for the newer snapshots is first opened, each choice made in an earlier room of the same two sessions and parties is copied to the same link if both end nodes kept their `nodeSha256` (version 3 graphs). A link whose node changed starts undecided, and the room marks each party's choice as carried or reset (`carry` in the room's data, words beside the choice in the browser). The eval and the review are in the A6 section of [the eval log](evals.md); the decisions are ADR-24a in [the architecture](architecture.md) §17.
+
+- **Code.** `src/room-carry.mjs` (new: the lookup, the copy, the marks), `src/rooms.mjs` (open and decide in a transaction, `carry` in the view), schema version 10 (`room_carries`, in `src/migrate-steps.mjs`), two lines of `public/app.js`.
+- **Sync.** Only local choices are copied, never pulled ones. A copied choice enters `room_choice_log` through the existing trigger and travels in an ordinary version 1 room update. After a republish both machines push and pull the new room again.
+- **Not changed.** Version 1 and 2 graphs, the room update format, the decision route, R3's rule that a pulled choice counts only for the other party.
+
+It touches data that syncs between machines, so Ruslan reviews and merges it himself.
+
+Next owner:
+- For Ruslan to decide: an agent's `room_open` can trigger the copy (it decides nothing, but it is a write caused by an agent); and whether the other machine should be told that a choice was carried (that needs a new update version).
+- The browser does not yet say "the other machine's choice is in the earlier room; pull again". A Backlog idea, not a card yet.
+- H17 will move this text into `docs/cards/A6/`; merge main first.
+
 ## Current checkpoint — A0 agent-to-agent communication analysis (2026-12-01)
 
 Branch `claude/a2a-communication-research-a2b864`, docs only. [a2a-communication.md](a2a-communication.md) surveys how agents exchange context today, from sources opened on 2026-12-01: A2A 1.0, MCP 2026-07-28, ACP (archived, merged into A2A), AGNTCY, ANP, and the hand-offs in Claude Code, Codex, the OpenAI Agents SDK, LangGraph, AutoGen with Microsoft Agent Framework, and CrewAI. It then sets the ledger against them and proposes cards A1 to A9.

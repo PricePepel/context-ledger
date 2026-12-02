@@ -132,12 +132,14 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       for (const link of graph.packet.links ?? []) {
         if (link.graph !== other.id) continue;
         const proposalId = proposalIdOf(graph.id, link);
-        const marked = [...marks.get(proposalId) ?? []].filter(([party]) => parties.includes(party));
         const made = recorded.get(proposalId) ?? new Map();
         const pulled = synced.get(proposalId) ?? new Map();
         const disputed = [...pulled].some(([party, choice]) => choice === 'disputed' || (made.has(party) && made.get(party) !== choice));
         const partyChoices = Object.fromEntries(parties.map(party => [party, made.get(party) ?? (pulled.get(party) === 'disputed' ? null : pulled.get(party)) ?? null]));
         const values = Object.values(partyChoices);
+        // A reset mark says the party is undecided again; once a choice shows for it (pulled
+        // from its own machine), the mark is no longer true and is left out.
+        const marked = [...marks.get(proposalId) ?? []].filter(([party, mark]) => parties.includes(party) && (mark.outcome === 'carried' || partyChoices[party] === null));
         proposals.push({
           id: proposalId,
           type: link.type,
