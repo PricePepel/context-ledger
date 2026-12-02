@@ -9263,7 +9263,7 @@ A 26th Codex round, of PR #71 at 3871c43, did not run: the provider refused the 
 
 ### W2 resumed without the GPU: main merged, P4d and P4e kept (2026-11-30 to 2026-12-01)
 
-Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merged in four times (5ade796, 74b1712, dcb4c8d, abc691e), bringing W1, P4d, P4e, the H series through H23, G9c, D4b, K2 and T1d.
+Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merged in five times (5ade796, 74b1712, dcb4c8d, abc691e, d990f2b; the last conflicted only in this file's appended sections), bringing W1, P4d, P4e, the H series through H23, G9c, D4b, K2 and T1d.
 
 - **`src/secrets.mjs` kept both sides.**
   - From W2: the shared rule table (`rules/secret-rules.json`), the free-text candidates that read every lead on a line, the values each span identified, and the canonical forms.
@@ -9300,7 +9300,7 @@ Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merge
 
 It found no import cycle and nothing else lost from either side.
 
-**Review W2-27 (2026-12-01, a fresh Claude reviewer on Sonnet, read-only, of 986cbb5, the final diff).** No high or medium finding. It found the one-way import graph, the moves (both verbatim), the one-tail-per-rule filter and the parallel long flag sound. Three lows, all fixed in the next commit:
+**Review W2-27 (2026-12-01, a fresh Claude reviewer on Sonnet, read-only, of 986cbb5, the last change to W2's code; d990f2b after it only merges `main`).** No high or medium finding. It found the one-way import graph, the moves (both verbatim), the one-tail-per-rule filter and the parallel long flag sound. Three lows, all fixed in the next commit:
 1. This entry counted three merges, and did not mention the `src/latent.mjs` split or the Node test moves.
 2. Two docs named `tests/secret-merge.test.mjs` at its old path.
 3. Comments, and the `about` text of the generated case files, named old test paths. The generator was fixed and the files regenerated, with the cases unchanged.
