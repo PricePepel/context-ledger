@@ -4,6 +4,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 
 <!-- BEGIN GENERATED: evals (node scripts/docs-index.mjs; do not edit by hand) -->
 - [A0](evals/A0.md): A0 — Agent-to-agent communication analysis (defined 2026-12-01, before the document)
+- [A4](evals/A4.md): A4 — Briefing of what changed (defined 2026-12-01, before the code; revised the same day after the first measurement)
 - [C3](evals/C3.md): Cycle 3 — Semantic graph handoff
 - [C10](evals/C10.md): Cycle 10 — Bounded MCP results and discovery (defined 2026-11-11, before implementation)
 - [C11](evals/C11.md): Cycle 11 — Latent runtime performance baseline (defined 2026-11-12, before measuring)
