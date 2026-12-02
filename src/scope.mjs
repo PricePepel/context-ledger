@@ -117,30 +117,40 @@ export function graphWith(graph, ids) {
 
 const estimateTokens = text => Math.ceil(text.length / 4);
 
-function scopeLine({ total, matched, shownMatched, shownNeighbours, left, budget }) {
-  if (!matched) return `scope: the question matched none of the ${total} nodes; call context_for without a question for the whole graph`;
-  const parts = [`scope: the question matched ${matched} of ${total} nodes`,
+function scopeLine({ total, matched, shownMatched, shownNeighbours, left, budget, changed }) {
+  // Card A4: with since, the question picks among the changed nodes only.
+  const nodes = changed ? 'changed nodes' : 'nodes';
+  const whole = changed ? 'call context_for with the same since and without a question for every change'
+    : 'call context_for without a question for the whole graph';
+  if (!matched) return `scope: the question matched none of the ${total} ${nodes}; ${whole}`;
+  const parts = [`scope: the question matched ${matched} of ${total} ${nodes}`,
     `showing ${shownMatched} of them and ${shownNeighbours} neighbours`];
   if (budget !== undefined) parts.push(`${left} left out for a budget of ${budget} tokens`);
   // Card G9b: whenever a node is not shown, say how to read the whole graph.
-  if (shownMatched + shownNeighbours < total) parts.push('call context_for without a question for the whole graph');
+  if (shownMatched + shownNeighbours < total) parts.push(whole);
   return parts.join('; ');
 }
 
 /**
  * Render a scoped briefing. render(graph, scope) returns the briefing text for a graph
- * and a scope line. Returns the text and the counts behind the scope line.
+ * and a scope line. Returns the text and the counts behind the scope line. among (card
+ * A4) limits the nodes the question may show to the given IDs.
  */
-export function scopedText(graph, { question, budget }, render) {
-  const { matched, neighbours } = rankNodes(graph.packet, question);
+export function scopedText(graph, { question, budget, among }, render) {
+  const allowed = among && new Set(among);
+  // A4 review round 1: with among, only those nodes can match, and a neighbour is one edge
+  // from a node that matched among them, never from a node outside them.
+  const packet = allowed ? { ...graph.packet, nodes: graph.packet.nodes.filter(node => allowed.has(node.id)),
+    edges: graph.packet.edges.filter(edge => allowed.has(edge.from) && allowed.has(edge.to)) } : graph.packet;
+  const { matched, neighbours } = rankNodes(packet, question);
   const order = [...matched, ...neighbours];
-  const total = graph.packet.nodes.length;
+  const total = allowed ? allowed.size : graph.packet.nodes.length;
   const textFor = count => {
     // Matches come first in the order, so the first min(count, matches) shown are matches.
     const shownMatched = Math.min(count, matched.length);
     return render(graphWith(graph, order.slice(0, count)), scopeLine({
       total, matched: matched.length, shownMatched, shownNeighbours: count - shownMatched,
-      left: order.length - count, budget,
+      left: order.length - count, budget, changed: Boolean(allowed),
     }));
   };
   if (budget === undefined) return textFor(order.length);
@@ -158,4 +168,28 @@ export function scopedText(graph, { question, budget }, render) {
   // Review of 103051b: even with no nodes the header and state lines cost tokens. A
   // budget below every size is refused rather than answered over budget.
   throw new InputError(`budget is below the smallest briefing of this graph, about ${smallest} tokens.`);
+}
+
+/**
+ * The context route's parameters (cards G9 and A4): an optional question, token budget
+ * and since graph ID. The messages are fixed and echo nothing back.
+ */
+export function contextParameters(url) {
+  for (const name of ['question', 'budget', 'since']) {
+    if (url.searchParams.getAll(name).length > 1) throw new InputError('Each context parameter may appear once.');
+  }
+  const question = url.searchParams.get('question') ?? undefined;
+  const budgetText = url.searchParams.get('budget') ?? undefined;
+  const since = url.searchParams.get('since') ?? undefined;
+  if (question !== undefined && (!question.trim() || questionLength(question) > maxQuestionCharacters)) {
+    throw new InputError(`question must be 1 to ${maxQuestionCharacters} characters.`);
+  }
+  let budget;
+  if (budgetText !== undefined) {
+    budget = /^[1-9]\d{0,5}$/u.test(budgetText) ? Number(budgetText) : NaN;
+    if (!(budget >= minBudget && budget <= maxBudget)) throw new InputError(`budget must be a whole number from ${minBudget} to ${maxBudget}.`);
+    if (question === undefined) throw new InputError('budget needs a question.');
+  }
+  if (since !== undefined && !/^[a-f0-9]{64}$/u.test(since)) throw new InputError('since must be a graph ID.');
+  return { question, budget, since };
 }
