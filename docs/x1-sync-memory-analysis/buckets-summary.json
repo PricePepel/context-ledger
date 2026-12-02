@@ -26,6 +26,13 @@
    "wrong overwrite | maximum concurrent workers ~ hosting cluster": 1,
    "wrong overwrite | messaging decision ~ code name": 1,
    "wrong overwrite | datastore decision ~ code name": 1
+  },
+  "duplicates": 119,
+  "duplicates_next_to_a_correct_value": 108,
+  "duplicates_next_to_a_stale_value": 11,
+  "entity_link_missing_by_memory": {
+   "astra-v2-60004-48000": 40,
+   "fable-v2-61003-48000": 52
   }
  },
  "0.8": {
@@ -58,6 +65,13 @@
    "wrong overwrite | maximum concurrent workers ~ hosting cluster": 1,
    "wrong overwrite | messaging decision ~ code name": 1,
    "wrong overwrite | datastore decision ~ code name": 1
+  },
+  "duplicates": 253,
+  "duplicates_next_to_a_correct_value": 242,
+  "duplicates_next_to_a_stale_value": 11,
+  "entity_link_missing_by_memory": {
+   "astra-v2-60004-48000": 40,
+   "fable-v2-61003-48000": 52
   }
  }
 }

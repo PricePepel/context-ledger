@@ -84,7 +84,8 @@ if (args.includes('--report')) {
   console.log(`regraded ${n} stored memory-all replies, ${same} match their stored accuracy`);
 } else {
   if (!args.includes('--run') && !args.includes('--dry-run')) throw new Error('Nothing run. Add --run to make the paid reader calls, or use --dry-run, --report or --verify.');
-  const base = JSON.parse(readFileSync(`${BENCH}/bridge-baseline.json`, 'utf8'));
+  // The fixed input overhead of each CLI, measured by X1; a dry run makes no call and needs none.
+  const base = args.includes('--dry-run') ? null : JSON.parse(readFileSync(`${BENCH}/bridge-baseline.json`, 'utf8'));
   const arms = (flag('--arms') ?? 'blocks,blocks-nosrc').split(',');
   const only = flag('--only');
   const limit = Number(flag('--limit') ?? 99);

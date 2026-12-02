@@ -10,6 +10,7 @@ const val = v => (typeof v === 'string' ? v : JSON.stringify(v));
 const cell = v => val(v).replace(/\|/g, '/').replace(/\n/g, ' ');
 const src = r => (r.source ?? []).join(' ');
 const hist = r => (r.history ?? []).map(val).join(' ; ');
+const was = r => ((r.history ?? []).length ? ` [was ${r.history.map(val).join(' -> ')}]` : '');
 
 const FORMATS = {
   // What the writers emit today, as stored (pretty-printed).
@@ -26,13 +27,13 @@ const FORMATS = {
   'Table, defaults omitted': rs => ['entity | attribute | value | scope | status | history | source',
     ...rs.map(r => [r.entity, r.attribute, cell(r.value), r.scope === 'none' ? '' : r.scope,
       r.status === 'current' ? '' : r.status, hist(r), src(r)].join(' | '))].join('\n'),
-  // Grouped by entity: the entity name once, then one line per fact.
+  // Grouped by entity: the entity name once, then one line per fact. The same text as formats_reader.mjs sends.
   'Entity blocks': rs => {
     const by = new Map();
     for (const r of rs) (by.get(r.entity) ?? by.set(r.entity, []).get(r.entity)).push(r);
     return [...by].map(([e, list]) => `## ${e}\n` + list.map(r => {
       const tags = [r.scope === 'none' ? '' : r.scope, r.status === 'current' ? '' : r.status].filter(Boolean).join(', ');
-      return `- ${r.attribute}: ${val(r.value)}${tags ? ` (${tags})` : ''}${hist(r) ? ` [was ${hist(r)}]` : ''} {${src(r)}}`;
+      return `- ${r.attribute}: ${val(r.value)}${tags ? ` (${tags})` : ''}${was(r)}${(r.source ?? []).length ? ` {${r.source.join(',')}}` : ''}`;
     }).join('\n')).join('\n');
   },
   // The same blocks without citations, to show what provenance costs.
@@ -41,7 +42,7 @@ const FORMATS = {
     for (const r of rs) (by.get(r.entity) ?? by.set(r.entity, []).get(r.entity)).push(r);
     return [...by].map(([e, list]) => `## ${e}\n` + list.map(r => {
       const tags = [r.scope === 'none' ? '' : r.scope, r.status === 'current' ? '' : r.status].filter(Boolean).join(', ');
-      return `- ${r.attribute}: ${val(r.value)}${tags ? ` (${tags})` : ''}${hist(r) ? ` [was ${hist(r)}]` : ''}`;
+      return `- ${r.attribute}: ${val(r.value)}${tags ? ` (${tags})` : ''}${was(r)}`;
     }).join('\n')).join('\n');
   },
   // Subject, predicate, object triples; status, scope, history and source each become extra triples.

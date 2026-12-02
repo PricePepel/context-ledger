@@ -5,10 +5,14 @@
 // 2. Values, against the generator's own fact list (`makeContext2(...).facts`, X1 commit 06da08f or later).
 //    A fact and a memory record are linked by the log lines they cite, not by their names, because two
 //    writers name the same fact differently. For each fact:
-//      kept        the linked records (not marked superseded) hold its value
+//      kept        a primary record holds its value. The primary records of a fact are the linked records,
+//                  not marked superseded, that share the largest part of its cited lines; a record that
+//                  only mentions the fact (an outage note citing one of its lines) is not primary.
+//                  A fact cut across several records is kept when the linked records together hold it.
 //      history     its value is only in a linked record's history, and the fact itself has no history
 //                  (for example "timeout at the outage": the reader can still find it)
-//      stale       the linked records hold an older value of the fact as their value, not the latest
+//      stale       a primary record holds an older value of the fact as its value, not the latest,
+//                  even when another linked record mentions the latest value
 //      other value linked records exist, but none holds the value
 //      missing     no record cites any of the fact's lines
 //    A fact is never matched to a record by name alone: without a shared cited line it is missing.
@@ -30,8 +34,9 @@
 //                            status in its context (tests the value check); kept should be near zero
 //   --control wrong-context  each memory is scored against the facts of the same writer's next context
 //                            (tests the line linking); kept should be near zero
-//   --control stale          in each memory, the records holding a fact's latest value get its previous
-//                            value instead; only facts with a history are scored, and all should be stale
+//   --control stale          in each memory, the primary record holding a fact's latest value gets its
+//                            previous value instead, and other records are left alone; only facts with a
+//                            history are scored, and all should be stale
 //
 // X1_ROOT must point at X1 code that has the fact list (commit cd40b70 or later); see x1paths.mjs.
 // Usage: X1_ROOT=<snapshot> node writestage.mjs [--misses] [--control rotate|wrong-context|stale]
@@ -114,11 +119,24 @@ function holds(bag, value) {
   });
 }
 
-function scoreFact(f, records) {
+const bagOf = r => new Set(words(`${r.entity} ${r.attribute} ${text(r.value)} ${r.status}`));
+
+/** The linked records of a fact (sharing a cited line), those not superseded, and the primary ones. */
+function linkedTo(f, records) {
   const cites = new Set(f.source);
   const linked = records.filter(r => (r.source ?? []).some(s => cites.has(s)));
   const live = linked.filter(r => r.status !== 'superseded');
-  const bagOf = r => new Set(words(`${r.entity} ${r.attribute} ${text(r.value)} ${r.status}`));
+  const share = r => {
+    const own = new Set(r.source ?? []);
+    const both = [...own].filter(x => cites.has(x)).length;
+    return both / (own.size + cites.size - both);
+  };
+  const top = Math.max(0, ...live.map(share));
+  return { linked, live, primary: live.filter(r => share(r) === top) };
+}
+
+function scoreFact(f, records) {
+  const { linked, live, primary } = linkedTo(f, records);
   // A ticket's fact names the ticket in its entity: the record must hold the id as well as the description.
   const idOk = bag => f.attribute !== 'issue' || words(f.entity).every(w => bag.has(w));
   const union = new Set(live.flatMap(r => [...bagOf(r)]));
@@ -130,17 +148,19 @@ function scoreFact(f, records) {
     if (live.some(r => says(bagOf(r)) && older.some(h => holds(new Set(words(text(r.value))), h)))) return { result: 'stale' };
     return { result: live.some(r => says(bagOf(r))) ? 'other value' : 'missing' };
   }
-  if (live.length && holds(union, f.value) && idOk(union)) {
-    const holders = live.filter(r => holds(bagOf(r), f.value));
-    const mix = holders.length > 0 && ['proposed', 'current'].includes(f.status) &&
-      holders.every(r => (r.status === 'proposed') !== (f.status === 'proposed'));
-    const was = (f.history ?? []).filter(h => text(h) !== text(f.value));
-    const conflict = live.some(r => r.status !== 'proposed' && !holds(bagOf(r), f.value) &&
-      was.some(h => holds(new Set(words(text(r.value))), h)));
-    return { result: 'kept', mix, conflict };
-  }
   const older = (f.history ?? []).filter(h => text(h) !== text(f.value));
-  if (older.length && live.some(r => r.status !== 'proposed' && older.some(h => holds(new Set(words(text(r.value))), h)))) return { result: 'stale' };
+  const holdsOlder = r => r.status !== 'proposed' && !holds(bagOf(r), f.value) && older.some(h => holds(new Set(words(text(r.value))), h));
+  const kept = (holders, spread) => ({
+    result: 'kept', spread,
+    mix: holders.length > 0 && ['proposed', 'current'].includes(f.status) && holders.every(r => (r.status === 'proposed') !== (f.status === 'proposed')),
+    conflict: live.some(holdsOlder),
+  });
+  const holders = primary.filter(r => holds(bagOf(r), f.value) && idOk(bagOf(r)));
+  if (holders.length) return kept(holders, false);
+  // A primary record with an older value is stale, whatever another record mentions in passing.
+  if (primary.some(holdsOlder)) return { result: 'stale' };
+  if (live.length && holds(union, f.value) && idOk(union)) return kept(live.filter(r => holds(bagOf(r), f.value)), true);
+  if (live.some(holdsOlder)) return { result: 'stale' };
   if (!older.length && linked.some(r => (r.history ?? []).some(h => holds(new Set(words(text(h))), f.value)))) return { result: 'history' };
   return { result: linked.length ? 'other value' : 'missing' };
 }
@@ -174,10 +194,9 @@ for (const { file, writer, seed, tokens } of memories) {
   if (control === 'stale') {
     ctx.facts = ctx.facts.filter(f => !f.unnamed && (f.history ?? []).some(h => text(h) !== text(f.value)));
     for (const f of ctx.facts) {
-      const cites = new Set(f.source);
       const previous = [...f.history].reverse().find(h => text(h) !== text(f.value));
-      for (const r of records) {
-        if ((r.source ?? []).some(x => cites.has(x)) && holds(new Set(words(text(r.value))), f.value)) { r.value = previous; r.history = []; }
+      for (const r of linkedTo(f, records).primary) {
+        if (holds(new Set(words(text(r.value))), f.value)) { r.value = previous; r.history = []; }
       }
     }
   }
@@ -188,7 +207,7 @@ for (const { file, writer, seed, tokens } of memories) {
     keyCount.set(k, (keyCount.get(k) ?? 0) + 1);
   }
   const lineCount = ctx.lines.length;
-  const blank = () => ({ facts: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0, conflict: 0 });
+  const blank = () => ({ facts: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0, conflict: 0, spread: 0 });
   const tally = { named: blank(), unnamed: blank() };
   for (const f of ctx.facts) {
     const s = scoreFact(f, records);
@@ -196,6 +215,7 @@ for (const { file, writer, seed, tokens } of memories) {
     t.facts += 1;
     t[s.result] += 1;
     if (s.mix) t.mix += 1;
+    if (s.spread) t.spread += 1;
     if (s.conflict) { t.conflict += 1; misses.push(`${file.replace('.json', '')} kept, older value also live: ${f.entity} | ${f.attribute} | ${text(f.value).slice(0, 50)} | ${f.scope} | ${f.status}`); }
     const g = ((byGroup[group(f)] ??= {})[writer] ??= { n: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, memories: new Set() });
     g.n += 1;
@@ -220,14 +240,14 @@ const WRITERS = ['astra', 'fable'];
 const sumOf = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
 
 console.log(control ? `Control: ${control}` : 'Values, by writer:');
-console.log('| Writer | Facts | Memories | Count | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups | Kept, older value also live |');
-console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+console.log('| Writer | Facts | Memories | Count | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups | Kept, older value also live | Kept across several records |');
+console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const kind of ['named', 'unnamed']) {
   for (const w of WRITERS) {
     const rs = rows.filter(r => r.writer === w).map(r => r.tally[kind]);
     const n = sumOf(rs, 'facts');
     if (!n) continue;
-    console.log(`| ${w} | ${kind} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} | ${sumOf(rs, 'conflict')} |`);
+    console.log(`| ${w} | ${kind} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} | ${sumOf(rs, 'conflict')} | ${sumOf(rs, 'spread')} |`);
   }
 }
 console.log('\nValues, by kind of fact (kept, with not-kept counts in brackets: history / stale / other value / missing; then the memories with at least one kept):');
