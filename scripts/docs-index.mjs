@@ -114,7 +114,8 @@ export function build(root) {
     .map(file => ({ ...file, ...newestCheckpoint(file.text) }))
     .sort((a, b) => b.date.localeCompare(a.date) || naturalKey(a.id).localeCompare(naturalKey(b.id)))
     .map(file => `- ${file.date || 'undated'} [${file.id}](handoff/${file.name}): ${linkText(file.heading)}`);
-  handoffList.push('- [history](handoff/history.md): checkpoints from before H17 that name no card');
+  // H17 round 6: link the history file only when it is there.
+  if (handoffs.some(file => file.id === 'history')) handoffList.push('- [history](handoff/history.md): checkpoints from before H17 that name no card');
   return {
     problems,
     parts: {

@@ -32,7 +32,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [H14](evals/H14.md): H14 — Windows-only browser test flakes (defined 2026-11-27)
 - [H15](evals/H15.md): H15 — Token file write survives a slow PowerShell (defined 2026-11-27, before the code)
 - [H16](evals/H16.md): H16 — Clarify, two-part review and fresh evidence (defined 2026-11-29)
-- [H17](evals/H17.md): H17 вЂ” One file per card, generated board and indexes (2026-12-01)
+- [H17](evals/H17.md): H17 — One file per card, generated board and indexes (2026-12-01)
 - [H18](evals/H18.md): H18 — Structure guards before any move (defined 2026-11-30)
 - [H19](evals/H19.md): H19 — Tests in folders that mirror the source (defined 2026-11-30, before any move)
 - [H20a](evals/H20a.md): H20a — Store transcript parser split out (defined 2026-11-30, before the move)

@@ -13,7 +13,7 @@ Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
-- 2026-12-01 [H17](handoff/H17.md): Current checkpoint вЂ” H17 one file per card (2026-12-01)
+- 2026-12-01 [H17](handoff/H17.md): Current checkpoint — H17 one file per card (2026-12-01)
 - 2026-12-01 [H19](handoff/H19.md): Current checkpoint — H19 tests in folders (2026-12-01)
 - 2026-12-01 [H21](handoff/H21.md): Current checkpoint — H21 re-exports removed (2026-12-01)
 - 2026-12-01 [R3](handoff/R3.md): Current checkpoint: R3 room sync between two machines (2026-12-01)

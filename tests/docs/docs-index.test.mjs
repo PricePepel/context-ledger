@@ -55,6 +55,8 @@ test('card H17: the board is built in state order, then natural ID order, keepin
     assert.match(evals, /- \[H18\]\(evals\/H18\.md\): H18 — Guards \(defined 2026-11-30\)\n- \[history\]\(evals\/history\.md\): Evals history\n/u);
     const handoff = readFileSync(join(root, 'docs/handoff.md'), 'utf8');
     assert.match(handoff, /- 2026-11-30 \[H18\]\(handoff\/H18\.md\): .*\n- 2026-11-06 \[C3\]\(handoff\/C3\.md\): /u, 'newest first');
+    assert.doesNotMatch(handoff, /handoff\/history\.md/u, 'H17 round 6: no history link without the file');
+    assert.match(readFileSync(join(repo, 'docs/handoff.md'), 'utf8'), /- \[history\]\(handoff\/history\.md\)/u, 'the link stays while the file is there');
     assert.deepEqual(run(root, { check: true }), { problems: [], stale: [] }, 'a second run changes nothing');
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -64,8 +66,9 @@ test('card H17: the board is built in state order, then natural ID order, keepin
 test('card H17: --check reports a stale part, and a conflict inside the markers is fixed by a rerun', () => {
   const root = tree({ 'docs/cards/A1.md': '| A1 One | A | - | S | Ready |\n' });
   try {
-    // With no evals files the evals index is empty, as the file already is.
-    assert.deepEqual(run(root, { check: true }).stale.sort(), ['docs/delivery-board.md', 'docs/handoff.md']);
+    // With no evals or handoff files (no history file either, H17 round 6) both lists are
+    // empty, as the files already are, so only the board is stale.
+    assert.deepEqual(run(root, { check: true }).stale.sort(), ['docs/delivery-board.md']);
     run(root);
     const path = join(root, 'docs/delivery-board.md');
     const conflicted = readFileSync(path, 'utf8').replace('| A1 One', '<<<<<<< ours\n| A1 One | A | - | S | Ready |\n=======\n| A1 Uno');
