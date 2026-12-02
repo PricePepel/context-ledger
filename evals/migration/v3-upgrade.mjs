@@ -1,5 +1,5 @@
 // Card P1c: times the schema version 3 upgrade on a large synthetic version 2 ledger
-// (docs/evals.md, "P1c", review of PR #45). Synthetic text only; the file is deleted at the end.
+// (docs/evals/P1c.md, "P1c", review of PR #45). Synthetic text only; the file is deleted at the end.
 //
 //   node evals/migration/v3-upgrade.mjs [--sessions 2000] [--messages 200] [--keep]
 //

@@ -1,4 +1,4 @@
-// X1: the Fable to Astra mediator pilot (docs/evals.md, "X1 — Fable to Astra mediator pilot").
+// X1: the Fable to Astra mediator pilot (docs/evals/X1.md, "X1 — Fable to Astra mediator pilot").
 //
 //   node evals/bridge/run.mjs --stage calibrate          3 empty calls per CLI: each CLI's fixed overhead
 //   node evals/bridge/run.mjs --stage formats            one 12k context in 4 formats, both models
@@ -7,7 +7,7 @@
 //   add --dry-run to print the calls without starting a process; --fake-cli for tests
 //
 // Rows (with answers) go to the Git-ignored .context-ledger/benchmarks/ folder; only
-// aggregates go into docs/evals.md. Synthetic data only.
+// aggregates go into docs/evals/X1.md. Synthetic data only.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -159,7 +159,7 @@ The summary is attached as "a hidden note on a message, never in the system prom
 ## 6. What to take from them
 
 1. **"A rewrite keeps every source or says why it dropped one."** Apply it to graph republishes: when a node in a new version loses a citation the old version had, the publish must give a reason, and the graph diff (G11) shows it. Card idea: `Backlog: citation-drop reason on republish`.
-2. **Search over rewordings, fused by rank.** Run `session_search` for the query and a few rewordings, then merge with reciprocal rank fusion. It needs no embedding model and no new runtime dependency, which fits §5.1. An eval belongs in `docs/evals.md` first.
+2. **Search over rewordings, fused by rank.** Run `session_search` for the query and a few rewordings, then merge with reciprocal rank fusion. It needs no embedding model and no new runtime dependency, which fits §5.1. An eval belongs in the card's `docs/evals/<ID>.md` first.
 3. **"Search the originals before saying it was never recorded."** Add this rule to the drafting skill and the `context_for` briefing, so an agent doesn't report a decision as missing just because no graph node holds it.
 4. **Check changeable facts against the latest source.** Dates, owners and amounts in a briefing get the newest citing line, which fits superseded decisions.
 5. **Briefings as a hidden note, not the system prompt.** If we ever offer a SessionStart briefing, attaching it to the first message keeps the agent's prompt cache valid.

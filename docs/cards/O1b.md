@@ -1,0 +1,1 @@
+| O1b Bridge controls left from O1 | Unassigned | — | From O1 review round 2: (1) a receiver control that encodes each memory chunk on its own and joins the caches, without the mapper, to split the bridge's −0.27 against `text15` between the latent hop and chunk-by-chunk encoding; (2) record the KV pool vLLM reserves for `text7`. Needs the GPU under the lock. | Backlog |
