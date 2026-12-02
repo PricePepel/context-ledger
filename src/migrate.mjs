@@ -1,8 +1,9 @@
 // Schema versions of ledger.sqlite, kept in PRAGMA user_version. A file written before
 // versions existed is version 0 and is upgraded in place when a store opens it.
 import { appendEvent } from './reviews.mjs';
+import { laterSteps } from './migrate-steps.mjs';
 
-export const schemaVersion = 7;
+export const schemaVersion = 9;
 
 const userVersion = database => database.prepare('PRAGMA user_version').get().user_version;
 const columns = (database, table) => new Set(database.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
@@ -198,7 +199,8 @@ export function refuseNewerSchema(database) {
  * keys (copyStoredMessages), and one session that cannot be copied fails the whole step,
  * with an error that names it. A file that already has a messages table or a
  * sessions_messages trigger is refused. A turn's text is kept as a JSON string literal
- * (text_json), which is lossless.
+ * (text_json), which is lossless. Version 8 adds session_excerpts (card R1): a row marks
+ * a session that holds only the lines a graph received from another machine cites.
  * Every step checks the schema itself, so it is safe to repeat and does not depend on
  * the order in which other branches add their own steps.
  *
@@ -408,6 +410,8 @@ export function migrate(database, bootstrap = () => {}) {
       }
       database.exec('PRAGMA user_version = 7;');
     }
+    // Version 8 and later live in src/migrate-steps.mjs (card H18 size budget).
+    laterSteps(database, version);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');

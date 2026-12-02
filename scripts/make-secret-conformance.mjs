@@ -138,7 +138,7 @@ const valueCases = [
 ];
 
 const out = {
-  about: 'Cases both scanners run: src/secrets.mjs (tests/secret-rules.test.mjs) and runtime/latent_team/secret_scan.py (runtime/tests/test_secret_rules.py). A text is a list of parts joined in order: a string, {repeat, times} or {char: code point}, so no committed file holds a whole string in a credential format. Expected spans count code points. Built from the ledger scanner (the P4b and P4c rules) on 2026-11-22.',
+  about: 'Cases both scanners run: src/secrets.mjs (tests/security/secret-rules.test.mjs) and runtime/latent_team/secret_scan.py (runtime/tests/latent_team/test_secret_rules.py). A text is a list of parts joined in order: a string, {repeat, times} or {char: code point}, so no committed file holds a whole string in a credential format. Expected spans count code points. Built from the ledger scanner (the P4b and P4c rules) on 2026-11-22.',
   cases: cases.map(({ name, text }) => {
     const full = expand(text);
     return {

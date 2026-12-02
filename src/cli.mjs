@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
-import { constants, lstat, open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { handoffMarkdown } from './handoff.mjs';
 import { setupAgents } from './install.mjs';
-import { redactSession } from './secrets.mjs';
+import { printWelcome } from './welcome.mjs';
+import { redactSession } from './redact-session.mjs';
 import {
   buildBundle, generateSigningKey, ledgerDatabasePath, loadSigningKey, normalizeFingerprint, signingKeyPath,
   verifyBundle, writeBundle,
 } from './sign.mjs';
 import { inlineText, terminalJson, terminalLabel, terminalLine } from './text.mjs';
 import { clientToken } from './token.mjs';
+import { openCurrentStore, readSmallFile } from './cli/common.mjs';
+import { receiveCommand, receiveFromCommand, shareCommand } from './cli/commands/share.mjs';
 
 const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--project <slug>] [query]\n' +
   '       npm run ledger -- import --provider claude|codex <file.jsonl>\n' +
@@ -22,12 +24,16 @@ const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--proj
   '       npm run ledger -- graph publish <packet.json>\n' +
   '       npm run ledger -- graph read <graph-id>\n' +
   '       npm run ledger -- graph export <graph-id> [<graph-id>...]\n' +
+  '       npm run ledger -- share <graph-id> --out <new-file> | --relay <relay-url>\n' +
+  '       npm run ledger -- receive <parcel-file> | --from <code>\n' +
+  '       npm run ledger -- relay serve [--host <address>] [--port <port>]\n' +
+  '       npm run ledger -- room push <room-id> --out <new-file> | --relay <relay-url> [--full] [--as <party>]\n' +
+  '       npm run ledger -- room pull <update-file> | --from <code> [--as <party>]; room status | forget | renew-origin\n' +
   '       npm run ledger -- artifact add commit|pr|file <repo> <ref> [--project <slug>]\n' +
   '       npm run ledger -- artifact list [--project <slug>] [--limit <n>] [--after <id>]\n' +
   '       npm run ledger -- login\n' +
   '       npm run ledger -- import-t3 <copy-of-statev2.sqlite> [--thread <id>] [--list]\n' +
   '       npm run ledger -- install|uninstall [--agent claude|codex] [--dry-run]';
-const maxGraphPacketBytes = 8 * 1024 * 1024;
 
 // parseArgs errors quote the user's argument, so they are replaced by the usage text.
 function options(args, spec) {
@@ -104,6 +110,28 @@ function command(argv) {
       return { action, path: '/api/sessions/' + positionals[0], sessionId: positionals[0], signDir: values.sign };
     }
   }
+  // Card R1: a parcel carries one graph and the lines it cites to another machine.
+  if (action === 'share') {
+    // Card R2: into a file, or through a relay; one of the two.
+    const { values, positionals } = options(args, { out: { type: 'string' }, relay: { type: 'string' } });
+    const target = values.out ?? values.relay;
+    if (positionals.length === 1 && /^[a-f0-9]{64}$/u.test(positionals[0]) && target && (values.out === undefined) !== (values.relay === undefined)) {
+      return { action, graphId: positionals[0], out: values.out, relay: values.relay };
+    }
+  }
+  if (action === 'receive') {
+    const { values, positionals } = options(args, { from: { type: 'string' } });
+    if (values.from && positionals.length === 0) return { action, code: values.from };
+    if (values.from === undefined && positionals.length === 1 && positionals[0] !== '') return { action, filePath: positionals[0] };
+  }
+  // Card R2: the relay is its own program; it never opens the ledger database.
+  if (action === 'relay' && args[0] === 'serve') {
+    const { values, positionals } = options(args.slice(1), { host: { type: 'string' }, port: { type: 'string' } });
+    const port = values.port === undefined ? 4319 : /^(?:0|[1-9][0-9]{0,4})$/u.test(values.port) ? Number(values.port) : NaN;
+    if (positionals.length === 0 && port <= 65535 && values.host !== '') {
+      return { action: 'relay-serve', relayHost: values.host ?? '127.0.0.1', relayPort: port };
+    }
+  }
   // Card G12: one node-link file for one or more graphs, on stdout.
   if (action === 'graph' && args[0] === 'export' && args.length >= 2 && args.slice(1).every(id => /^[a-f0-9]{64}$/.test(id))) {
     return { action, path: '/api/export?' + new URLSearchParams(args.slice(1).map(id => ['graph', id])), raw: true };
@@ -145,34 +173,10 @@ function command(argv) {
   throw new Error(usage);
 }
 
-async function readGraphPacket(packetPath) {
-  let file;
-  try {
-    file = await open(packetPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error('Graph packet must be a regular file.');
-    if (stat.size > maxGraphPacketBytes) throw new Error('Graph packet exceeds 8 MiB.');
-
-    // Keep the limit if the file grows between stat and read.
-    const buffer = Buffer.allocUnsafe(maxGraphPacketBytes + 1);
-    let size = 0;
-    while (size < buffer.length) {
-      const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
-      if (bytesRead === 0) break;
-      size += bytesRead;
-    }
-    if (size > maxGraphPacketBytes) throw new Error('Graph packet exceeds 8 MiB.');
-    return buffer.subarray(0, size);
-  } catch (error) {
-    if (error.code) throw new Error('Cannot read graph packet file.');
-    throw error;
-  } finally {
-    await file?.close();
-  }
-}
+const readGraphPacket = packetPath => readSmallFile(packetPath, 'Graph packet');
 
 /** Card G8: install or uninstall the MCP server and instruction block for each agent. */
-function setup(mode, args) {
+async function setup(mode, args) {
   const { values, positionals } = parseArgs({
     args,
     options: { agent: { type: 'string' }, 'dry-run': { type: 'boolean', default: false } },
@@ -180,8 +184,15 @@ function setup(mode, args) {
   });
   if (positionals.length || (values.agent !== undefined && !['claude', 'codex'].includes(values.agent))) throw new Error(usage);
   const agents = values.agent ? [values.agent] : ['claude', 'codex'];
-  const { ok, lines } = setupAgents({ mode, agents, dryRun: values['dry-run'] });
-  console.log(lines.join('\n'));
+  const { ok, sections } = setupAgents({ mode, agents, dryRun: values['dry-run'] });
+  // Card U9: at a terminal the lines arrive inside the welcome; piped, they print as before.
+  await printWelcome({
+    title: mode === 'install' ? 'connecting your agents' : 'disconnecting your agents',
+    // Each agent's first line carries its result (ok or !!); the lines under it are details.
+    lines: sections.flatMap(section => section.lines.join('\n').split('\n')
+      .map((text, index) => ({ text, state: index === 0 ? (section.ok ? 'ok' : 'failed') : 'detail' }))),
+    footer: ok ? 'Done.' : 'Some steps did not finish. Fix what the lines above name, then run this again.',
+  });
   if (!ok) process.exitCode = 1;
 }
 
@@ -345,56 +356,30 @@ async function importT3(args) {
   }
 }
 
+// Card P4d: version 1 and 2 bundles were signed before redaction; both verify commands say so.
+const unredactedWarning = 'Warning: this bundle was signed before hand-offs were redacted. ' +
+  'Its hand-off was not checked for secrets; read it with care before you pass it on.';
+
 async function verifyCommand(dir, fingerprint) {
-  const { problems, files, createdAt, session, fingerprint: signer, reviews } = await verifyBundle(dir, { fingerprint });
+  const { problems, files, createdAt, session, fingerprint: signer, reviews, redaction, version } = await verifyBundle(dir, { fingerprint });
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
     throw new Error('Verification failed.');
   }
   const listed = files.map(({ name, bytes }) => name + ' (' + bytes + ' bytes)').join(', ');
-  // Card P3b: version 2 says what the review chain was when it was signed.
+  // Card P3b: version 2 and later say what the review chain was when it was signed.
   const chain = reviews
     ? `Review chain at signing: ${reviews.events} ${reviews.events === 1 ? 'event' : 'events'}, head ${reviews.head}`
     : 'Review chain at signing: not recorded (a version 1 bundle)';
+  // Card P4d: version 3 says what was redacted. The scanner name passed an exact check.
+  const redacted = redaction === null ? `not recorded (a version ${version} bundle)`
+    : `${redaction.findings} ${redaction.findings === 1 ? 'replacement' : 'replacements'}, by ${redaction.scanner}`;
   console.log('Verified: ' + listed + '.\nSession: ' + session + '\nSigned: ' + createdAt +
-    '\nKey fingerprint: ' + signer + '\n' + chain);
+    '\nKey fingerprint: ' + signer + '\n' + chain + '\nRedaction: ' + redacted);
+  if (redaction === null) console.error(unredactedWarning);
   if (fingerprint === undefined) {
     console.error('Warning: the key was not checked. Ask the sender for the key fingerprint ' +
       'and run verify again with --fingerprint.');
-  }
-}
-
-// Read one session straight from the ledger database, in this process (design ADR-2: one
-// core behind CLI, HTTP and MCP). Signing never asks whatever answers on PORT for the
-// content it signs.
-/**
- * Opens the ledger database read-only, only if it is already at this build's schema. It
- * never creates, migrates or writes the file, and the schema check and every read share
- * the one connection, so a file swapped in afterwards is never read instead (card P3c).
- */
-async function openCurrentStore(databasePath, upgradeHint) {
-  try {
-    await lstat(databasePath);
-  } catch (error) {
-    // Never create an empty database just to find no session in it.
-    if (error.code === 'ENOENT') throw new Error('No ledger database. Import a session first, or set CONTEXT_LEDGER_DB.');
-    throw new Error('Cannot open the ledger database.');
-  }
-  // Loaded only here: node:sqlite prints an experimental warning when it loads.
-  const { openStore } = await import('./store.mjs');
-  const { schemaVersion } = await import('./migrate.mjs');
-  try {
-    return openStore(databasePath, { readOnly: true });
-  } catch (error) {
-    if (error.code === 'LEDGER_SCHEMA' && error.version > schemaVersion) {
-      throw new Error(`This ledger database was written by a newer Context Ledger (schema ${error.version}). ` +
-        'Use that version or another CONTEXT_LEDGER_DB.');
-    }
-    if (error.code === 'LEDGER_SCHEMA') {
-      throw new Error('This ledger database has an older schema. Start Context Ledger once with npm start ' +
-        `to upgrade it, then ${upgradeHint} again.`);
-    }
-    throw new Error('Cannot open the ledger database.');
   }
 }
 
@@ -442,6 +427,9 @@ async function reviewsVerifyCommand(trustedHead, bundleDir, fingerprint) {
       for (const problem of bundle.problems) console.error(problem);
       throw new Error('The signed hand-off did not verify, so its review head is not trusted.');
     }
+    // Card P4d review: an audit of a version 1 or 2 bundle also hears that its hand-off was
+    // not redacted, before a version 1 bundle is refused for having no review head.
+    if (bundle.redaction === null) console.error(unredactedWarning);
     if (!bundle.reviews) throw new Error('This signed hand-off is version 1 and records no review head.');
     signed = bundle.reviews;
     trustedHead = signed.head;
@@ -471,13 +459,46 @@ async function reviewsVerifyCommand(trustedHead, bundleDir, fingerprint) {
   console.log(`Review chain verified: ${count}, with the trusted head at event ${result.trustedAt} (${since} added since).\nHead: ${result.head}`);
 }
 
+/** Card R2: run the relay until the process is stopped. */
+async function relayServeCommand(host, port) {
+  const { createRelay, listeningNotice } = await import('./relay.mjs');
+  const { server } = createRelay();
+  await new Promise((resolve, reject) => {
+    // The system's error names the address, which the person typed; a fixed sentence says enough.
+    server.once('error', () => reject(new Error('The relay could not listen on that address and port. It may be in use.')));
+    server.listen(port, host, resolve);
+  });
+  console.log(listeningNotice(server.address()));
+}
+
 async function signCommand(sessionId, signDir) {
   // Load the key first, so a missing key fails before anything is read or written.
   const privateKey = await loadSigningKey(signingKeyPath());
   const { session, reviews } = await readLedgerSession(ledgerDatabasePath(), sessionId);
-  const bundle = buildBundle({ sessionId, markdown: handoffMarkdown(session) + '\n', privateKey, reviews });
+  // Card P4d: what is signed is always the redacted hand-off; there is no way to opt out.
+  const { session: redacted, findings } = redactSession(session);
+  const bundle = buildBundle({
+    sessionId, markdown: handoffMarkdown(redacted) + '\n', findings: findings.length, privateKey, reviews,
+  });
   await writeBundle(signDir, bundle);
-  console.log('Signed hand-off written to ' + terminalLabel(signDir) + '\nKey fingerprint: ' + bundle.fingerprint);
+  console.log('Signed hand-off written to ' + terminalLabel(signDir) + '\n' + redactionLine(findings, sessionId) +
+    '\nKey fingerprint: ' + bundle.fingerprint);
+}
+
+/** The sender's summary of what signing redacted: counts only, never a value or preview. */
+function redactionLine(findings, sessionId) {
+  if (findings.length === 0) {
+    return 'Redacted: nothing; the secret checks found no value. They cannot find every secret, so read handoff.md before you send it.';
+  }
+  // Counted by transcript line (one message each), with the source name named apart.
+  const lines = new Set(findings.filter(finding => finding.line !== null).map(finding => finding.line)).size;
+  const source = findings.some(finding => finding.line === null);
+  const where = [lines ? `${lines} transcript ${lines === 1 ? 'line' : 'lines'}` : '', source ? 'the source name' : '']
+    .filter(Boolean).join(' and ');
+  // A marker can cover several values that sat together, so the count is of replacements.
+  return `Redacted: ${findings.length} ${findings.length === 1 ? 'replacement' : 'replacements'} in ${where}, ` +
+    'each a [REDACTED <kind>] marker. ' +
+    `Run npm run ledger -- redact ${sessionId} to see where. Read handoff.md before you send it.`;
 }
 
 // The hand-off renderer keeps ZWNJ, ZWJ and tabs; the redaction view escapes every format
@@ -516,11 +537,16 @@ function redactionOutput(session, format) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === 'import-t3') return importT3(argv.slice(1));
+  if (argv[0] === 'room' && ['push', 'pull', 'status', 'forget', 'renew-origin'].includes(argv[1])) return (await import('./cli/commands/room.mjs')).roomSyncCommand(argv.slice(1));
   // Card G8: setup edits the agents' own config files and needs no server.
   if (argv[0] === 'install' || argv[0] === 'uninstall') return setup(argv[0], argv.slice(1));
-  const { action, path, packetPath, body, login, sessionId, provider, filePath, raw, signDir, dir, fingerprint, format, id, head } = command(argv);
+  const { action, path, packetPath, body, login, sessionId, provider, filePath, raw, signDir, dir, fingerprint, format, id, head, graphId, out, relay, code, relayHost, relayPort } = command(argv);
   // Card I1: a file import opens the database itself, so it needs no running server or token.
   if (action === 'import') return importFile(provider, filePath);
+  // Card R1: parcels are read from and stored into the database in this process too.
+  if (action === 'share') return shareCommand(graphId, out, relay);
+  if (action === 'receive') return code === undefined ? receiveCommand(filePath) : receiveFromCommand(code);
+  if (action === 'relay-serve') return relayServeCommand(relayHost, relayPort);
   // Card P4a: keys, signing and checking work on local files; signing reads the session
   // from the ledger database in this process, never from whatever answers on PORT.
   if (action === 'keygen') {

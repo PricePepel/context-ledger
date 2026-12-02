@@ -15,13 +15,15 @@ import json
 import math
 import os
 import random
+import sys
 import time
 
 import torch
 import torch.nn.functional as F
 
-from .data import doc_text, f1, question_suffix, squad, wikitext
-from .mapper import calibrate_sigma, parameter_count
+from .data import (CALIBRATION_DOCS, calibration_chunk, close_torn_line, doc_text, f1, question_suffix, squad,
+                   wikitext)
+from .mapper import SigmaStats, parameter_count
 from .pair import RECEIVER, SENDER, TransferPair
 
 DEV_TITLES = 20  # SQuAD train articles kept out of training, for dev F1 during training
@@ -81,7 +83,7 @@ def stage2_loss(pair, batch, suffixes, targets):
 def qa_sample(pair, row):
     """Document, then question + answer; loss on the answer and the end-of-turn token."""
     question = pair.receiver_tok(question_suffix(row["question"]), add_special_tokens=False)["input_ids"]
-    answer = pair.receiver_tok(row["answers"][0] + "<|im_end|>", add_special_tokens=False)["input_ids"]
+    answer = pair.receiver_tok(row["answers"][0] + pair.end_text, add_special_tokens=False)["input_ids"]
     # Token t's logits predict token t+1: mark the last question token's successor onward.
     return doc_text(row["context"]), question + answer, [0] * len(question) + [1] * len(answer)
 
@@ -111,6 +113,61 @@ def nmse(pair, batches):
     return sum(values) / len(values)
 
 
+def gpu_reserved():
+    """GPU memory torch holds right now, in GiB."""
+    if not torch.cuda.is_available():
+        return {}
+    return {"reservedGiB": round(torch.cuda.memory_reserved() / 2 ** 30, 2)}
+
+
+def gpu_peak():
+    """Peak GPU memory of this process so far, in GiB: what the tensors took and what torch
+    held for them. The second is what has to fit on the card."""
+    if not torch.cuda.is_available():
+        return {}
+    return {"peakAllocatedGiB": round(torch.cuda.max_memory_allocated() / 2 ** 30, 2),
+            "peakReservedGiB": round(torch.cuda.max_memory_reserved() / 2 ** 30, 2)}
+
+
+GPU_SHARE = 0.92  # of the card; the rest is for the desktop and for CUDA's own context
+
+
+def cap_gpu_memory(share=GPU_SHARE):
+    """Keep this process inside the card's own memory.
+
+    Under WSL an allocation past the card's memory does not fail: it goes to host memory
+    and every step slows down several times over, silently (L5 run 1: 1.07 s per step at
+    16.0 of 16 GiB, 0.48 s with room to spare). With a cap, torch first reuses the blocks it
+    has cached, and a run that really does not fit stops with an out-of-memory error that
+    the caller can act on.
+    """
+    if torch.cuda.is_available():
+        torch.cuda.set_per_process_memory_fraction(share)
+
+
+def release_calibration_memory():
+    """Hand torch's cached GPU blocks back after sigma calibration, and start the peak
+    counters again so they describe training.
+
+    Calibration prefills 16 batches of 16 documents and keeps every cache until sigma is
+    computed. On Phi-3.5-mini to Qwen2.5-1.5B that is 13.2 GiB in use at its peak, and torch
+    keeps 17.5 GiB reserved afterwards for a training loop that needs 11.5 GiB. On a 16 GiB
+    card under WSL the reserve spills into host memory and every step runs about ten times
+    slower (L5, run 1).
+    """
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+
+
+DIVERGED = 3  # exit code of a run stopped for a loss or gradient that is not a number
+
+
+def finite(loss, norm):
+    """Whether a step's loss and gradient norm are both finite numbers."""
+    return bool(torch.isfinite(loss.detach()).all()) and math.isfinite(float(norm))
+
+
 def fits(pair, text, max_tokens):
     return (len(pair.receiver_tok(text, add_special_tokens=False)["input_ids"]) <= max_tokens and
             len(pair.sender_tok(text, add_special_tokens=False)["input_ids"]) <= max_tokens)
@@ -134,13 +191,16 @@ def main():
     parser.add_argument("--resume", help="checkpoint to start stage 2 from (skips stage 1)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--sender", default=SENDER, help="Hugging Face id of the sender model")
-    parser.add_argument("--receiver", default=RECEIVER, help="Hugging Face id of the receiver model (ChatML template)")
+    parser.add_argument("--receiver", default=RECEIVER, help="Hugging Face id of the receiver model")
     args = parser.parse_args()
     os.makedirs(os.path.expanduser(args.out), exist_ok=True)
     out = os.path.expanduser(args.out)
     log_path = os.path.join(out, "log.jsonl")
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
+    cap_gpu_memory()
+
+    close_torn_line(log_path)
 
     def log(**fields):
         fields["time"] = round(time.time(), 1)
@@ -150,7 +210,7 @@ def main():
 
     config = dict(dim=args.dim, heads=args.heads, ffn=args.ffn, blocks=args.blocks)
     pair = TransferPair(sender=args.sender, receiver=args.receiver, mapper_config=config, checkpoint=args.resume)
-    log(event="start", args=vars(args), mapperParams=parameter_count(pair.mapper))
+    log(event="start", args=vars(args), mapperParams=parameter_count(pair.mapper), alignmentRule=pair.alignment)
 
     squad_train, squad_dev = split_squad(args.seed)
     dev_rows = [r for r in random.Random(1).sample(squad_dev, 300) if fits(pair, doc_text(r["context"]), args.max_tokens)][:100]
@@ -168,12 +228,21 @@ def main():
 
     # ---------------------------------------------------------------- stage 1
     if not args.resume:
-        calib = [pair.pair([doc_text(p) for p in rng.sample(wiki, 16)], args.max_tokens) for _ in range(16)]
-        caches = [pair.receiver_cache(b) for b in calib]
-        pair.mapper.sigma.copy_(calibrate_sigma([c.keys for c in caches], [c.values for c in caches],
-                                                [b.receiver_mask for b in calib]).to(pair.device))
-        del caches
-        log(event="calibrated", sigmaKeys=round(float(pair.mapper.sigma[..., 0].mean()), 4),
+        # One calibration batch on the GPU at a time: with all 16 caches held at once a pair
+        # with a 3B receiver does not fit before training has even started (Codex review, L5).
+        stats = SigmaStats()
+        chunk = calibration_chunk(args.batch1)
+        for _ in range(16):
+            docs = [doc_text(p) for p in rng.sample(wiki, CALIBRATION_DOCS)]
+            for at in range(0, CALIBRATION_DOCS, chunk):
+                calib = pair.pair(docs[at:at + chunk], args.max_tokens)
+                cache = pair.receiver_cache(calib)
+                stats.add(cache.keys, cache.values, calib.receiver_mask)
+                del cache, calib
+        pair.mapper.sigma.copy_(stats.sigma().to(pair.device))
+        calibration_peak = {f"calibration{key[0].upper()}{key[1:]}": value for key, value in gpu_peak().items()}
+        release_calibration_memory()
+        log(event="calibrated", **gpu_reserved(), **calibration_peak, sigmaKeys=round(float(pair.mapper.sigma[..., 0].mean()), 4),
             sigmaValues=round(float(pair.mapper.sigma[..., 1].mean()), 4))
         optimizer = torch.optim.AdamW(params, lr=args.lr1, betas=(0.9, 0.95), weight_decay=1e-3)
         log(event="stage1", nmse=round(nmse(pair, val_batches), 4), step=0)
@@ -189,13 +258,16 @@ def main():
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
+            if not finite(loss, norm):
+                log(event="diverged", stage=1, step=step + 1)
+                sys.exit(DIVERGED)
             optimizer.step()
             if (step + 1) % 100 == 0:
                 log(event="stage1", step=step + 1, loss=round(float(loss), 4), grad=round(float(norm), 3),
-                    secPerStep=round((time.time() - started) / (step + 1), 3))
+                    secPerStep=round((time.time() - started) / (step + 1), 3), **gpu_reserved())
             if (step + 1) % 1000 == 0 or step + 1 == args.stage1_steps:
                 log(event="stage1-eval", step=step + 1, nmse=round(nmse(pair, val_batches), 4),
-                    devF1=round(dev_f1(pair, dev_rows[:50]), 4))
+                    devF1=round(dev_f1(pair, dev_rows[:50]), 4), **gpu_peak())
         checkpoint_id = pair.save(os.path.join(out, "stage1.pt"), {"stage": 1, "steps": args.stage1_steps})
         log(event="saved", path="stage1.pt", id=checkpoint_id)
 
@@ -221,19 +293,25 @@ def main():
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
+        if not finite(loss, norm):
+            # A checkpoint saved before this point does not make the pair a result: the
+            # eval's rule counts a run that diverges as failed.
+            log(event="diverged", stage=2, step=step + 1)
+            sys.exit(DIVERGED)
         optimizer.step()
         if (step + 1) % 100 == 0:
             log(event="stage2", step=step + 1, loss=round(float(loss), 4), grad=round(float(norm), 3),
-                secPerStep=round((time.time() - started) / (step + 1), 3))
+                secPerStep=round((time.time() - started) / (step + 1), 3), **gpu_reserved())
         if (step + 1) % 500 == 0 or step + 1 == args.stage2_steps:
             score = dev_f1(pair, dev_rows)
-            log(event="stage2-eval", step=step + 1, devF1=round(score, 4), nmse=round(nmse(pair, val_batches), 4))
+            log(event="stage2-eval", step=step + 1, devF1=round(score, 4), nmse=round(nmse(pair, val_batches), 4),
+                **gpu_peak())
             if score > best:
                 best = score
                 checkpoint_id = pair.save(os.path.join(out, "best.pt"), {"stage": 2, "step": step + 1, "devF1": score})
-                log(event="saved", path="best.pt", id=checkpoint_id, devF1=round(score, 4))
+                log(event="saved", path="best.pt", id=checkpoint_id, devF1=round(score, 4), step=step + 1)
     pair.save(os.path.join(out, "last.pt"), {"stage": 2, "steps": args.stage2_steps})
-    log(event="done", bestDevF1=round(best, 4))
+    log(event="done", bestDevF1=round(best, 4), **gpu_peak())
 
 
 if __name__ == "__main__":

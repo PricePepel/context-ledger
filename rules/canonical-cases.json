@@ -1,5 +1,5 @@
 {
-  "about": "Card W2: the canonical forms of text in which the gateway (runtime/latent_team/gateway.py, canon_ranges) and the ledger (src/secrets.mjs, canonicalRanges) look for copies of known values. Each case lists the parts of a text (a string, or a code point as {char}), the values looked for, and every distinct piece of the text a match covers. tests/secret-rules.test.mjs and runtime/tests/test_gateway.py both run these cases, so the two languages read the same forms. Synthetic values only.",
+  "about": "Card W2: the canonical forms of text in which the gateway (runtime/latent_team/gateway.py, canon_ranges) and the ledger (src/secrets.mjs, canonicalRanges) look for copies of known values. Each case lists the parts of a text (a string, or a code point as {char}), the values looked for, and every distinct piece of the text a match covers. tests/security/secret-rules.test.mjs and runtime/tests/latent_team/test_gateway.py both run these cases, so the two languages read the same forms. Synthetic values only.",
   "cases": [
     {
       "name": "an escaped hyphen",

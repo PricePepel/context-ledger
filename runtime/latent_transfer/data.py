@@ -17,6 +17,49 @@ DOC_PREFIX = "<|im_start|>user\nRead this passage.\n\n"
 END = "<|im_end|>"
 
 
+def single_token(tokenizer, text):
+    """The id of `text` when the tokenizer writes it as one token of its own, else None.
+
+    A tokenizer that turns any unknown string into its one unknown token would pass a
+    length check with a marker it does not have, so that id only counts when the text is
+    the unknown token itself (GPT-2 style tokenizers use one token as end and unknown).
+    """
+    if not text:
+        return None
+    ids = tokenizer(text, add_special_tokens=False)["input_ids"]
+    if len(ids) != 1 or not isinstance(ids[0], int):
+        return None
+    unknown = getattr(tokenizer, "unk_token_id", None)
+    if unknown is not None and ids[0] == unknown and text != getattr(tokenizer, "unk_token", None):
+        return None
+    return ids[0]
+
+
+def end_marker(tokenizer):
+    """The text that ends a receiver's answer in stage 2, and the token decoding stops at.
+
+    ChatML's `<|im_end|>` when the receiver's tokenizer has it as one token (Qwen, SmolLM2).
+    Any other receiver would spell it out piece by piece, learn to write those pieces and
+    never stop, so it gets its own end-of-sequence token instead.
+    """
+    if single_token(tokenizer, END) is not None:
+        return END
+    own = getattr(tokenizer, "eos_token", None)
+    if single_token(tokenizer, own) is not None:
+        return own
+    raise ValueError("The receiver's tokenizer has neither <|im_end|> nor an end-of-sequence token of its own.")
+
+
+def end_ids(tokenizer):
+    """The token ids greedy decoding stops at: the end marker and the tokenizer's own
+    end-of-sequence id when it has one. Never None and never the unknown token by accident."""
+    ids = {single_token(tokenizer, end_marker(tokenizer))}
+    own = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(own, int):
+        ids.add(own)
+    return ids
+
+
 def doc_text(passage):
     return DOC_PREFIX + passage.strip()
 
@@ -89,6 +132,32 @@ def sample(rows, count, seed):
     rows = list(rows)
     random.Random(seed).shuffle(rows)
     return rows[:count]
+
+
+CALIBRATION_DOCS = 16  # documents per calibration draw, and the most one prefill holds
+
+
+def calibration_chunk(batch1):
+    """How many of a draw's 16 documents are prefilled at once: all of them at the recipe's
+    stage 1 batch of 4 (as every run so far), fewer when a run was started with smaller
+    batches because it had run out of memory. The draws, and so the random stream that
+    follows them, are the same either way."""
+    return max(1, min(CALIBRATION_DOCS, batch1 * 4))
+
+
+def close_torn_line(log_path):
+    """End a log whose last line was cut off, so the next event starts on a line of its own
+    and a reader that skips the broken line does not lose the event after it."""
+    try:
+        with open(log_path, "rb+") as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                return
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                handle.write(b"\n")
+    except FileNotFoundError:
+        pass
 
 
 # SQuAD's official answer normalization and token F1.

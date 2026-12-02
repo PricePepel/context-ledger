@@ -82,6 +82,9 @@ export function contextText(graph, session, { lookupGraph, scope } = {}) {
       : []),
     `session: ${packet.sessionId}`,
     `graph: ${graph.id}`,
+    // Card G9c: name the current decisions and constraints a scoped briefing left out.
+    ...[...(graph.leftOutNodes ?? [])].sort(compareBy('kind', 'id'))
+      .map(node => `left out: ${node.kind} ${node.id}: ${inlineText(node.label)}`),
     // Card G9: a scoped briefing says what it left out, as its last line.
     ...(scope ? [scope] : []),
   ]);
@@ -130,6 +133,9 @@ export function graphContext(graph, session, { question, budget, ...options } = 
       graphTokens,
       savedTokens: handoffTokens - graphTokens,
       savedShare: handoffTokens ? Math.round((1 - graphTokens / handoffTokens) * 1000) / 1000 : 0,
+      // Card R1: a session received from another machine holds only the lines the graph
+      // cites, so the saving is against those lines, not against the whole transcript.
+      ...(session.excerpts === true ? { baseline: 'excerpts' } : {}),
     },
   };
 }

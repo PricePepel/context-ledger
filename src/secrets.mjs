@@ -13,8 +13,21 @@
 
 import secretRules from '../rules/secret-rules.json' with { type: 'json' };
 
+// Card H18: the copy search (P4d, P4e) is in src/secret-copies.mjs and redactSession in
+// src/redact-session.mjs, so this file stays within its size budget. mixed, decoded,
+// quotedEnd, freeTextLeads and candidates are exported for them.
+
+/**
+ * The scanner's name and rule version, as a signed hand-off records it (P4d). Change the
+ * number whenever a rule is added, removed or changed, so a receiver can tell which
+ * checks a bundle was redacted with.
+ */
+export const scannerName = 'context-ledger-secrets/2';
+// Card P4e: /2 checks long copies whole (P4e); /1 bundles, signed by P4d builds, still verify.
+export const knownScanners = Object.freeze(['context-ledger-secrets/1', scannerName]);
+
 // Keys have letters and digits; a long hyphenated word that starts with sk- does not.
-const mixed = value => /[A-Za-z]/u.test(value) && /[0-9]/u.test(value);
+export const mixed = value => /[A-Za-z]/u.test(value) && /[0-9]/u.test(value);
 const base64url = /[A-Za-z0-9_-]/u;
 
 /** The end of a run of characters matching cls, starting at from. */
@@ -39,7 +52,7 @@ function escapeAt(text, i) {
 }
 
 /** A quoted value with its escapes decoded, so a check sees the real characters. */
-function decoded(value) {
+export function decoded(value) {
   let out = '';
   for (let i = 0; i < value.length;) {
     const escape = escapeAt(value, i);
@@ -80,7 +93,7 @@ function escapedRunEnd(text, from, cls) {
  * unescaped quote, or the end of the line, whichever comes first. A backslash never
  * escapes a line break.
  */
-function quotedEnd(text, from, quote) {
+export function quotedEnd(text, from, quote) {
   for (let at = from; at < text.length; at += 1) {
     const character = text[at];
     if (character === '\n' || character === '\r' || character === quote) return at;
@@ -132,7 +145,7 @@ const nameKeywords = secretRules.freeText.nameKeywords.join('|');
  * only when the quote is there, so long runs of spaces before a non-Bearer value do not
  * backtrack.
  */
-const freeTextLeads = [
+export const freeTextLeads = [
   { kind: 'bearer-token', lead: new RegExp(secretRules.freeText.bearerLead, 'giu') },
   { kind: 'assigned-secret', lead: new RegExp(secretRules.freeText.assignedLead.replace('{keywords}', nameKeywords), 'giu') },
 ];
@@ -210,6 +223,7 @@ const placeholderAt = (text, start, stop) => stop - start <= judgedMax && isPlac
  */
 function lineTails(text, otherLeads = []) {
   const found = [];
+  const longs = [];   // whether each found candidate's judged value is past maxJudged
   const leads = [...otherLeads];
   for (const rule of freeTextLeads) {
     const pattern = new RegExp(rule.lead.source, rule.lead.flags);
@@ -236,7 +250,8 @@ function lineTails(text, otherLeads = []) {
       const long = valueEnd - start > judgedMax;
       if (!long && isPlaceholder(text.slice(start, valueEnd))) continue;
       const closed = Boolean(quote) && valueEnd < end;
-      const candidate = { kind: rule.kind, start, end, prefix: 0, valueEnd, closed, long };
+      // The quote is kept for the copy search (P4d): it may stand before Bearer, not the value.
+      const candidate = { kind: rule.kind, start, end, prefix: 0, valueEnd, closed, quote };
       if (quote && !closed) {
         // The judged value runs to the line end ("x". is not a stand-in), but what the quotes
         // hold is a value of its own (review W2-14).
@@ -245,13 +260,14 @@ function lineTails(text, otherLeads = []) {
         if (close < end && close > start) candidate.quotedEnd = close;
       }
       found.push(candidate);
+      longs.push(long);
       // After a closed quote, the next lead is looked for after it; otherwise right after this lead.
       pattern.lastIndex = Math.max(pattern.lastIndex, closed ? valueEnd + 1 : start);
     }
   }
   leads.sort((a, b) => a - b);
   const kept = [];
-  for (const candidate of found) {
+  found.forEach((candidate, index) => {
     const stop = candidate.valueEnd;
     let low = 0;
     let high = leads.length;
@@ -263,13 +279,12 @@ function lineTails(text, otherLeads = []) {
     const later = low < leads.length && leads[low] < stop ? leads[low] : null;
     // A long value is a stand-in as P4c judged it (review W2-17), judged once: a value that
     // holds another assignment never is one, so only the last on its line, or a quoted one,
-    // is read by the stand-in rules.
-    const long = candidate.long;
-    delete candidate.long;
-    if (long && later === null && isPlaceholder(text.slice(candidate.start, stop))) continue;
+    // is read by the stand-in rules. (The flag is kept apart, in longs: deleting a property
+    // from each candidate made later reads of it slow.)
+    if (longs[index] && later === null && isPlaceholder(text.slice(candidate.start, stop))) return;
     candidate.coreEnd = later !== null && !candidate.closed ? later : stop;
     kept.push(candidate);
-  }
+  });
   return kept;
 }
 
@@ -440,7 +455,7 @@ function privateKeys(text) {
 }
 
 /** Every candidate span, each with the rank of its rule (lower is more specific). */
-function candidates(text) {
+export function candidates(text) {
   const all = [];
   for (const candidate of privateKeys(text)) all.push({ ...candidate, rank: 0 });
   for (const candidate of jwts(text)) all.push({ ...candidate, rank: 1 });
@@ -645,32 +660,4 @@ export function redactText(text, findings = findSecrets(text)) {
 /** What may be shown of a finding: its known public prefix, never any other character. */
 export function maskedPreview(text, finding) {
   return `${text.slice(finding.start, finding.start + finding.prefix)}…`;
-}
-
-/**
- * A copy of the session with its source name and every message redacted, and the
- * findings. Each finding has a line (null for the source name), a kind, a length and a
- * masked preview, never a value.
- */
-export function redactSession(session) {
-  const findings = [];
-  const record = (text, line) => {
-    const found = findSecrets(text);
-    for (const finding of found) {
-      findings.push({ line, kind: finding.kind, length: finding.end - finding.start, preview: maskedPreview(text, finding) });
-    }
-    return found.length ? redactText(text, found) : text;
-  };
-  const source = typeof session.source === 'string' ? record(session.source, null) : session.source;
-  const messages = session.messages.map(message => {
-    const redacted = { ...message, text: record(message.text, message.line) };
-    // Card I3: an agent turn's paths are printed in its heading, so they are checked too.
-    if (message.role === 'agent') {
-      for (const field of ['author', 'recipient']) {
-        if (typeof message[field] === 'string') redacted[field] = record(message[field], message.line);
-      }
-    }
-    return ['text', 'author', 'recipient'].every(field => redacted[field] === message[field]) ? message : redacted;
-  });
-  return { session: { ...session, source, messages }, findings };
 }

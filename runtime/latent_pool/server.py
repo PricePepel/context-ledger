@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from . import ApiError
 from .mappers import MapperRegistry
 from .transfer import register_from_env
+from latent_hub.serve import register_hub_from_env
 from .team_service import SseResponse, register_team_from_env, sse_bytes
 from .pool import REQUEST_DEADLINE_SECONDS, SLOT_WAIT_SECONDS, LatentPool
 from .vllm_client import VllmClient
@@ -308,7 +309,7 @@ class LatentServer(ThreadingHTTPServer):
             "/latent/warm": {"POST": self.pool.warm},
             "/latent/read": {"POST": self.pool.read},
             # Handlers get the body and a callable that reports a departed client.
-            "/latent/mappers": {"GET": lambda _body, _gone: {"pairs": self.registry.pairs()}},
+            "/latent/mappers": {"GET": lambda _body, _gone: self.registry.listing()},
             "/latent/transfer": {"POST": lambda body, _gone: self.registry.transfer(body)},
             # M2c: the latent agent team, and the same team as an OpenAI-compatible model.
             "/latent/team": {"POST": lambda body, gone: self._team()(body, gone)},
@@ -343,7 +344,8 @@ class LatentServer(ThreadingHTTPServer):
 def main():
     config = load_config()
     server = LatentServer(config, team=register_team_from_env(os.environ))
-    if register_from_env(server.registry, config.root, os.environ):
+    hub = register_hub_from_env(server.registry, os.environ)
+    if register_from_env(server.registry, config.root, os.environ) or hub:
         print(f"mapper pairs: {server.registry.pairs()}", flush=True)
     print(
         f"latent pool on http://127.0.0.1:{server.server_port} "

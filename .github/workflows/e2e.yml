@@ -20,10 +20,13 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      # Card H9: the AGENTS.md section 6 rules, on every tracked file, before anything is installed.
+      - run: node scripts/check.mjs
       - run: npm ci
       - run: npm run -s test:graph
       # A test file that hangs fails on its own after five minutes instead of holding the job.
-      - run: node --test --test-timeout=300000 tests/*.test.mjs
+      # Quoted so node, not the shell, expands it: test files in subfolders run too (card H18).
+      - run: node --test --test-timeout=300000 "tests/**/*.test.mjs"
         shell: bash
       # System packages for Chromium are only needed on Linux.
       - run: npx playwright install --with-deps chromium

@@ -50,16 +50,18 @@ export const graphSections = [['readyActionIds'], ['currentDecisionIds'], ['open
   ['packet', 'nodes'], ['packet', 'edges'], ['packet', 'links'], ['quotedNodeIds'], ['inferredNodeIds']];
 // Item numbers must not move between calls. Every room section but agreedProposalIds has
 // a length fixed by the two graph snapshots; that one changes with people's choices, so
-// it comes last, where a change cannot shift the numbers of any other item.
+// it comes last, where a change cannot shift the numbers of any other item. Card R3: the
+// review events pulled from another machine change with pulls, so they come after it,
+// paged rather than repeated on every page (Codex round 8).
 export const roomSections = [['proposals'], ['parties', 0, 'nodes'], ['parties', 1, 'nodes'],
   ...[0, 1].flatMap(index => ['readyActionIds', 'currentDecisionIds', 'openQuestionIds'].map(key => ['parties', index, key])),
-  ['agreedProposalIds']];
+  ['agreedProposalIds'], ['parties', 0, 'syncedReviews'], ['parties', 1, 'syncedReviews']];
 export const validGraph = data => isObject(data?.graph) && isObject(data.graph.packet)
   && graphSections.every(([first, second]) => arrayOrAbsent(second ? data.graph[first][second] : data.graph[first]));
 export const validRoom = data => isObject(data?.room) && arrayOrAbsent(data.room.proposals) && arrayOrAbsent(data.room.agreedProposalIds)
   && Array.isArray(data.room.parties) && data.room.parties.length === 2
   && data.room.parties.every(party => isObject(party)
-    && ['nodes', 'readyActionIds', 'currentDecisionIds', 'openQuestionIds'].every(key => arrayOrAbsent(party[key])));
+    && ['nodes', 'readyActionIds', 'currentDecisionIds', 'openQuestionIds', 'syncedReviews'].every(key => arrayOrAbsent(party[key])));
 export const asOfCall = ' Choices and states are as of this call.';
 export const pastEnd = suffix => (from, total) => `No items at or after ${from}; there are ${total}.${suffix}`;
 

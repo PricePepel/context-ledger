@@ -16,7 +16,10 @@
     "public/",
     "schemas/",
     "rules/latent-rules.json",
-    "rules/secret-rules.json"
+    "rules/secret-rules.json",
+    "docs/brand/tokens.css",
+    "docs/brand/ctm-logo.svg",
+    "docs/brand/fonts/"
   ],
   "type": "module",
   "engines": {
@@ -25,7 +28,10 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "playwright test",
-    "test:graph": "node --test tests/graph.test.mjs",
+    "test:graph": "node --test tests/graph/graph.test.mjs",
+    "test:unit": "node scripts/run-tests.mjs unit",
+    "test:slow": "node scripts/run-tests.mjs slow",
+    "test:node": "node scripts/run-tests.mjs all",
     "ledger": "node src/cli.mjs"
   },
   "devDependencies": {
