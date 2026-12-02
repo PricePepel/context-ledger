@@ -1,6 +1,7 @@
 // X1 v3: held-out questions for the shared memory (docs/evals.md, "X1 v3").
 //
-//   node evals/bridge/run3.mjs --run [--dry-run] [--max-usd 20]   Fable writes (named | broad), Astra reads all of it
+//   node evals/bridge/run3.mjs --run [--dry-run] [--max-usd 20] [--seeds 61001,61002] [--briefs broad]
+//                                                                  Fable writes (named | broad), Astra reads all of it
 //   node evals/bridge/run3.mjs --report                            accuracy by brief and the pass rule
 //
 // Rows and memories stay in the Git-ignored .context-ledger/benchmarks/ folder. Resumable: a row
@@ -25,11 +26,14 @@ const ROWS = 'bridge3-rows.jsonl';
 const load = path => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
 const charge = (who, r, base) => modelledCost(who, { netInput: Math.max(0, r.input - base[who].baseline), output: r.output });
 
+/** The memory as the reader sees it: every record, one per line. */
+const memoryText = memory => memory.records.map((r, i) => renderRecord(r, i)).join('\n');
+const tokensOf = text => Math.round(text.length / 4);
+
 /** The reader's message: the whole memory, then the checklist with the held-out questions after it. */
 export function message3(context, memory, held) {
   const list = [...context.questions, ...held].map(q => `${q.id} (${q.format}): ${q.question}`).join('\n');
-  const shared = memory.records.map((r, i) => renderRecord(r, i)).join('\n');
-  return `${context.task}\n\nShared work log (shared project memory, every record):\n${shared}\n\nRelease checklist:\n${list}\n`;
+  return `${context.task}\n\nShared work log (shared project memory, every record):\n${memoryText(memory)}\n\nRelease checklist:\n${list}\n`;
 }
 
 /** One brief on one context: build its memory if needed (Fable), then Astra answers. Returns the row. */
@@ -52,7 +56,9 @@ export async function runOne(context, brief, base, options) {
   const answer = await call('astra', { system: SYSTEM2, message: text, maxUsd: 3, cli: options.cli });
   const readCost = answer.input > 0 ? charge('astra', answer, base) : 0;
   row.charged += readCost;
-  Object.assign(row, { records: memory.records.length, memoryTokens: Math.round(text.length / 4), buildCost: memory.buildCost ?? null,
+  // memoryTokens is the memory alone; messageTokens is the whole reader message (task, memory, questions).
+  Object.assign(row, { records: memory.records.length, memoryTokens: tokensOf(memoryText(memory)), messageTokens: tokensOf(text),
+    buildCost: memory.buildCost ?? null,
     buildOutput: memory.buildOutput ?? null, missing });
   if (answer.infra) return { ...row, infra: answer.infra };
   const checklist = gradeReply2(context, answer.reply);
@@ -93,19 +99,31 @@ export async function run3(options) {
 export function report3(dir) {
   const last = new Map();
   for (const r of load(join(dir, ROWS))) if (!r.infra) last.set(`${r.context}|${r.brief}`, r);
-  const rows = [...last.values()];
-  const mean = xs => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
+  // Rows written before messageTokens existed stored the whole message as memoryTokens; for those the
+  // memory alone is measured from the saved memory file.
+  const sizes = r => {
+    if (r.messageTokens !== undefined) return { memory: r.memoryTokens, message: r.messageTokens };
+    const memory = loadMemory(dir, BRIEFS[r.brief].writer, r.context);
+    return { memory: memory ? tokensOf(memoryText(memory)) : null, message: r.memoryTokens ?? null };
+  };
+  const rows = [...last.values()].map(r => ({ ...r, sizes: sizes(r) }));
+  const mean = xs => (xs.length && xs.every(x => typeof x === 'number') ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
   const by = brief => rows.filter(r => r.brief === brief);
   const out = {};
   for (const brief of ['named', 'broad']) {
     const xs = by(brief);
     out[brief] = { contexts: xs.length, checklist: mean(xs.map(r => r.accuracy)), heldOut: mean(xs.map(r => r.heldOut)),
-      records: mean(xs.map(r => r.records)), memoryTokens: mean(xs.map(r => r.memoryTokens)), buildCost: mean(xs.map(r => r.buildCost ?? 0)) };
+      records: mean(xs.map(r => r.records)), memoryTokens: mean(xs.map(r => r.sizes.memory)),
+      messageTokens: mean(xs.map(r => r.sizes.message)), buildCost: mean(xs.map(r => r.buildCost ?? 0)),
+      perContext: Object.fromEntries(xs.map(r => [r.context, { checklist: r.accuracy, heldScores: r.heldScores, records: r.records }])) };
   }
   const pairs = by('broad').map(b => [b, by('named').find(n => n.context === b.context)]).filter(([, n]) => n);
   const heldWins = pairs.filter(([b, n]) => b.heldOut > n.heldOut).length;
-  const checklistHeld = pairs.every(([b, n]) => b.accuracy >= n.accuracy - 0.05);
-  out.pass = { pairs: pairs.length, heldWins, checklistWithin005: checklistHeld, passes: pairs.length === 3 && heldWins >= 2 && checklistHeld };
+  // "Within 0.05" is one-sided (clarified in docs/evals.md): broad may score higher, but not more than 0.05 lower.
+  // The 1e-9 keeps an exact 0.05 drop from failing on floating-point error.
+  const checklistHeld = pairs.every(([b, n]) => b.accuracy >= n.accuracy - 0.05 - 1e-9);
+  out.pass = { pairs: pairs.length, heldWins, checklistNotLowerBy005: checklistHeld,
+    passes: pairs.length === 3 && heldWins >= 2 && checklistHeld };
   return out;
 }
 
@@ -117,7 +135,18 @@ async function main() {
   for (const name of [ROWS, 'memory']) insideBench(join(dir, name), DIR);
   if (args.includes('--report')) { console.log(terminalJson(report3(dir))); return; }
   if (args.includes('--run')) {
-    console.log(terminalJson(await run3({ dir, dryRun: args.includes('--dry-run'), maxUsd: Number(value('--max-usd') ?? 20) })));
+    const maxUsd = Number(value('--max-usd') ?? 20);
+    if (!Number.isFinite(maxUsd) || maxUsd < 0) throw new Error('--max-usd must be a number of dollars, 0 or more.');
+    const list = (name, ok) => {
+      const raw = value(name);
+      if (raw === undefined) return undefined;
+      const xs = raw.split(',').map(s => s.trim()).filter(Boolean);
+      if (!xs.length || !xs.every(ok)) throw new Error(`${name} has a value it does not accept.`);
+      return xs;
+    };
+    const seeds = list('--seeds', s => /^\d+$/u.test(s))?.map(Number);
+    const briefs = list('--briefs', b => Object.hasOwn(BRIEFS, b));
+    console.log(terminalJson(await run3({ dir, dryRun: args.includes('--dry-run'), maxUsd, seeds, briefs })));
     return;
   }
   throw new Error('Use --run or --report.');

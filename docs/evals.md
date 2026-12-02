@@ -7777,7 +7777,8 @@ With 3 contexts this is a direction, not a measurement, and the report says so.
 
 **Not in this card.** More contexts, 120k logs, Fable as reader, and a memory updated as the work happens.
 
-Clarifications: none.
+Clarifications:
+- 2026-12-02, after the run, from the independent review: in rule 2, "within 0.05 of `named`'s" means `broad` may score higher than `named` but not more than 0.05 lower. That is what the code checked from the first run (`evals/bridge/run3.mjs`, `report3`), and it matches the card's question ("without losing the named facts"). Read as two-sided, the rule would fail 61001 and 61002, where `broad` scores 0.07 *higher*. This clarification changes no number and no verdict.
 
 ### X1 v3 results (run 2026-12-01 to 2026-12-02)
 
@@ -7785,7 +7786,7 @@ Clarifications: none.
 
 | Context | `named` checklist | `broad` checklist | `named` held-out | `broad` held-out | `named` records | `broad` records |
 | --- | --- | --- | --- | --- | --- | --- |
-| 61000 | 1.00 | 1.00 | 0 of 3 | 2 of 3 | about 180 | 301 |
+| 61000 | 1.00 | 1.00 | 0 of 3 | 2 of 3 | 174 | 301 |
 | 61001 | 0.93 | 1.00 | 0 of 3 | 2 of 3 | 183 | 296 |
 | 61002 | 0.93 | 1.00 | 0 of 3 | 2 of 3 | 184 | 251 |
 | Mean | 0.96 | 1.00 | 0.00 | 0.67 | 180 | 283 |
@@ -7793,11 +7794,42 @@ Clarifications: none.
 - **Latency and memory peak (h1, h2):** `broad` keeps them as current values with their history, and Astra answers both in every context. `named` drops them.
 - **Runbook author (h3):** missed by both arms in every context. The `broad` memory lists the runbook drafts but not which was reviewed most recently, so the reader can't pick the latest one. Each chatter line is its own observation with no order kept in the memory.
 - **Checklist:** `named` missed the open release blockers (`open-items`) in 61001 and 61002, and `broad` missed nothing. Its larger memory cost no named facts.
-- **Size and cost:** `broad` memories are about 1.6 times larger (8.7k tokens against 4.4k) and cost $1.85 per writer call against $1.27. A read costs about $0.10 against $0.05.
+- **Size and cost:** a `broad` memory has about 1.6 times the records (283 against 180) and about 2.1 times the tokens (8.2k against 3.9k for the memory alone; the whole reader message is 8.7k against 4.4k). A writer call costs $1.85 against $1.27, and a read about $0.10 against $0.05.
 
-**Spend.** $6.08 at list price: 3 Fable writer calls for the `broad` memories ($5.55) and 6 Astra reads. The `named` memories were reused from v2. Four extra reads ended as infrastructure rows and were rerun: three hit the Codex usage limit, and one hit a 429 rate limit. None of them was graded.
+**Spend.** $6.08 at list price:
+- 3 Fable writer calls for the `broad` memories: $5.55.
+- 6 graded Astra reads: $0.44.
+- 1 read that hit a 429 rate limit but still reported usage and was charged: $0.09.
+
+The `named` memories were reused from v2. Four reads ended as infrastructure rows and were rerun: three hit the Codex usage limit, and one hit the 429. None of them was graded.
+
+**How it was run.**
+1. `node evals/bridge/run3.mjs --run --max-usd 20` read 61000 `named` and built the 61000 `broad` memory. The read after the build hit the Codex usage limit, and the run stopped.
+2. While Codex was limited, the 61001 and 61002 `broad` memories were built one at a time by calling `run3` from a script with `seeds: [s], briefs: ['broad']` (`bridge3-build.log`). Each read after the build hit the limit again and stopped, so these rows count as infra.
+3. After the reset, the `--run` command above resumed: it reused the saved memories and ran only the rows not yet answered.
+
+`--seeds` and `--briefs` (for example `--seeds 61001,61002 --briefs broad`) are now command-line flags, so step 2 can be repeated without a script.
 
 **Next.** Ask the writer to keep the order of repeated observations (a date or line for each, or "most recent" marked), then re-test h3. Repeat on more contexts before changing `WRITER_SYSTEM`.
+
+**Independent review (2026-12-02, Claude Opus, read-only).** Nothing blocking. The reviewer confirmed:
+- the held-out answers come from the generator's facts, and "most recent" is picked correctly;
+- grading is exact;
+- infra rows are never graded, and a resume counts no row or spend twice;
+- the numbers in this section match the rows.
+
+All 11 findings are fixed. Each one that changes code has a test in `tests/evals/bridge-v3.test.mjs`:
+1. The pass rule's "within 0.05" is now clarified as one-sided (above). The report field is renamed `checklistNotLowerBy005`.
+2. The size ratio was wrong (it said 1.6 times the tokens). The report now measures the memory apart from the reader message (`memoryTokens`, `messageTokens`).
+3. The 61000 `named` record count was "about 180"; it is 174.
+4. The spend breakdown did not add up: it left out the charged 429 read.
+5. The pass rule had no test. It is now tested for an exact 0.05 drop (passes), a 0.06 drop (fails), 1 win of 3, 2 pairs, and infra and superseded rows being ignored.
+6. The limit-after-build path had no test. The fake CLI's new `--limit-file` makes it testable. The test checks that a limited read after a build is charged, not graded, and stops the run, and that the resume makes no second build or charge.
+7. A test's name said the named memory was reused; it is renamed.
+8. The "most recent" check only showed the kind repeats. It now checks that an earlier observation gives a different answer.
+9. Held-out ids now stay fixed per kind (h1 latency, h2 memory peak, h3 runbook) when a kind is missing.
+10. A non-numeric `--max-usd` turned the cap off. It is now rejected.
+11. The CLI couldn't express a partial run. `--seeds` and `--briefs` are added.
 
 ## L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
 
