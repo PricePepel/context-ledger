@@ -140,7 +140,7 @@ const nameKeywords = secretRules.freeText.nameKeywords.join('|');
  * Card P4c: free-text leads. After one of these, the rest of the line is the value: the
  * scanner never guesses where a free-text value ends inside the line, so no fragment of it
  * can be left visible. The cost, other text on that line being redacted too, is bounded by
- * the false-alarm budget in docs/evals.md. Only spaces and tabs may sit inside a lead, so a
+ * the false-alarm budget in docs/evals/P4c.md. Only spaces and tabs may sit inside a lead, so a
  * lead never runs onto the next line, and the padding after an opening quote is consumed
  * only when the quote is there, so long runs of spaces before a non-Bearer value do not
  * backtrack.

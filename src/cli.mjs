@@ -289,7 +289,7 @@ async function postImport(port, request, maxBytes, auth) {
 }
 
 // Imports T3 Code threads from a copy of T3's database that the person names. Read-only;
-// the copy is never looked for (src/t3code.mjs, docs/evals.md D3).
+// the copy is never looked for (src/t3code.mjs, docs/evals/D3.md D3).
 async function importT3(args) {
   let parsed;
   try {

@@ -1,6 +1,6 @@
 # Mapper hub: one shared space instead of a mapper per pair (T1a)
 
-Design only. Nothing here is trained or measured on a GPU. The eval and its pass rule are in [evals.md](evals.md) under T1a, written before any run. The CPU prototype is in `runtime/latent_hub/`.
+Design only. Nothing here is trained or measured on a GPU. The eval and its pass rule are in [evals/T1a.md](evals/T1a.md) under T1a, written before any run. The CPU prototype is in `runtime/latent_hub/`.
 
 ## Summary
 
@@ -96,7 +96,7 @@ No number exists for this. What is known:
 
 ### The test
 
-Defined in full in [evals.md](evals.md), T1a. In short:
+Defined in full in [evals/T1a.md](evals/T1a.md), T1a. In short:
 
 - **Items.** The 300 SQuAD v1.1 validation questions of M2b-S (seed 0, IDs checked by the runner), token F1, plain greedy decoding.
 - **Arms per route.** `hub`, `direct` (the L5 mapper, re-evaluated on the same items), `mismatched` (the next item with a different passage, through the same route), `zeroed`, `t2t`, `text`, `closed`.

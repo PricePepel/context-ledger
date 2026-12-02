@@ -375,4 +375,4 @@ An attacker tampering with memory inside the process implies a compromised host,
 - "Already Clean, Not Yet Meaningful", PhilArchive: <https://philarchive.org/archive/LISACN> (abstract line only).
 - Arditi et al., "Refusal in Language Models Is Mediated by a Single Direction", 2024: <https://arxiv.org/abs/2406.11717>.
 - Qwen2.5-3B-Instruct configuration: <https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/raw/main/config.json>.
-- Our design and evidence: [watchdog-security.md](watchdog-security.md), [watchdog-research.md](watchdog-research.md), [m2c-latent-team.md](m2c-latent-team.md); W1 results in `docs/evals.md` on `claude/w1-watchdog-integrity-82aa3b` (PR #73); W2's review rounds on `claude/w2-data-gateway` (PR #71); W3's results on `claude/w3-results-on-record` (PR #94).
+- Our design and evidence: [watchdog-security.md](watchdog-security.md), [watchdog-research.md](watchdog-research.md), [m2c-latent-team.md](m2c-latent-team.md); W1 results in `docs/evals/W1.md` on `claude/w1-watchdog-integrity-82aa3b` (PR #73); W2's review rounds on `claude/w2-data-gateway` (PR #71); W3's results on `claude/w3-results-on-record` (PR #94).
