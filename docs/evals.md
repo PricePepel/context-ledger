@@ -54,6 +54,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [L4](evals/L4.md): L4 — Training-free alignment, StateBridge-style (defined 2026-11-26, before the code)
 - [L5](evals/L5.md): L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
 - [M2b-S](evals/M2b-S.md): M2b-S — Latent transfer at 4B scale (defined 2026-11-21, before the run)
+- [O1](evals/O1.md): O1 — Open models sharing project memory: text, latent team and mapper bridge (defined 2026-12-01, before the code and any run)
 - [P1a](evals/P1a.md): P1a — Storage engine decision (evidence collected 2026-11-17)
 - [P1b](evals/P1b.md): P1b — Projects (defined 2026-11-17, before implementation)
 - [P1c](evals/P1c.md): P1c — One row per message, stable keys (defined 2026-11-17, before implementation)
