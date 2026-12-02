@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 // Reads T3 Code threads from a copy of T3's database (statev2.sqlite) that the person
 // made. The layout is pinned to one release, learned from its public source:
 // pingdotgg/t3code v0.1.10, commit 7d32075e3757ded707914e2450c3e392a9665765, whose
-// schema head is migration 96. Any other layout is refused (docs/evals.md, D3).
+// schema head is migration 96. Any other layout is refused (docs/evals/D3.md, D3).
 
 /** A refusal the person can act on. Its message is a fixed sentence with no input in it. */
 export class T3ImportError extends Error {}

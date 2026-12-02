@@ -127,7 +127,7 @@ const nameKeywords = 'password|passwd|pwd|passphrase|secret|client[ _-]?secret|a
  * Card P4c: free-text leads. After one of these, the rest of the line is the value: the
  * scanner never guesses where a free-text value ends inside the line, so no fragment of it
  * can be left visible. The cost, other text on that line being redacted too, is bounded by
- * the false-alarm budget in docs/evals.md.
+ * the false-alarm budget in docs/evals/P4c.md.
  */
 const freeTextLeads = [
   // Only spaces and tabs may sit inside a lead, so a lead never runs onto the next line.

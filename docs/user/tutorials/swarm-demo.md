@@ -41,5 +41,5 @@ When no model server is configured or it does not answer, the page offers only t
 
 ## Not yet
 
-- Latent hand-offs between agents. They join as a lane once the M2b-S transfer passes (`docs/evals.md`, M2b-S).
+- Latent hand-offs between agents. They join as a lane once the M2b-S transfer passes (`docs/evals/M2b-S.md`, M2b-S).
 - A measured live run on the laptop GPU: the GPU was training the M2b-S mapper when this page was built.

@@ -1,4 +1,4 @@
-// X1: seeded synthetic hand-off contexts (docs/evals.md, "X1 — Fable to Astra mediator pilot").
+// X1: seeded synthetic hand-off contexts (docs/evals/X1.md, "X1 — Fable to Astra mediator pilot").
 // A context is an agent work log about an invented project. Ten questions per context:
 // three corrected facts (the old value is in the log too), two exact identifiers, two
 // carried constraints, two two-hop facts and one question the log does not answer.
