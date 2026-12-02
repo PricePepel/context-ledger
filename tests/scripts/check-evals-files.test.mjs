@@ -29,6 +29,14 @@ test('card H17 (from H16 round 7): a top-level closer is indented three spaces a
   assert.deepEqual(repeatedHeadings(sibling, none).map(repeat => repeat.index), [sibling.lastIndexOf('## A')]);
 });
 
+test('card H17 round 5: K1 reads sections with the same fence rule, so a checkpoint after a list fence is found', async () => {
+  const { parseSections } = await import('../../scripts/project-context.mjs');
+  const { sectionHeadings } = await import('../../scripts/check.mjs');
+  const handoff = '## Old (2026-11-01)\n\n- step\n  ```md\n  ## Example (2026-12-31)\n## Newer (2026-11-02)\n\nText.\n';
+  assert.deepEqual(parseSections(handoff, 'docs/handoff/A1.md', [2]).map(section => section.title), ['Old (2026-11-01)', 'Newer (2026-11-02)']);
+  assert.deepEqual(sectionHeadings(handoff).map(found => found.heading), ['## Old (2026-11-01)', '## Newer (2026-11-02)']);
+});
+
 test('card H17: no evals file repeats a section heading, and the H16 baseline is gone', async () => {
   const { existsSync, readdirSync, readFileSync } = await import('node:fs');
   const { repeatedHeadings } = await import('../../scripts/check.mjs');

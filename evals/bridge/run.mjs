@@ -7,7 +7,7 @@
 //   add --dry-run to print the calls without starting a process; --fake-cli for tests
 //
 // Rows (with answers) go to the Git-ignored .context-ledger/benchmarks/ folder; only
-// aggregates go into docs/evals.md. Synthetic data only.
+// aggregates go into docs/evals/X1.md. Synthetic data only.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -315,7 +315,7 @@ test('the script is not part of the package', () => {
   assert.equal(files.some(entry => entry.startsWith('scripts')), false);
   const source = readFileSync(script, 'utf8');
   const imports = [...source.matchAll(/from '([^']+)'/gu)].map(match => match[1]);
-  assert.deepEqual(imports.filter(name => !name.startsWith('node:')), ['../src/text.mjs']);
+  assert.deepEqual(imports.filter(name => !name.startsWith('node:')), ['../src/text.mjs', '../src/markdown.mjs']); // markdown.mjs: H17 round 5
 });
 
 // Codex review, round 1.

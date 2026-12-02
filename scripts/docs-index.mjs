@@ -141,7 +141,9 @@ export function withPart(text, name, body) {
   const ends = lines.flatMap((line, index) => (isEnd(line) ? [index] : []));
   // Every marker comment counts, two on one line included; prose that names the part does
   // not (H17 round 3).
-  const mentions = (text.match(new RegExp(`<!-- (?:BEGIN|END) GENERATED: ${name}(?=[ -]|$)`, 'gmu')) ?? []).length;
+  // The same name rule as the marker lines: the name ends at a space or the comment's close,
+  // so a "board-backup" marker is not a mention of "board" (H17 round 5).
+  const mentions = (text.match(new RegExp(`<!-- (?:BEGIN|END) GENERATED: ${name}(?= |-->)`, 'gu')) ?? []).length;
   if (begins.length !== 1 || ends.length !== 1 || mentions !== 2 || ends[0] < begins[0]) return null;
   const generated = body ? `${body.split('\n').join(eol)}${eol}` : '';
   return lines.slice(0, begins[0] + 1).join('') + generated + lines.slice(ends[0]).join('');

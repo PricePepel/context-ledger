@@ -139,6 +139,8 @@ test('card H17 round 1: line endings are kept, a second marker pair is refused, 
   assert.equal(withPart('<!-- BEGIN GENERATED: board --> <!-- END GENERATED: board -->\nx\n<!-- END GENERATED: board -->\n', 'board', 'y'), null);
   // H17 round 4: a BEGIN for another part ("board-backup") does not pair with END board.
   assert.equal(withPart('<!-- BEGIN GENERATED: board-backup -->\nx\n<!-- END GENERATED: board -->\n', 'board', 'y'), null);
+  // H17 round 5: a valid board pair still works beside a longer marker name.
+  assert.equal(withPart(`${marker('board')}<!-- BEGIN GENERATED: board-backup -->\n`, 'board', 'y'), `<!-- BEGIN GENERATED: board (node scripts/docs-index.mjs; do not edit by hand) -->\ny\n<!-- END GENERATED: board -->\n<!-- BEGIN GENERATED: board-backup -->\n`);
   // H17 round 3: prose that names the part is not a marker.
   assert.equal(withPart(`${marker('board')}See GENERATED: board.\n`, 'board', 'y'), `<!-- BEGIN GENERATED: board (node scripts/docs-index.mjs; do not edit by hand) -->\ny\n<!-- END GENERATED: board -->\nSee GENERATED: board.\n`);
   const root = tree({

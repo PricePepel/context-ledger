@@ -5,7 +5,7 @@
 //
 // Arms in this file: full (the whole log), none (checklist only), oracle (BM25 keyed on the
 // paraphrased checklist, 10%), lexical (BM25 keyed on the lexical twins, 10%). The pull and
-// packet arms come next and are defined in docs/evals.md before they run. Rows (with
+// packet arms come next and are defined in docs/evals/X1.md before they run. Rows (with
 // answers) stay in the Git-ignored .context-ledger/benchmarks/ folder.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
