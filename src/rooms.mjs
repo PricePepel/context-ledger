@@ -3,6 +3,7 @@ import { diffCounts, diffGraphs } from './diff.mjs';
 import { InputError } from './errors.mjs';
 import { isPartyGraph } from './graph.mjs';
 import { nodeGrounding } from './grounding.mjs';
+import { mountRoomCarry, proposalIdOf } from './room-carry.mjs';
 import { selfParty, syncedReviewsOf } from './room-sync.mjs';
 
 const hashPattern = /^[a-f0-9]{64}$/u;
@@ -52,6 +53,8 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
     return list.length > 0 ? { syncedReviews: list } : {};
   };
   let selectOtherSession;
+  // Card A6: choices carried from an earlier room of the same two sessions and parties.
+  const carry = mountRoomCarry(database, readGraph);
 
   /**
    * Card G11: the newest graph of the same party, when it is not this one, and what
@@ -122,12 +125,14 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       seen.set(party, seen.has(party) && seen.get(party) !== choice ? 'disputed' : choice);
     }
 
+    const marks = carry.marksOf(id);
     const proposals = [];
     for (const [index, graph] of graphs.entries()) {
       const other = graphs[1 - index];
       for (const link of graph.packet.links ?? []) {
         if (link.graph !== other.id) continue;
-        const proposalId = digest('proposal', graph.id, link.type, link.from, link.to);
+        const proposalId = proposalIdOf(graph.id, link);
+        const marked = [...marks.get(proposalId) ?? []].filter(([party]) => parties.includes(party));
         const made = recorded.get(proposalId) ?? new Map();
         const pulled = synced.get(proposalId) ?? new Map();
         const disputed = [...pulled].some(([party, choice]) => choice === 'disputed' || (made.has(party) && made.get(party) !== choice));
@@ -141,12 +146,16 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
           choices: partyChoices,
           state: disputed ? 'disputed' : values.includes('reject') ? 'rejected' : values.every(value => value === 'confirm') ? 'agreed' : 'proposed',
           ...(pulled.size > 0 ? { syncedChoices: Object.fromEntries(pulled) } : {}),
+          // Card A6: per party, a choice carried from an earlier room, or reset because its node changed.
+          ...(marked.length > 0 ? { carry: Object.fromEntries(marked) } : {}),
         });
       }
     }
 
+    const outcomes = proposals.flatMap(proposal => Object.values(proposal.carry ?? {})).map(mark => mark.outcome);
     return {
       id,
+      ...(outcomes.length > 0 ? { carry: { carried: outcomes.filter(outcome => outcome === 'carried').length, reset: outcomes.filter(outcome => outcome === 'reset').length } } : {}),
       // P2a review: a room across projects is read-only, so the browser shows no choices.
       takesChoices: project !== null,
       parties: graphs.map(graph => ({
@@ -185,7 +194,16 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
 
       const [first, second] = [...graphIds].sort();
       const id = digest('room', first, second);
-      insertRoom.run(id, first, second);
+      // Card A6: a room made now takes over the choices of earlier rooms on unchanged links,
+      // in the same transaction; a room that exists is left as it is.
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        if (Number(insertRoom.run(id, first, second).changes) > 0) carry.carryInto(id, graphs);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
       return view(id);
     },
 
@@ -202,7 +220,15 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       if (!room.proposals.some(proposal => proposal.id === proposalId)) throw new InputError('Unknown proposal in this room.');
       if (!room.parties.some(entry => entry.party === party)) throw new InputError('Only a party in this room can decide.');
       if (!choices.has(choice)) throw new InputError('Choice must be confirm or reject.');
-      upsertChoice.run(id, proposalId, party, choice);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        upsertChoice.run(id, proposalId, party, choice);
+        carry.clear(id, proposalId, party);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
       return view(id);
     },
 
