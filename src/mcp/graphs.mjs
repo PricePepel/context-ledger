@@ -9,9 +9,9 @@ import { listResult, listShape, pagedJson, partialPage } from './pages.mjs';
 
 // context_for briefings too long for one page, by graph ID (and, for a scoped briefing,
 // its question and budget; for a briefing of what changed, card A4, its since graph), so
-// later pages need no new request (on a ledger that counts
-// handoffs, a read-through is then one handoff). A graph ID names one stored packet; a
-// page 1 call always fetches again and replaces the entry.
+// later pages need no new request (on a ledger that counts handoffs, a read-through is
+// then one handoff). A graph ID names one stored packet; a page 1 call always fetches
+// again and replaces the entry.
 const pagedBriefings = new Map();
 function rememberBriefing(key, context) {
   pagedBriefings.delete(key);
