@@ -4,9 +4,9 @@ These rules apply to every human and every coding agent (Claude Code, Codex, Cur
 
 ## 1. Read before you work
 
-1. [docs/handoff.md](docs/handoff.md) — current checkpoint and scope decisions.
-2. [docs/delivery-board.md](docs/delivery-board.md) — who owns what right now.
-3. [docs/evals.md](docs/evals.md) — acceptance evals and results so far.
+1. [docs/handoff.md](docs/handoff.md) — scope decisions and each card's newest checkpoint; a card's checkpoints are in `docs/handoff/<ID>.md`.
+2. [docs/delivery-board.md](docs/delivery-board.md) — who owns what right now, built from one file per card in `docs/cards/`.
+3. [docs/evals.md](docs/evals.md) — the index of acceptance evals; a card's eval and review rounds are in `docs/evals/<ID>.md`.
 4. [docs/architecture.md](docs/architecture.md) and [docs/strategy/](docs/strategy/) when they exist on your base branch.
 
 These files are about 900 KB together, so do not read them whole. Start with the map of them (card K1):
@@ -20,7 +20,8 @@ Do not start coding until you know which card you are working on.
 
 ## 2. Claim work on the delivery board
 
-- Every piece of work is a card in `docs/delivery-board.md`. Before you start, set the card's owner and state to `In progress` in your first commit, and push that commit promptly so others can see the claim.
+- Every piece of work is a card: one file, `docs/cards/<ID>.md`, holding its board row. Before you start, set the card's owner and state to `In progress` in your first commit, and push that commit promptly so others can see the claim.
+- After editing a card, eval or handoff file, run `node scripts/docs-index.mjs`: it rebuilds the generated parts of `docs/delivery-board.md`, `docs/evals.md` and `docs/handoff.md`. Never edit those parts by hand; on a merge conflict there, take either side and run the script again.
 - One owner per card. Do not edit files that an `In progress` card owned by someone else is changing; ask in the PR or add a new card instead.
 - New ideas go on the board as `Backlog` cards. Do not widen a card's scope silently.
 
@@ -34,15 +35,15 @@ Do not start coding until you know which card you are working on.
 
 ## 4. Definition of done for a feature
 
-1. Write the acceptance eval first in `docs/evals.md` (what is tested, expected result, synthetic data used). Under it, write `Clarifications:` with up to five questions whose answer would change the design or the eval, each as `- Q: … → A: …` (when the owner is away, take the recommended answer and say so), or `Clarifications: none`.
+1. Write the acceptance eval first in `docs/evals/<ID>.md` (what is tested, expected result, synthetic data used). Under it, write `Clarifications:` with up to five questions whose answer would change the design or the eval, each as `- Q: … → A: …` (when the owner is away, take the recommended answer and say so), or `Clarifications: none`.
 2. Implement it with tests: `node:test` for units and APIs, Playwright for browser journeys.
-3. Run everything locally: `node scripts/check.mjs` (the section 6 rules, on every tracked file; its messages say what to write instead), `npm run -s test:graph`, `node --test "tests/**/*.test.mjs"`, `npx playwright test`, and in `runtime/` the Python checks `python -m unittest discover -s tests -t .` (standard library only; torch checks skip). Claim a result only from output you ran after your last change to the files it checks (and run the check again after the last docs edit), and quote each command's summary line in the PR.
+3. Run everything locally: `node scripts/check.mjs` (the section 6 rules, on every tracked file; its messages say what to write instead), `node scripts/docs-index.mjs --check`, `npm run -s test:graph`, `node --test "tests/**/*.test.mjs"`, `npx playwright test`, and in `runtime/` the Python checks `python -m unittest discover -s tests -t .` (standard library only; torch checks skip). Claim a result only from output you ran after your last change to the files it checks (and run the check again after the last docs edit), and quote each command's summary line in the PR.
 4. Get an independent review from a different agent or model than the one that wrote the code (for example Claude reviews Codex work and Codex reviews Claude work), plus a human for anything touching security, export or signing. The review has two parts:
-   - Spec: does the change do what the eval says (nothing missing, extra or misread), and do the recorded results support every claim in `docs/evals.md` and the PR?
+   - Spec: does the change do what the eval says (nothing missing, extra or misread), and do the recorded results support every claim in `docs/evals/<ID>.md` and the PR?
    - Code: correctness, tests that would fail if the code were wrong, and the section 6 invariants.
    Give the reviewer the eval, the diff and the PR walkthrough, not your chat history, and never tell it what not to flag or how severe a finding is. Every defect it reports, high, medium or low, is a finding. High and medium findings block. A comment that is not a defect is labelled `Nit`, `Optional` or `FYI`: it does not block, and goes to a Backlog card or the review entry, never dropped silently.
-5. Fix the findings, each with a regression test, and review the fixed diff again until a round, on the final diff, has no high or medium finding; a low finding from that last round goes to a Backlog card. Record the review outcome in `docs/evals.md`, where the last round names the commit it reviewed (later edits that only record evidence or the outcome need no new round). A finding is a repeat when an earlier review in `docs/evals.md` reported a break of the same rule or the same misuse of the same API (cite that entry). For a repeat, the fix also adds a `scripts/check.mjs` rule, or changes the API so the mistake cannot be written; if no reliable `scripts/check.mjs` rule can detect the mistake and no practical API change can prevent it, explain why in `docs/evals.md`.
-6. Update `docs/handoff.md` with what changed and what the next owner should do.
+5. Fix the findings, each with a regression test, and review the fixed diff again until a round, on the final diff, has no high or medium finding; a low finding from that last round goes to a Backlog card. Record the review outcome in `docs/evals/<ID>.md`, where the last round names the commit it reviewed (later edits that only record evidence or the outcome need no new round). A finding is a repeat when an earlier review in `docs/evals/` reported a break of the same rule or the same misuse of the same API (cite that entry). For a repeat, the fix also adds a `scripts/check.mjs` rule, or changes the API so the mistake cannot be written; if no reliable `scripts/check.mjs` rule can detect the mistake and no practical API change can prevent it, explain why in `docs/evals/<ID>.md`.
+6. Add a checkpoint at the top of `docs/handoff/<ID>.md`, a level-2 heading with the date, saying what changed and what the next owner should do; then run `node scripts/docs-index.mjs`.
 
 ## 5. Data and secrets
 
@@ -65,7 +66,7 @@ Do not start coding until you know which card you are working on.
   - Ask Claude Code for a read-only review: `claude -p --permission-mode plan --output-format json -- "<prompt>"`
   - Ask Codex for a read-only review: `codex exec --sandbox read-only --json -C . -- "<prompt>"`
 - Keep one agent responsible for edits on a card; others review or propose patches.
-- End every session by updating `docs/handoff.md` and the card state, so the next agent — yours or someone else's — can continue without the chat history.
+- End every session by updating the card's `docs/handoff/<ID>.md` and its state in `docs/cards/<ID>.md`, so the next agent — yours or someone else's — can continue without the chat history.
 
 ## 8. Commits
 

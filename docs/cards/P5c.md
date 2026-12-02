@@ -1,0 +1,1 @@
+| P5c `npx` entry point | Claude Code (for Ruslan) | PR #60, `claude/p5c-npx-entry` | A `context-ledger` bin (`start`, `mcp` and every `ledger` subcommand), a publishable package (no `private`, a `files` allowlist; the user publishes), a per-user default database, and `install` registering `npx` when run through it | Done (merged 2026-11-21) |

@@ -99,6 +99,13 @@ test('X1 facts: in a real context every filler fact line is cited, one observati
   for (const f of unnamed) {
     assert.equal(f.source.length, 1, `${f.entity} ${f.attribute}: one line each`);
     assert.deepEqual(f.history, []);
+    // The names in a fact (its service, a person, an organisation, a cluster) are on the line it cites.
+    const text = c.lines[Number(f.source[0].slice(1)) - 1].text;
+    const entity = f.entity.replace(/^call with /u, '');
+    if (entity !== 'offsite lunch') assert.ok(text.includes(entity), `${f.source[0]}: ${entity} not in "${text}"`);
+    for (const name of String(f.value).match(/\b[A-Z][a-z]+ [A-Z][a-z]+\b|\b[A-Z][a-z]+(?=, then back)/gu) ?? []) {
+      assert.ok(text.includes(name), `${f.source[0]}: ${name} not in "${text}"`);
+    }
   }
   const cited = new Set(unnamed.flatMap(f => f.source));
   c.lines.forEach((line, i) => {

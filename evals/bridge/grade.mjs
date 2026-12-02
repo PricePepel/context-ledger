@@ -1,4 +1,4 @@
-// X1: deterministic grading of one receiver reply (docs/evals.md, "X1 — Fable to Astra mediator pilot").
+// X1: deterministic grading of one receiver reply (docs/evals/X1.md, "X1 — Fable to Astra mediator pilot").
 
 export const ESCALATE = 'NEED_FULL_CONTEXT';
 

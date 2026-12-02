@@ -1,7 +1,7 @@
 """Aggregates and tables for the cross-model harness. Standard library only.
 
 build_summary turns the per-item phase files into aggregates (no passage or answer text),
-and render_markdown turns those into the tables of docs/evals.md.
+and render_markdown turns those into the tables of docs/evals/L2.md.
 """
 from .models import MAPPERS, NOT_RUN, latent_status
 from .stats import BOOTSTRAP_ROUNDS, compare, kv_bytes, mean, mean_interval

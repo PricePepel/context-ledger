@@ -1,5 +1,5 @@
 // Card D4b: synthetic pages the D4 scorer misread after D4's review round 12, the cases next to
-// them that must keep their old reading, and the review rounds' regression cases (docs/evals.md,
+// them that must keep their old reading, and the review rounds' regression cases (docs/evals/D4b.md,
 // D4b). Inputs that read as they did before D4b and are still wrong are on Backlog card D4c.
 import assert from 'node:assert/strict';
 import test from 'node:test';

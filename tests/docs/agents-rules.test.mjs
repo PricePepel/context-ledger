@@ -13,7 +13,8 @@ test('AGENTS.md section 4 defines a repeat and turns it into a check', () => {
   assert.match(step, /cite/iu, 'asks for the earlier entry');
   assert.match(step, /scripts\/check\.mjs/u, 'the fix adds a check rule');
   assert.match(step, /changes the API|API change/u, 'or an API change');
-  assert.match(step, /why[^.]*docs\/evals\.md|docs\/evals\.md[^.]*why/iu, 'and records the exception in docs/evals.md');
+  // Card H17: a card's evals are in docs/evals/<ID>.md.
+  assert.match(step, /why[^.]*docs\/evals\/<ID>\.md|docs\/evals\/<ID>\.md[^.]*why/iu, 'and records the exception in the card\'s evals file');
 });
 
 test('the PR template runs the check and asks about repeated findings', () => {
@@ -22,7 +23,23 @@ test('the PR template runs the check and asks about repeated findings', () => {
   const line = template.split('\n').find(text => /repeat/iu.test(text));
   assert.ok(line, 'a checklist line about repeated findings');
   assert.match(line, /scripts\/check\.mjs/u);
-  assert.match(line, /docs\/evals\.md/u, 'the exception is recorded in docs/evals.md');
+  assert.match(line, /docs\/evals\/<ID>\.md/u, 'the exception is recorded in the card\'s evals file');
+});
+
+// Card H17: the rules and the template name the per-card files and the index script.
+test('AGENTS.md and the PR template point to the per-card files and docs-index', () => {
+  const agents = read('AGENTS.md');
+  const template = read('.github/pull_request_template.md');
+  assert.match(agents, /`docs\/cards\/<ID>\.md`, holding its board row/u);
+  assert.match(agents, /node scripts\/docs-index\.mjs`: it rebuilds the generated parts/u);
+  assert.match(agents, /on a merge conflict there, take either side and run the script again/u);
+  assert.match(agents, /eval first in `docs\/evals\/<ID>\.md`/u);
+  assert.match(agents, /top of `docs\/handoff\/<ID>\.md`/u);
+  assert.match(agents, /node scripts\/docs-index\.mjs --check/u);
+  for (const text of [agents, template]) {
+    assert.doesNotMatch(text, /(?:in|Update|updating) `docs\/(?:evals|handoff)\.md`/u, 'no instruction to write to the old shared files');
+  }
+  assert.match(template, /node scripts\/docs-index\.mjs --check/u);
 });
 
 // Card H12: a rule the check enforces is named once, beside the check, not restated as a

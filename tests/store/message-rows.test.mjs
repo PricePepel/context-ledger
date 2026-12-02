@@ -13,7 +13,7 @@ import { startMcp } from '../helpers/mcp-client.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card P1c: one messages row per turn with stable keys, schema version 3
-// (docs/evals.md, "P1c — One row per message, stable keys"). Synthetic data only.
+// (docs/evals/P1c.md, "P1c — One row per message, stable keys"). Synthetic data only.
 
 const nul = String.fromCodePoint(0);
 const bell = String.fromCodePoint(7);

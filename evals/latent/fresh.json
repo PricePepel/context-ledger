@@ -1,6 +1,6 @@
 {
   "description": "Cycle 9 fresh set: eight questions on a second synthetic codebase (Harbor Library), written before any M2a tuning so a tuned pipeline is checked on code it was not tuned on.",
-  "grading": "Since 2026-11-12 renewals, renew-on-hold and hold-expiry are graded strictly, with pattern and forbidden options (docs/evals.md, cycle 9 follow-up). Cycle 9 runs graded before that are re-graded in the eval log.",
+  "grading": "Since 2026-11-12 renewals, renew-on-hold and hold-expiry are graded strictly, with pattern and forbidden options (docs/evals/history.md, cycle 9 follow-up). Cycle 9 runs graded before that are re-graded in the eval log.",
   "fixture": "fixture-library",
   "paths": ["src/settings.js", "src/loans.js", "src/fees.js", "src/holds.js", "src/reminders.js"],
   "questions": [
