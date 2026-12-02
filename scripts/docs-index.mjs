@@ -1,11 +1,16 @@
 // Card H17: one file per card, and the three shared views built from those files.
 //   node scripts/docs-index.mjs          rebuild the generated parts
 //   node scripts/docs-index.mjs --check  exit 1 if a generated part is stale or a card file is wrong
+//   node scripts/docs-index.mjs --check --base REF
+//                                        (card H28, CI) exit 1 if a card file is wrong or a generated
+//                                        part was edited: one that matches REF or the merge base
+//                                        of HEAD and REF is only stale, and main rebuilds it
 // docs/cards/<ID>.md holds a card's board row; docs/evals/<ID>.md its eval and review
 // rounds; docs/handoff/<ID>.md its checkpoints, new ones at the top. Only the text between
 // the BEGIN and END GENERATED markers in docs/delivery-board.md, docs/evals.md and
 // docs/handoff.md is written. A conflict there is fixed by running this again, never by
 // hand. Node built-ins and src/text.mjs only; not part of the package.
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,10 +155,25 @@ export function withPart(text, name, body) {
   return lines.slice(0, begins[0] + 1).join('') + generated + lines.slice(ends[0]).join('');
 }
 
+// Card H28: the generated text of one part (line endings as LF), or null without exactly one
+// marker pair.
+export function partBody(text, name) {
+  const empty = withPart(text, name, '');
+  if (empty === null) return null;
+  const lines = lf(text).split('\n');
+  const begin = lines.findIndex(line => new RegExp(`^<!-- BEGIN GENERATED: ${name}(?: |-->)`, 'u').test(line));
+  const end = lines.findIndex(line => line === `<!-- END GENERATED: ${name} -->`);
+  return lines.slice(begin + 1, end).join('\n');
+}
+
 // Problems first: with any, nothing is written, so a wrong card file never reaches the board.
-export function run(root, { check = false } = {}) {
+// Card H28: with `accepted` (path => generated bodies a branch may carry, such as its merge
+// base's and the base branch's), a part that is one of them is only stale, not an edit: pull
+// requests leave the generated parts alone, so they no longer conflict on them.
+export function run(root, { check = false, accepted = null } = {}) {
   const { problems, parts } = build(root);
   const stale = [];
+  const edited = [];
   const writes = [];
   for (const [path, { name, body }] of Object.entries(parts)) {
     const text = readFileSync(join(root, path), 'utf8');
@@ -163,23 +183,52 @@ export function run(root, { check = false } = {}) {
       continue;
     }
     if (next !== text) {
-      stale.push(path);
       writes.push([path, next]);
+      if (accepted && !accepted(path).includes(partBody(text, name))) edited.push(path);
+      else stale.push(path);
     }
   }
   if (!check && !problems.length) {
     for (const [path, next] of writes) writeFileSync(join(root, path), next);
-    return { problems, stale: [] };
+    return { problems, stale: [], edited: [] };
   }
-  return { problems, stale: check ? stale : [] };
+  return { problems, stale: check ? stale : [], edited: check ? edited : [] };
+}
+
+// The generated bodies of `path` at the merge base of HEAD and `ref`, and at `ref` itself, or
+// null when `ref` cannot be read.
+export function acceptedAt(root, ref) {
+  const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  let commits;
+  try {
+    commits = [git(['merge-base', 'HEAD', ref]), git(['rev-parse', '--verify', `${ref}^{commit}`])];
+  } catch {
+    return null;
+  }
+  const names = { 'docs/delivery-board.md': 'board', 'docs/evals.md': 'evals', 'docs/handoff.md': 'handoff' };
+  return path => commits.map(commit => {
+    try {
+      return partBody(git(['show', `${commit}:${path}`]) + '\n', names[path]);
+    } catch {
+      return null;
+    }
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const check = process.argv.includes('--check');
-  const { problems, stale } = run(root, { check });
+  const baseAt = process.argv.indexOf('--base');
+  // A push that creates a branch has no commit before it (all zeros): compare with main.
+  const given = baseAt > 0 ? process.argv[baseAt + 1] : null;
+  const base = given && /^0+$/u.test(given) ? 'origin/main' : given;
+  const accepted = base ? acceptedAt(root, base) : null;
+  if (base && !accepted) console.log(`docs-index: cannot read ${terminalLabel(base)}; checking freshness only`);
+  const { problems, stale, edited } = run(root, { check, accepted });
   for (const problem of problems) console.log(`docs-index: ${terminalLabel(problem)}`);
-  for (const path of stale) console.log(`docs-index: ${path} is out of date; run node scripts/docs-index.mjs`);
-  if (problems.length || stale.length) process.exitCode = 1;
-  else console.log(check ? 'docs-index: up to date' : 'docs-index: rebuilt');
+  for (const path of edited) console.log(`docs-index: ${path}: the generated part was edited; take the base branch's copy (git checkout ${terminalLabel(base)} -- ${path}) and change only card files`);
+  const strict = check && !accepted;
+  for (const path of stale) console.log(`docs-index: ${path} is out of date${strict ? '; run node scripts/docs-index.mjs' : ' (fine: it is rebuilt on main)'}`);
+  if (problems.length || edited.length || (strict && stale.length)) process.exitCode = 1;
+  else console.log(check ? `docs-index: ${stale.length ? 'card files are fine' : 'up to date'}` : 'docs-index: rebuilt');
 }

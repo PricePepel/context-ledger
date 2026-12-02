@@ -31,15 +31,17 @@ test('AGENTS.md and the PR template point to the per-card files and docs-index',
   const agents = read('AGENTS.md');
   const template = read('.github/pull_request_template.md');
   assert.match(agents, /`docs\/cards\/<ID>\.md`, holding its board row/u);
-  assert.match(agents, /node scripts\/docs-index\.mjs`: it rebuilds the generated parts/u);
-  assert.match(agents, /on a merge conflict there, take either side and run the script again/u);
+  // Card H28: pull requests leave the generated parts alone, and the merge driver is named.
+  assert.match(agents, /A pull request changes only its own card, eval and handoff files/u);
+  assert.match(agents, /git config merge\.docs-index\.driver "node scripts\/docs-index-merge\.mjs %O %A %B %P"/u);
+  assert.doesNotMatch(agents, /then run `node scripts\/docs-index\.mjs`/u);
   assert.match(agents, /eval first in `docs\/evals\/<ID>\.md`/u);
   assert.match(agents, /top of `docs\/handoff\/<ID>\.md`/u);
-  assert.match(agents, /node scripts\/docs-index\.mjs --check/u);
+  assert.match(agents, /node scripts\/docs-index\.mjs --check --base origin\/main/u);
   for (const text of [agents, template]) {
     assert.doesNotMatch(text, /(?:in|Update|updating) `docs\/(?:evals|handoff)\.md`/u, 'no instruction to write to the old shared files');
   }
-  assert.match(template, /node scripts\/docs-index\.mjs --check/u);
+  assert.match(template, /node scripts\/docs-index\.mjs --check --base origin\/main/u);
 });
 
 // Card H12: a rule the check enforces is named once, beside the check, not restated as a
