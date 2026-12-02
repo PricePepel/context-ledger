@@ -8,6 +8,18 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: V0 weights for the harness loop (2026-12-01)
+
+Branch `claude/harness-weights-research-a88fd8`, cut from `claude/x2-experience-analysis` (PR #157). [harness-weights.md](harness-weights.md) is research for card E10, asked by Ruslan: what "weights" can mean for a harness loop, in two readings. Docs only: no product code changed, nothing was trained and no GPU was used.
+
+- **Reading 1, weighting data, is the one to pursue first.** The published harness optimisers (Meta-Harness and three follow-ups, read from arXiv) put no weights on traces; Meta-Harness measured that summaries in place of raw traces made its search worse. So weights here gate, order and mark, and never hide the transcript lines.
+- **What the ledger stores.** Review decisions (P3), quoted or inferred grounding (G7), supersession and author are stored. Message and session times, a session's outcome and how often a correction repeats are not. `context_for` reads no review event today: a rejected node is still shown, and an edited node shows its old label.
+- **Reading 2, changing model weights, has no support in this repository's results** (C13, C14, C17 tie random controls; W1 treats a loaded adapter as a fault). It is held as one gated experiment, V6.
+- **Risks.** Every signal except a person's review event can be raised by whoever writes the transcript. Scoring a harness on sessions its proposer read repeats X1's leak; section 4 gives four guards.
+- **Cards V1 to V6** are on the board as Backlog. Order: V1 (synthetic sessions with planted truth, also the benchmark E10 lacks), V2 (tiers in `context_for`, after A4), then V4 and V5 with E10. V3 is a schema step. V6 needs the GPU and Ruslan's decision on W1's rule.
+
+Next owner: claim V1 and write its eval first. Two decisions are Ruslan's: what counts as a session's outcome (V3), and whether a loaded adapter may ever be allowed outside research (V6). The coordinating session could not be reached by its name on 2026-12-01, so this work was reported only to the session that started it.
+
 ## Current checkpoint: E0 experience analysis (2026-12-01)
 
 Branch `claude/x2-experience-analysis`. [experience-analysis.md](experience-analysis.md) is a read of the whole product from a new user's side, with one walk through a fresh install on an empty database. Docs only: no product code changed and no GPU was used.

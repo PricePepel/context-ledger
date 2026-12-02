@@ -69,6 +69,7 @@ Card H17 moves the board, the eval log and the handoff into one folder per card;
 - [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
 - [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
 - [Experience analysis: one memory, three lanes](experience-analysis.md) (E0): what a new user meets, what the evidence supports, and cards E1 to E9.
+- [Weights for the harness loop](harness-weights.md) (V0): what "weights" can mean for card E10 (weighting traces and memories, or changing a local model's weights), what the ledger already stores, the risks, and cards V1 to V6.
 - Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
 
 ### Brand and video
