@@ -63,6 +63,10 @@ export function readCards(root) {
     if (rowId !== id) problems.push(`${path}: the row starts with ${terminalLabel(rowId)}, not ${terminalLabel(id)}`);
     const cells = cellsOf(row).length;
     if (cells !== 5) problems.push(`${path}: the row has ${cells} cells, not five (write a pipe inside a cell as \\|)`);
+    // H17 follow-up: the row is shown here and in docs/delivery-board.md, a folder apart, so a
+    // relative link is wrong in one of them. Link from the repository root or to a web page.
+    const relative = [...row.matchAll(/\]\(<?([^)\s>]+)/gu)].map(match => match[1]).find(target => !/^(?:\/[^/]|[a-z][a-z\d+.-]*:)/iu.test(target));
+    if (relative) problems.push(`${path}: the link ${terminalLabel(relative)} is relative; start it at the repository root (/docs/...), since the row is also shown in docs/delivery-board.md`);
     if (!stateOf(row)) problems.push(`${path}: the state is not one of ${states.join(', ')}, alone or followed by a note in brackets`);
     const lower = id.toLowerCase();
     if (seen.has(lower)) problems.push(`${path}: the same card ID as ${seen.get(lower)}`);

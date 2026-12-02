@@ -31,6 +31,12 @@ test('card H17: this repository is up to date, and every card file is well forme
   assert.ok(readCards(repo).cards.length > 100, 'the cards moved to docs/cards/');
 });
 
+test('card H17 follow-up: CI runs the doc-links check, so a broken link or an unmapped page fails the build', () => {
+  const workflow = readFileSync(join(repo, '.github', 'workflows', 'e2e.yml'), 'utf8');
+  assert.match(workflow, /^[ \t]*- run: node scripts\/doc-links\.mjs --self-test[ \t]*\r?$/mu);
+  assert.match(workflow, /^[ \t]*- run: node scripts\/doc-links\.mjs[ \t]*\r?$/mu);
+});
+
 test('card H17: the board is built in state order, then natural ID order, keeping the hand-written text', () => {
   const root = tree({
     'docs/cards/C10.md': '| C10 Ten | A | - | S | Done |\n',
@@ -88,6 +94,9 @@ test('card H17: a wrong card file is reported, not built', () => {
     'docs/cards/A4.md': '| A4 One | A | - | S | Ready |\n| A4 Two | A | - | S | Ready |\n',
     'docs/cards/notes.md': '| notes | A | - | S | Ready |\n',
     'docs/cards/A5.md': '| A5 Short | A | Ready |\n',
+    'docs/cards/A6.md': '| A6 Links | A | - | See [notes](notes.md) and [up](../x.md) | Ready |\n',
+    'docs/cards/A7.md': '| A7 Links | A | - | See [root](/docs/x.md), [web](https://example.com/x) and [mail](mailto:a@example.com) | Ready |\n',
+    'docs/cards/A8.md': '| A8 Links | A | - | See [anchor](#x) and [protocol-relative](//host/x) | Ready |\n',
     'docs/evals/Z9.md': '## Z9\n',
     'docs/handoff/a1.md': '## a1\n',
   });
@@ -101,7 +110,11 @@ test('card H17: a wrong card file is reported, not built', () => {
     has(/docs\/cards\/A5\.md: the row has 3 cells, not five/u);
     has(/docs\/evals\/Z9\.md: no card Z9/u);
     has(/docs\/handoff\/a1\.md: no card a1 .*case included/u);
-  } finally {
+    // H17 follow-up: a row is shown in docs/cards/ and on the board, a folder apart, so only
+    // root-relative and web links are right in both.
+    has(/docs\/cards\/A6\.md: the link notes\.md is relative/u);
+    has(/docs\/cards\/A8\.md: the link #x is relative/u);
+    assert.ok(!problems.some(problem => problem.startsWith('docs/cards/A7.md')), problems.join('\n'));  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

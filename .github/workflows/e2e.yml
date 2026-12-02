@@ -24,6 +24,10 @@ jobs:
       - run: node scripts/check.mjs
       # Card H17: the board, evals index and handoff list match the per-card files.
       - run: node scripts/docs-index.mjs --check
+      # Card H23, in CI since the H17 follow-up: relative links resolve, and docs/README.md maps
+      # every page under docs/ (per-card files are reached through the generated indexes).
+      - run: node scripts/doc-links.mjs --self-test
+      - run: node scripts/doc-links.mjs
       - run: npm ci
       - run: npm run -s test:graph
       # A test file that hangs fails on its own after five minutes instead of holding the job.
