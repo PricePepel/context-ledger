@@ -62,6 +62,34 @@ export const CHATTER = [
   'cleaned up stale branches in the {svc} repository',
 ];
 
+/**
+ * Every proposition a chatter line states, for the fact list: [[entity, attribute, value, more], ...].
+ * WRITER_SYSTEM names none of these kinds, so each is marked `unnamed`. Each line is its own
+ * observation (a later report is a new fact, not an update), so none is folded. So several unnamed
+ * facts can share an entity and attribute, all "current": a consumer judging conflicts or the latest
+ * value should skip unnamed facts or order them by their source line.
+ */
+export function chatterFacts(template, { svc, person: who, org: company, n }) {
+  const u = { unnamed: true };
+  const open = { unnamed: true, status: 'open' };
+  return [
+    [[svc, 'test suite', 'two flaky cases, both green on retry', u]],
+    [[svc, 'dashboard layout', `pairing with ${who} this afternoon`, u]],
+    [[svc, 'blockers', 'nothing blocking', u], [who, 'availability', 'out tomorrow', u]],
+    [[svc, 'overnight errors', `${n}, all from one client`, u]],
+    [[svc, 'migration script dry run', 'needed before Thursday', open]],
+    [[svc, 'runbook', `draft by ${who}, reviewed with comments`, u]],
+    [[svc, 'memory peak in the load test', `${n} MB`, u]],
+    [[svc, 'feature flags', 'renamed to match the new naming scheme', u]],
+    [[svc, 'docs', 'still mention the old staging host, fix pending', open]],
+    [[`call with ${company}`, 'date', 'moved to next week, agenda unchanged', u]],
+    [[svc, 'p95 latency', `${n} ms, within budget`, u]],
+    [[svc, 'deploy alert', 'fires on every deploy, discussion opened', open]],
+    [['offsite lunch', 'receipts', `handled by ${who}`, u]],
+    [[svc, 'repository', 'stale branches cleaned up', u]],
+  ][CHATTER.indexOf(template)];
+}
+
 export function person(r) { return `${cap(word(r, 2))} ${cap(word(r, 2))}`; }
 export function org(r) { return `${cap(word(r, 2))} ${pick(r, ['Labs', 'Systems', 'Works', 'Group', 'Partners'])}`; }
 export function ticket(r) {
@@ -84,8 +112,9 @@ export function finishFacts(facts, ordered) {
   for (const f of facts.filter(x => x.fold).sort((a, b) => line.get(a.events[0]) - line.get(b.events[0]))) {
     const key = `${f.entity}|${f.attribute}|${f.scope}`;
     const prev = folded.get(key);
-    folded.set(key, prev ? { ...prev, value: f.value, history: [...prev.history, prev.value], events: [...prev.events, ...f.events] }
-      : { ...f, history: [] });
+    // A value stated again unchanged is not a change: it adds a source, not a history entry.
+    const history = prev && prev.value !== f.value ? [...prev.history, prev.value] : prev?.history ?? [];
+    folded.set(key, prev ? { ...prev, value: f.value, history, events: [...prev.events, ...f.events] } : { ...f, history: [] });
   }
   for (const { events, fold, ...f } of folded.values()) out.push({ ...f, source: source(events) });
   return out;
