@@ -8,9 +8,10 @@ import { ledger, listPage } from './ledger.mjs';
 import { listResult, listShape, pagedJson, partialPage } from './pages.mjs';
 
 // context_for briefings too long for one page, by graph ID (and, for a scoped briefing,
-// its question and budget), so later pages need no new request (on a ledger that counts
-// handoffs, a read-through is then one handoff). A graph ID names one stored packet; a
-// page 1 call always fetches again and replaces the entry.
+// its question and budget; for a briefing of what changed, card A4, its since graph), so
+// later pages need no new request (on a ledger that counts handoffs, a read-through is
+// then one handoff). A graph ID names one stored packet; a page 1 call always fetches
+// again and replaces the entry.
 const pagedBriefings = new Map();
 function rememberBriefing(key, context) {
   pagedBriefings.delete(key);
@@ -92,7 +93,9 @@ function scopeArguments(args) {
   }
   const budget = optionalInteger(args, 'budget', minBudget, maxBudget, `budget must be a whole number from ${minBudget} to ${maxBudget}.`);
   if (budget !== undefined && question === undefined) throw new ToolError('budget needs a question.');
-  return { question, budget };
+  // Card A4: an older graph of the same party; the briefing then holds only what changed.
+  const since = args.since === undefined ? undefined : requireHex(args, 'since', 'graph');
+  return { question, budget, since };
 }
 
 export const contextFor = ['context_for', {
@@ -107,18 +110,20 @@ export const contextFor = ['context_for', {
         description: 'Only nodes matching these words, and their neighbours.' },
       budget: { type: 'integer', minimum: minBudget, maximum: maxBudget,
         description: 'With question: at most about this many tokens.' },
+      since: hexSchema('An older graph of this party that you have read: only what changed since it.'),
     },
     required: ['graphId'],
     additionalProperties: false,
   },
   async run(args) {
-    checkArguments(args, ['graphId', 'fromLine', 'question', 'budget']);
+    checkArguments(args, ['graphId', 'fromLine', 'question', 'budget', 'since']);
     const graphId = requireHex(args, 'graphId', 'graph');
     const fromLine = fromLineArgument(args);
-    const { question, budget } = scopeArguments(args);
+    const { question, budget, since } = scopeArguments(args);
     const scoped = question !== undefined;
-    const query = scoped ? '?' + new URLSearchParams({ question, ...(budget === undefined ? {} : { budget: String(budget) }) }) : '';
-    const key = scoped ? `${graphId}\0${question}\0${budget ?? ''}` : graphId;
+    const search = new URLSearchParams({ ...(scoped ? { question } : {}), ...(budget === undefined ? {} : { budget: String(budget) }), ...(since ? { since } : {}) });
+    const query = search.size ? '?' + search : '';
+    const key = [graphId, ...(scoped ? [question, budget ?? ''] : []), ...(since ? ['since', since] : [])].join('\0');
     // Later pages come from the briefing that page 1 fetched in this process, so one
     // read-through asks the ledger once and every page shows the same snapshot.
     let context = fromLine > 1 ? pagedBriefings.get(key) : undefined;
@@ -144,7 +149,8 @@ export const contextFor = ['context_for', {
     const rest = lines.length - fromLine + 1;
     const render = count => {
       const body = lines.slice(fromLine - 1, fromLine - 1 + count).join('\n');
-      const again = scoped ? 'with the same question and budget and' : 'with';
+      // The since ID was checked as hex, so the note may name it; a question is never repeated.
+      const again = (since ? `with since ${since}${scoped ? ',' : ' and'}` : 'with') + (scoped ? ' the same question and budget and' : '');
       return count < rest ? partialPage(body, `${rest - count} more lines remain. Call context_for again ${again} fromLine ${fromLine + count}.`) : body;
     };
     const room = maxResultCharacters - afterSize;
