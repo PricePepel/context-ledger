@@ -8975,3 +8975,89 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 ### R3 human review and merge (2026-12-01)
 
 Ruslan approved the change, including ADR-24's restore design (a restored machine runs `room renew-origin`, the other runs `room forget`; no in-place replace), with the words "approve everything that's green", relayed by the coordinating session. PR #131 was merged as f5affbd, with all 16 CI checks passing on a3506fd. Card R3b holds the non-blocking findings.
+
+## O1 — Open models sharing project memory: text, latent team and mapper bridge (defined 2026-12-01, before the code and any run)
+
+Card O1, asked for by Ruslan: "run the tests with the benchmarks for the open-weighted models using swarm telepathy and the bridge in between". The closed models (Fable, Astra) take only text, so a latent link can exist only between open models. X1 showed that a structured project memory read whole keeps 0.97 to 1.00 of checklist answers for closed models. O1 asks the open-model side one question in plain numbers: **when open models share that project memory, does latent sharing beat text, and what does it cost on the 16 GB laptop GPU (RTX 4090 Laptop)?**
+
+### Task and data
+
+- **The X1 v2 task**, unchanged. It's from branch `claude/x1-bridge-pilot` (`evals/bridge/items2.mjs`, `grade2.mjs`, `memory.mjs`), read from that worktree and not copied. One context is a synthetic 48k-token project log with a 19-question typed release checklist. Three mirror pairs of yes/no checks score as one item each, so there are 16 items. 15 count for accuracy; the `unknown` item counts only as fabrication: a concrete value where the log says nothing.
+- **The shared memory** is the one X1 already built: JSON fact records written by a closed model from the whole log. They're stored Git-ignored in the X1 worktree, `.context-ledger/benchmarks/memory/`. No closed-model call is made in O1. Contexts:
+  - 6 written by Astra: `v2-60000` to `v2-60005`;
+  - 5 written by Fable: `v2-61000` to `v2-61004`;
+  - `astra-v2-61000` is the dev context (below).
+- **Layout, the same for every arm.** The memory's records, rendered as in X1 (`renderRecord`), are cut into chunks of at most 384 tokens on both the Qwen2.5-3B and the Qwen2.5-1.5B tokenizer. That's about 17 chunks and 5.8k tokens per context. Each chunk is wrapped as one L5 document (`latent_transfer.data.doc_text`), because L5 mappers were trained on documents of 384 tokens or fewer. Text arms read the same chunk documents back to back, so arms differ only in how the memory's cache came to be.
+- **Answering: one question at a time.** The probe of 2026-11-30 (one context, branch `claude/x1-bridge-pilot`, "X1 exploratory: an open model keeping the memory") showed that small models do not produce a 19-key JSON object reliably. Each question gets the same suffix after the memory, in every arm:
+  - a two-line key to the record format (id, entity, attribute, value, scope, status, earlier values, source lines; `current` is in force, `proposed` was never adopted, `superseded` was replaced);
+  - the question;
+  - one format line: value → "the value only, copied exactly"; true or false; one number; list → "the items only, separated by commas"; value or null → "the value only, or null if the memory does not record it".
+  Greedy decoding, at most 48 new tokens.
+- **Grading.** Each reply is coerced to the item's type: boolean from a leading true/yes or false/no; integer from a reply of digits only, after a trailing full stop and spaces are removed; list from comma separation; null from null, unknown, none or an empty reply. The coerced values become one JSON object per context and arm, graded with X1's own `gradeReply2`: exact after normalisation, mirror pairs joint, no "contains" credit.
+
+### Models and arms
+
+All torch arms load Qwen2.5-3B-Instruct, Qwen2.5-1.5B-Instruct and the registered L5 mapper `qwen3`→`qwen1.5` (checkpoint id `d78fb9b0b57fb8c2`, refused if the id differs) together, in bf16.
+
+| Arm | What happens | Role |
+| --- | --- | --- |
+| `none3`, `none15` | Qwen2.5-3B or 1.5B answers with no memory at all | floors |
+| `text3` | **Text baseline.** For every question Qwen2.5-3B reads the whole memory text plus the question afresh: each agent re-reads, nothing is shared | the open-model text baseline |
+| `team` | **Swarm telepathy, shared cache.** A writer agent (Qwen2.5-3B) reads the memory once into one shared KV cache. Three answerer agents (Qwen2.5-3B) split the questions round robin, and each answers from that cache without re-reading the text | same tokens as `text3`, read once |
+| `team_think` | The writer reads the memory, closes its turn and takes 40 latent steps (the latent team's `soft` thoughts, `LatentTeam.think`). The answerers then ask in a new user turn, seeing memory and thoughts | does thinking in latent space add anything? |
+| `team_sealed` | As `team_think`, but the memory tokens are hidden from the answerers, as in C15's `sealed`: only the writer's 40 thoughts and its turn-closing tokens are visible | control: do the thoughts carry the memory? |
+| `text15` | Qwen2.5-1.5B reads the memory text itself, once, and answers every question from its cache | the bridge receiver's ceiling |
+| `bridge` | **Latent bridge.** Qwen2.5-3B prefills each chunk; the L5 mapper writes Qwen2.5-1.5B's cache for it; the position-free chunk caches are joined; Qwen2.5-1.5B answers | the cross-model latent link |
+| `bridge_zero` | As `bridge` with the sender's keys and values zeroed | control: same mapper and receiver tokens, no sender content |
+| `bridge_wrong` | As `bridge`, but the sender reads another context's memory: the next context of the same writer, cyclically | control: do the answers come from this memory? |
+| `text7` | **Bigger keeper.** Qwen2.5-7B-Instruct-AWQ reads the memory text (vLLM, prefix caching on, so the memory is read once and reused) | is receiver size, not the latent hop, the limit? |
+| `none7` | Qwen2.5-7B-AWQ with no memory | floor |
+
+`text7` runs in vLLM because the venv has no AWQ kernels for torch (L2 `NOT_RUN`). Its memory and time numbers are therefore reported apart from the torch arms. If the 7B model does not fit next to nothing else on the GPU, `text7` is reported as not run, with the reason.
+
+### What is measured, per arm
+
+- **Accuracy**, overall and per item kind (latest, scoped, constraint, reason, failed, open-items, two-hop, identifier, verified, count, history, partial, conflict), plus the fabrication rate on the `unknown` item.
+- **Paired 95% intervals across contexts** for the comparisons below: a t interval over the 11 per-context differences, as in X1 (`stats.mjs pairedInterval`).
+- **Time to build the memory**: writer prefill, plus thoughts for the `team` arms; sender prefill, mapper and join for the bridge; zero for re-read text arms; the first, memory-only request for `text7`.
+- **Time per answer**: question in to answer decoded, averaged over the 19 questions, CUDA-synchronised.
+- **Peak GPU memory** per arm (`torch.cuda.max_memory_allocated`, reset per arm; all three torch models stay loaded, so weights alone are reported too). For vLLM: the memory it reserves, and nvidia-smi.
+- **KV size in MiB** of the memory as the answerers hold it.
+
+### Comparisons and how they are read (fixed now)
+
+Each comparison is a paired accuracy difference over the 11 contexts, with its 95% interval. An arm **beats** another if the interval's low end is above 0, **loses** if its high end is below 0, and **matches** if the interval lies inside ±0.10. Anything else is inconclusive.
+
+1. `team` vs `text3`: does sharing one cache change accuracy? Expected to match, since the tokens are the same. The point is the cost: build once, then each answer costs only its own tokens, against every agent re-reading about 6k tokens.
+2. `team_think` vs `team`: do latent thoughts help?
+3. `team_sealed` vs `none3`: do the thoughts alone carry the memory? C15's sealed team carried 0 of 166 split facts, so the expected answer is no.
+4. `bridge` vs `text15`: is the latent hop as good as the receiver reading the text? `bridge` vs `text3`: is it as good as the sender answering itself?
+5. `bridge` vs `bridge_zero` and vs `bridge_wrong`: the latent hop carries this memory only if `bridge` beats both.
+6. `text7` vs `text3`: does a bigger reader of the same text answer better?
+
+The headline answers the question as asked. Latent sharing **beats text** only where comparison 1 or 4 says "beats". Where a latent arm matches text, the headline says so and gives the cost difference.
+
+### Dev check (before the test contexts)
+
+One run on the dev context `astra-v2-61000`, only to check that every arm runs, replies coerce (parse rate) and the suffix is followed. No prompt or rule is changed for accuracy on it. Its questions are those of `fable-v2-61000`, a test context, so the dev run's accuracy is not looked at, and any fix it forces is recorded here before the test run.
+
+### GPU budget
+
+- One lock session, taken through `C:\Users\Asus\.context-ledger-gpu.queue\` and `~\.context-ledger-gpu.lock` (CLAUDE.local.md), announced to the coordinating session at start and stop.
+- At most **90 minutes** of wall time for the torch arms on 12 contexts, plus the vLLM 7B arms.
+- **Peak memory stays below 15.5 GiB.** The probe peaked at 10.8 GiB with all three torch models loaded.
+- If the budget runs out, the run stops at a context boundary and the report says which contexts ran.
+
+### Acceptance for the code
+
+- Harness in `runtime/latent_bench/`, tests in `runtime/tests/latent_bench/`, standard library only, skipping torch. Files at most 400 lines.
+- JS export and grading in `evals/openbench/`, tests in `tests/evals/openbench.test.mjs`.
+- Every check from AGENTS.md section 4 passes, and Codex reviews read-only.
+- Run outputs (replies) stay Git-ignored in `.context-ledger/benchmarks/openbench/`. Only aggregate numbers are committed.
+
+Clarifications (Ruslan away; recommended answers taken, per the take-recommended-defaults rule):
+- Q: One JSON reply per context, as X1's closed models gave, or one question at a time? → A: One at a time. Small models could not keep a 19-key object in the probe. Grading still goes through `gradeReply2` after type coercion.
+- Q: Which model is the swarm? → A: Qwen2.5-3B, the latent team's default model and the bridge's sender, so telepathy and the bridge share a sender.
+- Q: Should text arms read a natural, unchunked memory? → A: No: the same L5 chunk documents in every arm, so the only difference is how the cache was made.
+- Q: Where does the wrong memory come from? → A: The next context written by the same writer, cyclically: same format and length, different facts.
+- Q: Run Qwen2.5-7B-AWQ in torch or vLLM? → A: vLLM, since the venv lacks torch AWQ kernels. It is reported apart from the torch arms.
