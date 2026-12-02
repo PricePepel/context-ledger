@@ -9050,3 +9050,9 @@ Codex reached its usage limit before round 5, and Ruslan asked, through the coor
 Nits and one optional comment, logged: ADR-20 pairs the loopback bind with an origin check (now said); the README line called two coding agents frameworks (fixed); Claude Code's cross-session messaging is a possible push path for A2's second step (for A2's owner).
 
 Under the stop rule the one blocking finding was L1, a false statement, which is fixed.
+
+### A0 review, round 6 (2026-12-01, Claude Sonnet subagent, read-only, of 9526751)
+
+A check of the round 5 fixes alone (`git diff 3e2b6e4 9526751`) against the stop rule's one question: does any added or changed statement say something false about this repository or an outside source? It opened the files named and fetched the ACP repository record, the MCP 2026-07-28 changelog and the A2A proto file. Result: no false statement (0 high, 0 medium, 0 low), and the round 5 table matches the diff. A0 passes under the stop rule at 9526751.
+
+Two wording comments from it were applied after that commit, in one line each: "showed a significant accuracy gain" in place of "measured an accuracy gain" (C13 has small differences its own write-up calls not significant), and A1 now says the revision removes `ping`. Its note that the round 5 reviewer's re-run of the checks cannot be confirmed from the diff is right: that comes from the round 5 reviewer's report.
