@@ -9,11 +9,12 @@ Most sources are 2025–26 preprints, vendor papers or blog benchmarks. I read t
 Keep the memory as an **append-only log of fact records**, where each record is one fact with its qualifiers (status, scope, time, source, writer) and a link to the record it replaces. That is a temporal graph of many-part facts, stored as rows. Send it to a reader as **entity blocks**: the entity name once, then one short line per fact.
 
 - This is the shape the memory already has, with three additions: a record id, a "replaces" link, and a "valid from" position in the log.
-- Entity blocks need 59% of the tokens of one-JSON-record-per-line on our memories (4,331 against 7,292 per memory), and 43% without the source citations.
+- X1 already sends the reader compact rows, not JSON. Against those rows, entity blocks are 12% smaller (4,331 against 4,912 tokens per memory), and 36% smaller without the source citations.
+- A reader test on Fable and Astra (section 2a) found no loss of accuracy with entity blocks, with or without sources, at about 25% lower cost per hand-off without sources.
 - Published tests find that the text format changes token cost a lot and accuracy little, for strong models. Structured state beats a prose summary.
 - A graph database, RDF, a community hierarchy (GraphRAG), a hypergraph engine or a CRDT library would each add cost without evidence of a gain at this size (about 175 records).
 
-The reader accuracy of entity blocks on Fable and Astra is **not tested**. It needs one small run before the format is switched.
+The reader test covers 11 contexts at one log size, on the fact kinds the writer prompt names. It does not show whether a reader ever needs the source citations to check a fact.
 
 ## 1. What the options are, and what the evidence says
 
@@ -37,6 +38,7 @@ Measured on the 12 X1 v2 memories (2,121 records, mean 177 per memory) with [for
 | JSON, one record per line | 41.3 | 7,292 | 100% |
 | YAML-style list | 48.6 | 8,592 | 118% |
 | Triples, qualifiers as extra triples | 43.5 | 7,692 | 105% |
+| X1 rows (what the reader gets today) | 27.8 | 4,912 | 67% |
 | Table, one header row | 26.8 | 4,729 | 65% |
 | **Entity blocks** | **24.5** | **4,331** | **59%** |
 | Entity blocks, no sources | 17.8 | 3,152 | 43% |
@@ -44,6 +46,7 @@ Measured on the 12 X1 v2 memories (2,121 records, mean 177 per memory) with [for
 - Most of the JSON cost is the seven key names repeated in every record.
 - Source citations cost about 7 tokens per record, a quarter of the entity-block format.
 - Never send the indented file: it costs 75% more than one record per line for the same content.
+- X1's memory-all arm already avoids JSON: it sends one pipe-separated row per record. Entity blocks save a further 12%, mostly by writing each entity name once and leaving out "none" and "current".
 
 **What published tests say about format and accuracy:**
 
@@ -52,6 +55,25 @@ Measured on the 12 X1 v2 memories (2,121 records, mean 177 per memory) with [for
 - **Small models are more sensitive.** An independent test with GPT-4.1-nano put Markdown key-value lines at 60.7%, JSON at 52.3% and TOON at 47.5%.
 - **For graphs written as text,** KG-LLM-Bench found structured JSON (0.419), a plain list of edges (0.412) and YAML (0.406) close together, with the list of edges the cheapest.
 - **Structure beats prose.** Dai et al. found triples beat fluent text for fact questions (73.4 against 55.3, ChatGPT). HSC-Bench found structured state beat a narrative summary (92.76 against 87.34), with full history at 94.51.
+
+## 2a. Reader test on Fable and Astra (2026-12-01)
+
+One reader call per context and arm, with X1's own task, checklist, system prompt, CLI call and grader ([formats_reader.mjs](formats_reader.mjs)). Fable read Astra's six memories (seeds 60000–60005) and Astra read Fable's five (61000–61004), all at 48k. The "rows" arm is X1's memory-all result from 2026-11-30, not rerun. The code is a snapshot of X1 commit 2a79893; it regrades all 11 stored memory-all replies to their stored scores.
+
+| Reader | Arm | Contexts | Accuracy | Net input tokens | Cost per hand-off | Mean time | Accuracy against rows (paired) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fable | rows (X1 memory-all) | 6 | 1.000 | 7,011 | $0.076 | 11.4 s | – |
+| Fable | entity blocks | 6 | 1.000 | 6,068 | $0.068 | 11.2 s | 0.000 [0.000, 0.000] |
+| Fable | entity blocks, no sources | 6 | 1.000 | 4,844 | $0.057 | 10.4 s | 0.000 [0.000, 0.000] |
+| Astra | rows (X1 memory-all) | 5 | 0.973 | 5,080 | $0.050 | 9.8 s | – |
+| Astra | entity blocks | 5 | 0.987 | 4,598 | $0.046 | 9.4 s | +0.013 [−0.024, +0.050] |
+| Astra | entity blocks, no sources | 5 | 0.987 | 3,545 | $0.037 | 9.2 s | +0.013 [−0.024, +0.050] |
+
+- **Accuracy did not drop** in either direction. The only miss in the new arms is the open-items question on 61004, which the rows arm also missed: Fable's memory left a pending item out.
+- **Without sources, the message is about 30% smaller** (net input, which includes the task and the checklist) and the hand-off costs about 25% less: 1.9 cents less for Fable, 1.3 cents less for Astra.
+- **With sources, the saving is 9–13% of the input.**
+- The test cost $1.16 at list price over 22 calls.
+- **Limits:** 11 contexts, one log size, synthetic logs, and questions of the kinds the writer prompt names. No question needed a source line, so the test cannot show what dropping sources costs a reader who must verify a fact.
 
 ## 3. Merging two writers, updates and provenance
 
@@ -71,18 +93,18 @@ At about 4,300 tokens per memory in entity blocks, reading everything stays the 
 ## Ranked recommendation
 
 1. **Store an append-only log of fact records** with a record id, a "replaces" link, a position or time, status, scope, source and writer. Compute the current view when reading.
-2. **Send entity blocks to the reader, not JSON.** About 40% fewer tokens with sources and 57% fewer without. Test reader accuracy on Fable and Astra first (not yet done).
+2. **Send entity blocks to the reader.** Against the rows X1 sends today they are 12% smaller with sources and 36% smaller without, and the reader test found no loss of accuracy (section 2a).
 3. **Keep sources in the store; make them optional in what the reader sees.** They are a quarter of the tokens. A reader that wants to check a fact can ask for its lines.
 4. **Take validity and "invalidate, don't delete" from temporal graphs** as fields. Do not adopt Graphiti's engine at this size.
 5. **Add an entity index and entity-to-entity links only when a memory passes about 15k tokens.**
 6. **Do not adopt** RDF or JSON-LD, full GraphRAG, a hypergraph engine or a CRDT library for this.
 
-In money the format change is small: about 3,000 fewer tokens per hand-off is 2 to 3 cents at list price. The larger gains are that merging stops losing facts and that the memory can grow about 1.7 times bigger before reading it whole stops being practical.
+In money the format change is small: 1.3 to 1.9 cents per hand-off without sources, measured. The larger gains are that merging stops losing facts and that the memory can grow about 1.5 times bigger before reading it whole stops being practical.
 
 ## Gaps
 
 - No source compares these storage models head to head for hand-offs between two different closed models.
-- Reader accuracy on entity blocks is untested on our readers.
+- The reader test is 11 contexts at 48k, with no question that needs a source line.
 - Token counts use one open tokenizer, not Fable's or Astra's.
 - The Zep, xmemory and TOON numbers are the vendors' own. The Mem0-versus-Zep figures conflict between sources.
 
@@ -113,4 +135,4 @@ In money the format change is small: about 3,000 fewer tokens per hand-off is 2 
 
 ## Method
 
-Seven web searches and ten fetched pages, on these questions: text formats and tokens; graphs written as text; temporal graphs against flat memory; many-part facts; concurrent writers; when graph retrieval helps. Plus one offline measurement on our own memories.
+Seven web searches and ten fetched pages, on these questions: text formats and tokens; graphs written as text; temporal graphs against flat memory; many-part facts; concurrent writers; when graph retrieval helps. Plus one offline size measurement on our own memories and one reader test of 22 calls.

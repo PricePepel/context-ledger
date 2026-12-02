@@ -485,7 +485,7 @@ Both writers cite every record, and every citation points into the log. Astra wr
 
 **The τ difference between runs** is explained in 1c: the runs tuned τ for different goals.
 
-**Which graph should hold the memory**, [research-graph-format.md](x1-sync-memory-analysis/research-graph-format.md). A second research pass, with a size measurement on the 12 memories. The answer is to keep an append-only log of fact records with "replaces" links, and to send it to the reader as entity blocks (the entity name once, then one line per fact). Entity blocks take 59% of the tokens of one JSON record per line (4,331 against 7,292 per memory), and 43% without source citations. Published tests find the text format changes cost a lot and accuracy little for strong models. Reader accuracy on entity blocks is not yet tested on Fable and Astra.
+**Which graph should hold the memory**, [research-graph-format.md](x1-sync-memory-analysis/research-graph-format.md). A second research pass, with a size measurement on the 12 memories. The answer is to keep an append-only log of fact records with "replaces" links, and to send it to the reader as entity blocks (the entity name once, then one line per fact). X1 already sends compact rows; entity blocks are 12% smaller than those (4,331 against 4,912 tokens per memory), and 36% smaller without source citations. A reader test of 22 calls (Fable on Astra's six memories, Astra on Fable's five) found no loss of accuracy: Fable 1.000 in every arm, Astra 0.973 with rows and 0.987 with blocks. Without sources a hand-off costs about 25% less ($0.057 against $0.076 for Fable, $0.037 against $0.050 for Astra). The test cost $1.16 at list price.
 
 ## Limits of this analysis
 
@@ -507,6 +507,7 @@ The scripts are copied in [x1-sync-memory-analysis/](x1-sync-memory-analysis/). 
 | `buckets.py` | 1a: reproduces the hybrid arm and labels every error | WSL venv `~/venvs/latent`, `PYTHONPATH` = the parent's graphsync folder |
 | `experiment.py` | 1b and 1c: baselines, fixes, fair split, embedding models, LLM verifier (`--llm --models`) | same; about 30 min on CPU |
 | `embed_quality.py` | synonym-vs-look-alike separation per embedding model | same |
+| `formats_reader.mjs` | reader test: X1 rows against entity blocks, with and without sources (spends Fable and Astra limits) | `X1_ROOT=<snapshot> node formats_reader.mjs <rows file>`, then `--report` |
 | `formats.mjs`, `formats_tokens.py` | tokens per record for each text format of the 12 memories | `node formats.mjs <folder>`, then `python formats_tokens.py <folder> <tokenizer.json>` |
 | `research-graph-format.md` | research report: which graph and text format suit the shared memory | – |
 | `writestage.mjs` | structural write-stage checks on the 12 memories (follow-up checks) | `node writestage.mjs` (reads the X1 checkout) |

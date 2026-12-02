@@ -16,6 +16,9 @@ const FORMATS = {
   'JSON, one record per line': rs => rs.map(r => JSON.stringify(r)).join('\n'),
   'YAML-style list': rs => rs.map(r => Object.entries(r).map(([k, v], i) =>
     `${i ? '  ' : '- '}${k}: ${Array.isArray(v) ? `[${v.map(val).join(', ')}]` : val(v)}`).join('\n')).join('\n'),
+  // What X1's memory-all arm sends to the reader today (memory.mjs renderRecord).
+  'X1 rows (sent to the reader today)': rs => rs.map((r, i) => `M${i + 1} ${r.entity} | ${r.attribute} | ${cell(r.value)} | ${r.scope ?? 'none'} | ${r.status ?? 'current'}` +
+    `${hist(r) ? ` | earlier: ${(r.history ?? []).map(val).join(' -> ')}` : ''}${src(r) ? ` | ${(r.source ?? []).join(',')}` : ''}`).join('\n'),
   // One header, then one row per record (what TOON and CSV do for uniform arrays).
   'Table, one header row': rs => ['entity | attribute | value | scope | status | history | source',
     ...rs.map(r => [r.entity, r.attribute, cell(r.value), r.scope, r.status, hist(r), src(r)].join(' | '))].join('\n'),
