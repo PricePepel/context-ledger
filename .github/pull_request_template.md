@@ -14,10 +14,10 @@
 
 ## Checklist (see AGENTS.md section 4)
 
-- [ ] Card claimed in `docs/cards/<ID>.md` and its state updated; `node scripts/docs-index.mjs` run
+- [ ] Card claimed in `docs/cards/<ID>.md` and its state updated; the generated parts of the board, `docs/evals.md` and `docs/handoff.md` left as main has them
 - [ ] Acceptance eval written in `docs/evals/<ID>.md` before implementation, with its `Clarifications:` list (or `Clarifications: none`)
 - [ ] Tests added: node:test and, for browser flows, Playwright
-- [ ] `node scripts/check.mjs`, `node scripts/docs-index.mjs --check`, `npm run -s test:graph`, `node --test "tests/**/*.test.mjs"`, `npx playwright test` and, in `runtime/`, `python -m unittest discover -s tests -t .` pass locally, quoted under Evidence
+- [ ] `node scripts/check.mjs`, `node scripts/docs-index.mjs --check --base origin/main`, `npm run -s test:graph`, `node --test "tests/**/*.test.mjs"`, `npx playwright test` and, in `runtime/`, `python -m unittest discover -s tests -t .` pass locally, quoted under Evidence
 - [ ] Independent review by a different agent or model, in both parts (spec, then code); every finding fixed with a regression test (a low finding from the last round may go to a Backlog card); `Nit`, `Optional` and `FYI` comments logged
 - [ ] Each repeated review finding (AGENTS.md section 4, step 5) became a `scripts/check.mjs` rule or an API change, or `docs/evals/<ID>.md` says why no pattern can catch it
 - [ ] Review outcome recorded in `docs/evals/<ID>.md`
