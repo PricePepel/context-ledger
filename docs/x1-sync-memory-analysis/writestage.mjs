@@ -177,6 +177,7 @@ const rotate = facts => {
     .filter((f, i) => text(f.value) !== text(g[i].value)));
 };
 const rows = [];
+let changed = 0;
 const byGroup = {};
 const misses = [];
 const memories = memoryFiles();
@@ -196,7 +197,7 @@ for (const { file, writer, seed, tokens } of memories) {
     for (const f of ctx.facts) {
       const previous = [...f.history].reverse().find(h => text(h) !== text(f.value));
       for (const r of linkedTo(f, records).primary) {
-        if (holds(new Set(words(text(r.value))), f.value)) { r.value = previous; r.history = []; }
+        if (holds(new Set(words(text(r.value))), f.value)) { r.value = previous; r.history = []; changed += 1; }
       }
     }
   }
@@ -240,6 +241,7 @@ const WRITERS = ['astra', 'fable'];
 const sumOf = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
 
 console.log(control ? `Control: ${control}` : 'Values, by writer:');
+if (control === 'stale') console.log(`Stale control: ${changed} records changed`);
 console.log('| Writer | Facts | Memories | Count | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups | Kept, older value also live | Kept across several records |');
 console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const kind of ['named', 'unnamed']) {

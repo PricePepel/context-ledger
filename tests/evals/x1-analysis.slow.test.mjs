@@ -3,7 +3,7 @@
 // known, and runs the script as it is run by hand. Synthetic data only; no test calls a model.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -161,4 +161,42 @@ test('X1 analysis round 2: a stale main record is stale even when another record
   }, dir => score(dir)['fable named']);
   assert.ok(rows.stale > 0, `the stale record must be counted: ${JSON.stringify(rows)}`);
   assert.ok(rows.kept < 100);
+});
+
+test('X1 analysis round 3: the stale control changes only the main record of a fact', () => {
+  const changed = dir => {
+    const result = run('writestage.mjs', dir, ['--control', 'stale']);
+    assert.equal(result.status, 0, result.stderr);
+    return Number(/Stale control: (\d+) records changed/u.exec(result.stdout)?.[1]);
+  };
+  const plain = withBench(undefined, changed);
+  assert.ok(plain > 100, `records changed: ${plain}`);
+  // A note that cites one of a setting's lines and mentions its latest value is linked to the fact but is not
+  // its main record: the control must leave it alone, and the fact must still score stale.
+  withBench((records, writer, seed) => {
+    if (writer !== 'fable' || seed !== 61000) return records;
+    const fact = records.find(r => r.source.length > 1 && r.history.some(h => text(h) !== text(r.value)));
+    return [...records, { entity: fact.entity, attribute: 'outage', value: `the last change before it set the ${fact.attribute} to ${fact.value}`,
+      scope: 'none', status: 'closed', history: [], source: [fact.source[0], 'L1'] }];
+  }, dir => {
+    assert.equal(changed(dir), plain, 'the note is not rewritten');
+    assert.equal(score(dir, ['--control', 'stale'])['fable named'].stale, 100);
+  });
+});
+
+test('X1 analysis round 3: one renderer writes the entity blocks for the size count and the reader test', async () => {
+  const { entityBlocks } = await import('../../docs/x1-sync-memory-analysis/blocks.mjs');
+  const records = [
+    { entity: 'profile', attribute: 'port', value: '4305', scope: 'production', status: 'current', history: ['8839', '3431'], source: ['L115', 'L313'] },
+    { entity: 'profile', attribute: 'port', value: 7054, scope: 'production', status: 'proposed', history: [], source: ['L1106'] },
+    { entity: 'ledger', attribute: 'cluster', value: null, history: [], source: [] },
+  ];
+  assert.equal(entityBlocks(records, true),
+    '## profile\n- port: 4305 (production) [was 8839 -> 3431] {L115,L313}\n- port: 7054 (production, proposed) {L1106}\n## ledger\n- cluster: ');
+  assert.equal(entityBlocks(records, false),
+    '## profile\n- port: 4305 (production) [was 8839 -> 3431]\n- port: 7054 (production, proposed)\n## ledger\n- cluster: ');
+  for (const script of ['formats.mjs', 'formats_reader.mjs']) {
+    const source = readFileSync(join(SCRIPTS, script), 'utf8');
+    assert.match(source, /import \{ entityBlocks \} from '\.\/blocks\.mjs';/u, `${script} uses the shared renderer`);
+  }
 });

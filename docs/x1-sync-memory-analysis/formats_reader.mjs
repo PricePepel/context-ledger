@@ -11,6 +11,7 @@
 // The rows file holds replies, so it stays outside Git (use the scratchpad). The "rows" arm is X1's
 // memory-all (memory.mjs renderRecord); its results are read from X1's own bridge2-test-rows.jsonl.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { entityBlocks } from './blocks.mjs';
 import { BENCH, BRIDGE as root } from './x1paths.mjs';
 const { call, isLimit, LIMIT_REPLY } = await import(root + 'cli.mjs');
 const { gradeReply2 } = await import(root + 'grade2.mjs');
@@ -19,22 +20,11 @@ const { loadMemory, renderRecord } = await import(root + 'memory.mjs');
 const { SYSTEM2 } = await import(root + 'run2.mjs');
 const { modelledCost, pairedInterval } = await import(root + 'stats.mjs');
 
-const val = v => (v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v));
-function blocks(records, withSources) {
-  const by = new Map();
-  for (const r of records) (by.get(String(r.entity)) ?? by.set(String(r.entity), []).get(String(r.entity))).push(r);
-  return [...by].map(([entity, list]) => `## ${entity}\n` + list.map(r => {
-    const tags = [(r.scope ?? 'none') === 'none' ? '' : r.scope, (r.status ?? 'current') === 'current' ? '' : r.status].filter(Boolean).join(', ');
-    const was = Array.isArray(r.history) && r.history.length ? ` [was ${r.history.map(val).join(' -> ')}]` : '';
-    const src = withSources && Array.isArray(r.source) && r.source.length ? ` {${r.source.join(',')}}` : '';
-    return `- ${r.attribute}: ${val(r.value)}${tags ? ` (${tags})` : ''}${was}${src}`;
-  }).join('\n')).join('\n');
-}
 const KEY = 'grouped by entity; a fact is current and unscoped unless round brackets say otherwise; earlier values follow "was"';
 const ARMS = {
   rows: { label: 'shared project memory, every record', render: rs => rs.map((r, i) => renderRecord(r, i)).join('\n') },
-  blocks: { label: `shared project memory, every record, ${KEY}; source lines in braces`, render: rs => blocks(rs, true) },
-  'blocks-nosrc': { label: `shared project memory, every record, ${KEY}`, render: rs => blocks(rs, false) },
+  blocks: { label: `shared project memory, every record, ${KEY}; source lines in braces`, render: rs => entityBlocks(rs, true) },
+  'blocks-nosrc': { label: `shared project memory, every record, ${KEY}`, render: rs => entityBlocks(rs, false) },
 };
 const checklist = context => context.questions.map(q => `${q.id} (${q.format}): ${q.question}`).join('\n');
 const message = (context, records, arm) =>
