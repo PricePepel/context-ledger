@@ -33,6 +33,33 @@ test('H20e: each new module imports only the local modules listed for it', () =>
   assert.deepEqual(localImports("import './a.mjs';\nconst b = await import('../b.mjs');"), ['../b.mjs', './a.mjs']);
 });
 
+// Every module reached from `start` through relative imports, static and dynamic (H20e
+// review round 1: the direct list alone would miss a cycle through an existing module).
+function reachable(start) {
+  const seen = new Set();
+  const queue = [...localImports(readFileSync(start, 'utf8')).map(spec => new URL(spec, start).href)];
+  while (queue.length) {
+    const href = queue.shift();
+    if (seen.has(href)) continue;
+    seen.add(href);
+    const url = new URL(href);
+    if (!url.pathname.endsWith('.mjs')) continue;
+    queue.push(...localImports(readFileSync(url, 'utf8')).map(spec => new URL(spec, url).href));
+  }
+  return seen;
+}
+
+test('H20e: no module the new modules reach imports cli.mjs or leads back to them', () => {
+  const cli = new URL('../../src/cli.mjs', import.meta.url).href;
+  for (const file of ['cli/usage.mjs', 'cli/ledger.mjs', 'cli/commands/import.mjs']) {
+    const start = new URL(`../../src/${file}`, import.meta.url);
+    const reached = reachable(start);
+    assert.ok(!reached.has(cli), `${file} reaches cli.mjs`);
+    assert.ok(!reached.has(start.href), `${file} is in a cycle`);
+  }
+  assert.ok(reachable(new URL('../../src/cli/commands/import.mjs', import.meta.url)).has(new URL('../../src/store.mjs', import.meta.url).href));
+});
+
 test('H20e: the store and the T3 reader stay lazy imports', () => {
   const text = source('cli/commands/import.mjs');
   const staticImports = [...text.matchAll(/^import .* from '([^']+)';$/gmu)].map(match => match[1]);
