@@ -7745,12 +7745,14 @@ Astra wrote its own memory of v2-61000-48000 (199 records, one Codex call). Fabl
 
 **Why.** Scored against the generator's facts (PR #155), both writers keep 99.5% of the fact kinds `WRITER_SYSTEM` names, and almost none of the 16 kinds it does not name: each writer keeps one. So X1's 1.00 holds only for questions the writer was told to expect. This card asks whether a broader writer brief fixes that without losing the named facts.
 
-**Items.** The checklist of v2, unchanged, plus three held-out questions per context. Each held-out question asks about a fact kind the brief does not name, picked so its answer is unique in the log. For each kind, the question uses the first service in the context's service order whose fact of that kind appears exactly once.
-- **Latency:** "What p95 latency did the benchmark of <the service, named by role> show?" A value: the number of milliseconds.
-- **Memory peak:** "How high did the memory use of <the service> peak in the load test?" A value: the number of MB.
-- **Runbook author:** "Whose draft of the runbook for <the service> was reviewed?" A value: the person.
+**Items.** The checklist of v2, unchanged, plus three held-out questions per context (`evals/bridge/heldout3.mjs`). Each held-out question asks about a fact kind the brief does not name.
 
-A context where a kind has no such service drops that question, and the report says so.
+At 48k tokens each of these kinds appears 4 to 16 times for every service, so no answer is unique in the log by itself. Each question therefore asks for the most recent observation, which is unique. For each kind, the question uses the first service in the context's glossary order that has a fact of that kind.
+- **Latency:** "What p95 latency did the most recent benchmark of <the service, named by role> show?" A value: the number of milliseconds.
+- **Memory peak:** "How high did the memory use of <the service> peak in the most recent load test?" A value: the number of MB.
+- **Runbook author:** "Whose draft of the runbook for <the service> was reviewed most recently?" A value: the person.
+
+Answers come from the generator's facts. A context where a kind has no such service drops that question, and the report says so. A draft of this section asked for kinds that appear exactly once; none does at 48k, so it was changed before any run.
 
 **Arms.** Fable writes the memory from the whole 48k log, and Astra reads all of it (`memory-all`) and answers the checklist and the held-out questions in one reply.
 - `named`: today's `WRITER_SYSTEM`. The memories already written for v2 are reused, so no new writer call is needed.
