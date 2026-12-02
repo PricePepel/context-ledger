@@ -22,12 +22,18 @@ function graphMeta(node) {
 const nodeMeta = node => [graphMeta(node), node.review?.decision ?? ''].filter(Boolean).join(' · ');
 const shownLabel = node => (node.review?.decision === 'edited' ? node.review.label : node.label);
 
-export function createBrain(container, { onSelect }) {
+export function createBrain(container, { onSelect, demoLink = false }) {
   const edgesSvg = document.createElementNS(svgNs, 'svg');
   edgesSvg.setAttribute('class', 'brain-edges');
   edgesSvg.setAttribute('aria-hidden', 'true');
   const columnsBox = el('div', 'brain-columns');
   const empty = el('p', 'brain-empty', 'Nothing published yet. When an agent publishes to the ledger, its nodes appear here.');
+  // Card E1: live, an empty graph offers the recorded demo as the next step.
+  if (demoLink) {
+    const link = el('a', 'brain-demo-link', 'watch the 34-second demo');
+    link.href = '/console/?demo';
+    empty.append(' To see how it looks, ', link, '.');
+  }
   container.replaceChildren(edgesSvg, columnsBox, empty);
 
   const buttons = new Map();

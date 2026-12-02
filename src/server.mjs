@@ -9,7 +9,7 @@ import { createSwarm } from './swarm.mjs';
 import { staticFiles, staticFileUrl } from './static-files.mjs';
 import { ConflictError, InputError, isProjectSlug, isProvider, openStore, projectSlugRule } from './store.mjs';
 import { codeLifetimeMs, createAuth, newToken, sessionHeader, sessionLifetimeMs, removeTokenFile, tokenFileFor, writeTokenFile } from './token.mjs';
-import { installedCommand, printWelcome, startLines } from './welcome.mjs';
+import { installedCommand, loginCommand, printWelcome, startLines } from './welcome.mjs';
 
 const maxRequestBytes = 8 * 1024 * 1024;
 
@@ -123,7 +123,7 @@ let auth;
 // The token file's identity, so a latent read refuses it under any name (a hard link).
 let tokenIdentity;
 const refuseFiles = () => (tokenIdentity ? [tokenIdentity] : []);
-const signInHelp = 'Sign in first: run npm run ledger -- login and open the link it prints.';
+const signInHelp = `Sign in first: run ${loginCommand(installedCommand(process.argv[1]))} and open the link it prints.`; // Card E1: the running copy's command
 
 // A handler returns the JSON body of a 200 response, `sent` when it wrote the response
 // itself, or undefined when the record is not there; the request then goes on down
@@ -171,7 +171,7 @@ function scopeParameters(url) {
 // (the sign-in page among them) and POST /api/session are open without the token or a
 // browser session.
 const signInLimit = { bytes: 1024, text: '1 KiB' };
-const linkFailure = 'This sign-in link was already used, has expired or is not valid. Run npm run ledger -- login for a new one.';
+const linkFailure = `This sign-in link was already used, has expired or is not valid. Run ${loginCommand(installedCommand(process.argv[1]))} for a new one.`;
 const routes = [
   ...[...staticFiles].map(([path, [file, contentType]]) => ({
     method: 'GET', path, handler: async ({ response }) => {

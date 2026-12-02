@@ -124,10 +124,13 @@ export const installedCommand = script => /[\\/]\.?bin[\\/]context-ledger(?:\.mj
  * (scripts and tests read them); at a terminal, the steps to sign in, with the link on a
  * line of its own. The caller mints one code and passes it here.
  */
+/** Card E1: the command that prints a new sign-in link, as the running copy spells it. */
+export const loginCommand = installed => (installed ? 'context-ledger login' : 'npm run ledger -- login');
+
 export function startLines({ port, code, seconds, installed }) {
   const origin = `http://127.0.0.1:${port}`;
   const link = `${origin}/login?code=${code}`;
-  const login = installed ? 'context-ledger login' : 'npm run ledger -- login';
+  const login = loginCommand(installed);
   return [
     // The store opened before the server could listen; a terminal is told so, a pipe is not.
     { text: 'Database opened', terminalOnly: true },

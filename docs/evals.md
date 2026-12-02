@@ -8995,4 +8995,4 @@ Acceptance (synthetic data only):
 - E1.4. An empty archive says where Claude Code and Codex keep their session files. With one transcript the status is the count, as before; a search with no match still says "No matching transcripts."
 - E1.5. The console's empty graph links `/console/?demo` in live mode. In demo mode it has no such link.
 - E1.6. The Room and Review graph inputs suggest the ledger's newest graphs, each labelled with its party, session title and date; choosing one fills the graph's ID, and the form then opens the room or the review as a typed ID does. A party name or title that holds markup is shown as text. With no graphs, or signed out, there are no suggestions and no new error message.
-- E1.7. `node scripts/check.mjs` passes, and every existing test passes with at most the sentence of E1.2 changed in its expectation.
+- E1.7. `node scripts/check.mjs` passes, and every existing test passes with at most the sentences of E1.2 and E1.4 changed in its expectation. (Corrected on 2026-12-01 after the first run: `tests/e2e/auth.spec.mjs` pins the empty-archive sentence, which E1.4 changes on purpose.)
