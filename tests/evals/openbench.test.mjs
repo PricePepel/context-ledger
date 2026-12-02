@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exportCommit, exportContexts } from '../../evals/openbench/export.mjs';
-import { checkX1, current, fingerprint, gradeRows, parseRows, tables } from '../../evals/openbench/grade.mjs';
+import { checkX1, current, explore, fingerprint, gradeRows, parseRows, tables } from '../../evals/openbench/grade.mjs';
 import { COMPARISONS, EXPLORATORY, asReply, coerce, compare, pairedInterval, summarize, wellFormed, word } from '../../evals/openbench/score.mjs';
 
 test('coerce: booleans need a leading true/yes or false/no', () => {
@@ -153,6 +153,8 @@ test('summarize and compare: per arm, per kind and paired over shared contexts',
   assert.equal(compare(graded)[0].word, 'provisional', 'three contexts are fewer than the eleven a word needs');
   assert.ok(!COMPARISONS.some(([a, b]) => b.startsWith('none') && a.startsWith('text')), 'floors are exploratory');
   const md = tables(summary, compare(graded, COMPARISONS, 3), compare(graded, EXPLORATORY, 3));
+  assert.equal(explore(graded).length, EXPLORATORY.length);
+  assert.ok(explore(graded).every(c => !('word' in c) && 'interval' in c), 'summary.json gets no reading word for exploratory rows');
   assert.match(md, /\| `team` \| 3 \| 1\.00 \| 0\.00 \| 1\.00 \| 0\.9 \| 20 \| 10\.00 \| — \| 200 \| 5800 \|/);
   assert.match(md, /\| `team` − `text3` \| 3 \| 0\.00 \| 0\.00 to 0\.00 \| matches \|/);
   const explored = md.slice(md.indexOf('Exploratory'));

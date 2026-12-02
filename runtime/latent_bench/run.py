@@ -49,13 +49,19 @@ def load_rows(path):
 
 
 def append_row(path, row):
-    """Append one row as one line. A torn last line (a run killed mid-write) is cut off first, so the
+    """Append one row as one line. A last line without its newline is finished if it is a whole row
+    (load_rows already counted it as done) and cut off if it is torn (a run killed mid-write), so the
     new row never joins it and load_rows only ever has to forgive the last line."""
     if os.path.exists(path):
         with open(path, "rb+") as handle:
             data = handle.read()
             if data and not data.endswith(b"\n"):
-                handle.truncate(data.rfind(b"\n") + 1)
+                start = data.rfind(b"\n") + 1
+                try:
+                    json.loads(data[start:])
+                    handle.write(b"\n")
+                except ValueError:
+                    handle.truncate(start)
     with open(path, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
 

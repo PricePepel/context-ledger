@@ -118,6 +118,14 @@ class RunTest(unittest.TestCase):
         with open(self.out, encoding="utf-8") as handle:
             self.assertTrue(all(json.loads(line) for line in handle), "no line is torn or glued")
 
+    def test_a_whole_last_row_without_its_newline_is_kept(self):
+        self.main("--arms", "text3", "--contexts", "astra-v2-1")
+        with open(self.out, "rb+") as handle:
+            handle.truncate(len(handle.read()) - 1)   # killed between the row and its newline
+        self.main("--arms", "text3", "--contexts", "astra-v2-1,astra-v2-2")
+        rows = run.load_rows(self.out)
+        self.assertEqual([r["key"] for r in rows], ["astra-v2-1", "astra-v2-2"], "the counted row is not deleted")
+
     def test_a_context_that_cannot_be_chunked_is_an_error_row_and_the_run_goes_on(self):
         bad = context("astra-v2-7", "astra")
         bad["records"] = ["word " * 400]

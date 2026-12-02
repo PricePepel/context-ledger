@@ -86,6 +86,9 @@ const f2 = x => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(2) : '�
 const f0 = x => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(0) : '—');
 const s1 = ms => (typeof ms === 'number' ? (ms / 1000).toFixed(1) : '—');
 
+/** The exploratory comparisons, without a reading word: the rule was fixed only for the fixed ones. */
+export const explore = graded => compare(graded, EXPLORATORY).map(({ word, ...rest }) => rest);
+
 /** Exploratory rows carry no reading word: the rule was fixed only for the fixed comparisons. */
 function comparisonRows(comparisons, words = true) {
   return comparisons.map(c => {
@@ -140,7 +143,7 @@ async function main() {
   const { graded, errors } = gradeRows(x1mod, inputs, rows, { dev: values.dev });
   const summary = summarize(graded);
   const comparisons = values.dev ? [] : compare(graded, COMPARISONS);
-  const exploratory = values.dev ? [] : compare(graded, EXPLORATORY);
+  const exploratory = values.dev ? [] : explore(graded);
   console.log(tables(summary, comparisons, exploratory));
   if (stale) console.log(`\n${stale} rows from another input were left out.`);
   if (errors.length) console.log(`\n${errors.length} rows failed: ${errors.map(e => visibleText(`${e.key}/${e.arm}`)).join(', ')}`);
