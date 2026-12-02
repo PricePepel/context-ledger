@@ -1,7 +1,7 @@
 // Card H20d: the install helpers moved from src/install.mjs to src/install/common.mjs,
 // agent-cli.mjs and instructions.mjs. install.mjs still exports every name it exported on
-// main, each the same value as in the module it now comes from, and no new module imports
-// install.mjs, so there is no import cycle.
+// main, each the same value as in the module it now comes from, and each new module imports
+// only the local modules listed for it, so there is no import cycle.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -36,11 +36,18 @@ test('H20d: mcpPath still names src/mcp.mjs', () => {
   assert.equal(install.mcpPath, fileURLToPath(new URL('../../src/mcp.mjs', import.meta.url)));
 });
 
-test('H20d: the new modules are within the size budget and never import install.mjs', () => {
+// Every relative module each file imports, statically, dynamically or for side effects. Only
+// common.mjs is shared, and it imports no local module, so the graph has no cycle (H20d
+// review round 1: checking for install.mjs alone missed a cycle between the new modules).
+const localImports = text => [...text.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*['"](\.{1,2}\/[^'"]+)['"]/gu)].map(match => match[1]).sort();
+
+test('H20d: the new modules are within the size budget and import only the modules listed for them', () => {
+  const expected = { 'common.mjs': ['../text.mjs'], 'agent-cli.mjs': ['./common.mjs'], 'instructions.mjs': ['./common.mjs'] };
   for (const file of Object.keys(modules)) {
     const text = readFileSync(new URL(`../../src/install/${file}`, import.meta.url), 'utf8');
     assert.ok(lineCount(text) <= sizeBudget, `${file}: ${lineCount(text)} lines`);
-    assert.doesNotMatch(text, /['"](?:\.\.\/)+install\.mjs['"]/u, file);
+    assert.deepEqual(localImports(text), expected[file], file);
   }
+  assert.deepEqual(localImports("import './agent-cli.mjs';\nconst x = await import('./common.mjs');"), ['./agent-cli.mjs', './common.mjs']);
   assert.ok(lineCount(readFileSync(new URL('../../src/install.mjs', import.meta.url), 'utf8')) <= sizeBudget);
 });

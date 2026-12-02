@@ -11,7 +11,7 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at the top; a few old files keep their original order); `docs/handoff/history.md` holds the checkpoints from before H17 that name no card. The list below is each card's newest dated checkpoint, newest first. A branch cut before H17 that edited the old shared files: see [H17's checkpoint](handoff/H17.md) for where each change now goes.
 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
-- 2026-12-02 [H20](handoff/H20.md): Checkpoint — H20d (2026-12-02)
+- 2026-12-02 [H20d](handoff/H20d.md): Current checkpoint — H20d (2026-12-02)
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
 - 2026-12-01 [H17](handoff/H17.md): Current checkpoint — H17 one file per card (2026-12-01)
@@ -21,6 +21,7 @@ Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at 
 - 2026-12-01 [X1](handoff/X1.md): Current checkpoint — X1 Fable and Astra hand-off pilot (2026-12-01)
 - 2026-11-30 [C17](handoff/C17.md): Current checkpoint: C17 latent team trained on split facts, gate failed (2026-11-30)
 - 2026-11-30 [H18](handoff/H18.md): Current checkpoint — H18 structure guards (2026-11-30)
+- 2026-11-30 [H20](handoff/H20.md): Current checkpoint — H20 first wave and H24 (2026-11-30)
 - 2026-11-30 [H22](handoff/H22.md): Current checkpoint — H22 runtime tests by package (2026-11-30)
 - 2026-11-30 [H23](handoff/H23.md): Current checkpoint — H23 user docs apart from contributor docs, first half (2026-11-30)
 - 2026-11-30 [K2](handoff/K2.md): Current checkpoint: K2 project graph in the ledger (2026-11-30)
