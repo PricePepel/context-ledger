@@ -1,0 +1,1 @@
+| P1a Storage engine decision | Claude Code (for Ruslan; P1 taken over with the user's approval) | PR #43, `ruslan/p1a-storage-decision` | Decide ADR-003: better-sqlite3 with FTS5, or stay on `node:sqlite` with `instr` search; record it in `docs/architecture.md` before any dependency is added | Done (merged 2026-11-19) |

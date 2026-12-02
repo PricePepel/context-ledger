@@ -1,4 +1,4 @@
-"""T1d: regression tests for the findings of the Codex review, round 14 (docs/evals.md).
+"""T1d: regression tests for the findings of the Codex review, round 14 (docs/evals/T1d.md).
 The bind-mount finding is covered in test_review11.py (both settings together are refused)."""
 import json
 import os

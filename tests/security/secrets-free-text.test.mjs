@@ -3,7 +3,7 @@ import test from 'node:test';
 import { findSecrets, redactText } from '../../src/secrets.mjs';
 
 // Card P4c: line-tail redaction of free-text secrets, measured against the budget in
-// docs/evals.md on a labelled synthetic corpus. Every secret is assembled here at run time;
+// docs/evals/P4c.md on a labelled synthetic corpus. Every secret is assembled here at run time;
 // none of them is a real credential.
 const backslash = String.fromCodePoint(92);
 const quote = String.fromCodePoint(39);

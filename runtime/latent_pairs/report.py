@@ -45,7 +45,7 @@ def word(interval, items=None):
 
 
 def verdict(pair, items=MAIN_ITEMS):
-    """The pass rule of docs/evals.md (L5), applied to one pair of latent_compare's latent section.
+    """The pass rule of docs/evals/L5.md (L5), applied to one pair of latent_compare's latent section.
 
     Pass needs `swat`, `mismatched` and `zeroed` to have run on every main item without an
     error, and both paired intervals of the F1 difference above zero.

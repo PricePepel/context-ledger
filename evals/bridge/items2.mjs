@@ -1,5 +1,5 @@
 // X1 v2: hand-off contexts whose checks need state, not keyword lookup
-// (docs/evals.md, "X1 v2: the hand-off data set").
+// (docs/evals/X1.md, "X1 v2: the hand-off data set").
 //
 // A context is an agent's work log over five days on an invented project. The receiver
 // takes over and must prepare the production release; the questions are its release
