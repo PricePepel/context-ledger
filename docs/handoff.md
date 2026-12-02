@@ -27,15 +27,33 @@ Next owner:
 
 Branch `claude/a2a-communication-research-a2b864`, docs only. [a2a-communication.md](a2a-communication.md) surveys how agents exchange context today, from sources opened on 2026-12-01: A2A 1.0, MCP 2026-07-28, ACP (archived, merged into A2A), AGNTCY, ANP, and the hand-offs in Claude Code, Codex, the OpenAI Agents SDK, LangGraph, AutoGen with Microsoft Agent Framework, and CrewAI. It then sets the ledger against them and proposes cards A1 to A9.
 
-- **Finding.** No protocol covers shared memory or says where a statement came from, so nothing replaces the cited graph. Every one of them has what the ledger lacks: change notices, a record of who read what, and (in AGNTCY and ANP) keys for identity.
-- **A fact to act on.** `src/mcp.mjs` speaks MCP revisions up to 2025-06-18 with the `initialize` handshake. The current revision, 2026-07-28, is stateless and says a modern client that meets such a server fails. Whether Claude Code and Codex already send modern requests was not verified.
-- **Recommendation.** Keep the graph as the one memory behind MCP. Treat the warm and mapped caches as a transport choice under one hand-off, not as lanes beside the graph, and keep the latent team as research. No A2A server now.
-- **Measured.** `tools/list` is 14 tools and 11,606 characters; the three latent tools are 4,020 of them.
+- **Finding.** In the pages opened (listed in the document), no protocol covers shared memory, and only the archived ACP had a citation record, unchecked; so nothing replaces the cited graph. Several have what the ledger lacks: a way to tell an agent something changed (mailboxes in Claude Code agent teams, topics in AutoGen Core, change notices in MCP; A2A pushes updates about one task) and keys for an agent's identity (AGNTCY, ANP; A2A can sign an agent card). No surveyed page describes a receipt of what an agent was served; the need is inferred from D4.
+- **A fact to act on.** `src/mcp.mjs` speaks MCP revisions up to 2025-06-18 with the `initialize` handshake. The current revision, 2026-07-28, is stateless and says a modern-only client that meets such a server fails (a dual-era client can fall back). Whether Claude Code and Codex already send modern requests was not verified.
+- **Recommendation.** Keep the graph as the one memory behind MCP. Proposed: treat the warm and mapped caches as a transport choice under one hand-off, not as lanes beside the graph, and keep the latent team as research. No A2A server now.
+- **Measured.** The 14 tool objects of `tools/list`, serialised compactly, are 11,606 characters; the three latent tools are 4,020 of them.
 
 Next owner:
-- A1 (current MCP revision), A2 (inbox) and A3 (read receipts) need no GPU, no spend and no decision. Start with A1.
-- A7 (keys) waits for Ruslan's yes, A8 for a spend decision, A9 for the pivot decision that card E0 holds.
+- A1 (both MCP eras), A2 (inbox) and A3 (delivery receipts) need no GPU, no spend and no decision. Start with A1.
+- A7 (keys) waits for Ruslan's yes, A8 for a spend decision, A9 is built only if Ruslan decides the ledger will hand tasks to agents (the question card E0 holds), and is closed unbuilt otherwise.
 - The outside pages change. Open them again before building on a detail; the document lists what was not verified.
+
+## Current checkpoint — X1 Fable and Astra hand-off pilot (2026-12-01)
+
+Branch `claude/x1-bridge-pilot`. Code in `evals/bridge/`, tests in `tests/evals/bridge-*.test.mjs`, results in the X1 sections of [the eval log](evals.md).
+
+- **Shared memory works in both directions.** One model writes a structured project memory once, and the other reads all of it. Astra → Fable scored 1.00 and Fable → Astra 0.97, against 1.00 for the full log, at about a tenth of the per-hand-off cost. Querying the memory loses facts (0.78 and 0.65).
+- **The 1.00 may be inflated.** `WRITER_SYSTEM` names most of the checklist's categories.
+- **Exploratory, outside the pass rule:**
+  - An open model keeping the memory: the L5 mapper hop equals the receiver reading text, but Qwen 1.5B and 3B answer poorly.
+  - An offline graph sync: matching entities by name or alias and embedding only attribute names gets 97% of facts right on synthetic variations. Between two real writers it finds no factual conflicts but overstates the delta, because of wording and fact splitting.
+- **Paused by Ruslan:** the v2 five-arm test run, with 4 of 6 contexts on the Astra side incomplete.
+
+Next owner:
+1. Run a held-out test where the writer is not told the checklist categories, and the 120k size.
+2. Add value-equivalence and a shared fact schema before any delta sync.
+3. Run seed 61005 of the reverse memory run.
+
+A separate analysis session (graph-sync-analysis) is writing a deeper report on the sync and the 1.00 audit.
 
 ## Current checkpoint: R3 room sync between two machines (2026-12-01)
 
