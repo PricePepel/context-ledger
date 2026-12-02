@@ -68,7 +68,7 @@ Card H17 moves the board, the eval log and the handoff into one folder per card;
 - [Many agents on one small GPU](latent-gpu-plan.md).
 - [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
 - [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
-- [Agent-to-agent communication](a2a-communication.md) (A0): a survey of A2A, MCP, ACP, AGNTCY, ANP and six agent frameworks, where the ledger stands against them, and cards A1 to A9.
+- [Agent-to-agent communication](a2a-communication.md) (A0): a survey of A2A, MCP, ACP, AGNTCY, ANP, two coding agents and four agent frameworks, where the ledger stands against them, and cards A1 to A9.
 - Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
 
 ### Brand and video

@@ -9002,7 +9002,7 @@ Clarifications:
 - The Node, Playwright and Python suites were not run: A0 changes no file they check.
 - Outside sources were fetched on 2026-12-01 by two Claude research subagents and spot-checked by the author in the fetched copies (the MCP changelog and versioning pages, the A2A spec's delivery note and citation example, the ACP banner). A reviewer can check what the pages say, not the day they were opened.
 
-### A0 review (2026-12-01, Codex, read-only, two parts each round)
+### A0 review (2026-12-01, read-only, two parts each round; Codex for rounds 1 to 4)
 
 | Round | Commit reviewed | High | Medium | Low |
 | --- | --- | --- | --- | --- |
@@ -9010,6 +9010,7 @@ Clarifications:
 | 2 | d822179 | 0 | 6 | 5 |
 | 3 | bb91826 | 0 | 7 | 10 |
 | 4 | 4ba091c | 0 | 7 | 8 |
+| 5 (Claude Opus) | 3e2b6e4 | 0 | 3 | 7 |
 
 Every finding of rounds 1 to 4 was fixed in the text. A document has no code to test, so the fixes carry no regression tests; the checks above were run again after each round. What the rounds changed, by kind:
 
@@ -9019,3 +9020,33 @@ Every finding of rounds 1 to 4 was fixed in the text. A document has no code to 
 - **Card evals that could pass without showing anything.** A1 names the error a modern client must get. A2's notices need a resource to subscribe to. A3 records what was served, not what a model read. A5 has three cases. A8 stores a processed-through position, since the last cited line is not one. A2, A4, A6, A7, A8 and A9 have pass conditions.
 - **Sources.** Direct URLs for every entry, keys on table cells, and the scope of each "not found".
 - **Round 4.** Two claims about the ledger were wrong and are corrected: a user with a trained checkpoint can load a direct mapper (`LATENT_MAPPER`), and `latent_read` also cites file lines. The other five medium findings were holes in the proposed evals of A2, A3, A4, A7 and A9 (a pass with no gain over the baseline, receipts that mix two views, removed nodes, a stripped signature, paging that A2A does not define); each is closed in the card text.
+
+### A0 stop rule (approved by Ruslan, 2026-12-01)
+
+Rounds 1 to 4 found 9, 6, 7 and 7 medium findings and no high one. Every round found new ones of two kinds: wording wider than its evidence, and holes in the proposed evals of cards A1 to A9, which their owners must write first in any case (AGENTS.md section 4). So from round 5:
+
+- a finding blocks A0 only if it shows a statement about this repository or an outside source to be false;
+- a hole in a Backlog card's proposed eval goes to that card's board row;
+- a finding about wording that is wider than its evidence is fixed when cheap, and otherwise listed here.
+
+The session that started this card put the rule to Ruslan and relayed his answer: "Yes, approve it".
+
+### A0 review, round 5 (2026-12-01, Claude Opus subagent, read-only, of 3e2b6e4)
+
+Codex reached its usage limit before round 5, and Ruslan asked, through the coordinating session, for paused Codex reviews to be done by an independent Claude reviewer. The reviewer got the eval, the diff and the document, and not this session's history. It re-ran both checks and the tool-list measurement, opened every repository file the document names, and spot-checked the MCP, A2A, ACP, Claude Code and Codex sources. Result: 0 high, 3 medium, 7 low.
+
+| Finding | Kind | What was done |
+| --- | --- | --- |
+| M1: "no card measured a gain" from the latent team; C15 found it cheaper than a text team | Wider than its evidence | Fixed in the document and in A5's row: no accuracy gain over one agent or random thoughts; cheaper than a text team (C15) |
+| M2: A1's eval does not assert the fields the 2026-07-28 revision requires on results, or its handling of `ping` | Eval hole | To card A1's row, and into the document's A1 line |
+| M3: A5 does not say how the MCP process learns that a runtime is set, or what happens when one starts later | Eval hole | To card A5's row, and into the document's A5 line |
+| L1: "Cards E0 to E9" on E0's branch; it now has E10 | False | Fixed |
+| L2: "(line 28)" named no file | Other | Fixed |
+| L3: "Archived" for ACP had no source key | Wider than its evidence | Source [ACP-repo] added |
+| L4: A0's board row still said "four lanes" | Other | Fixed |
+| L5, L6: A3 and A6 evals lacked a pass condition and a version 2 case | Eval holes | Added to both rows and to the document |
+| L7: "only the ACP sentence is quoted" | Wider than its evidence | Fixed |
+
+Nits and one optional comment, logged: ADR-20 pairs the loopback bind with an origin check (now said); the README line called two coding agents frameworks (fixed); Claude Code's cross-session messaging is a possible push path for A2's second step (for A2's owner).
+
+Under the stop rule the one blocking finding was L1, a false statement, which is fixed.
