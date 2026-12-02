@@ -24,10 +24,12 @@ function tree(files) {
   return root;
 }
 
-test('card H17: this repository is up to date, and every card file is well formed', () => {
+test('card H17: every card file in this repository is well formed', () => {
+  // Card H28: a branch leaves the generated parts as main has them, so they may be stale here;
+  // CI's `--check --base` tells stale from edited.
   const { problems, stale } = run(repo, { check: true });
   assert.deepEqual(problems, []);
-  assert.deepEqual(stale, []);
+  for (const path of stale) assert.ok(['docs/delivery-board.md', 'docs/evals.md', 'docs/handoff.md'].includes(path), path);
   assert.ok(readCards(repo).cards.length > 100, 'the cards moved to docs/cards/');
 });
 
@@ -44,7 +46,7 @@ test('card H17: the board is built in state order, then natural ID order, keepin
     'docs/handoff/C3.md': '## Checkpoint — C3 (2026-11-06)\n\nText.\n',
   });
   try {
-    assert.deepEqual(run(root), { problems: [], stale: [] });
+    assert.deepEqual(run(root), { problems: [], stale: [], edited: [] });
     const board = readFileSync(join(root, 'docs/delivery-board.md'), 'utf8');
     const rows = board.split('\n').filter(line => /^\| [A-Z]\d/u.test(line)).map(line => line.split(' ')[1]);
     // H17 round 1: H9, H18 and H18b share a state, so their order is the natural ID order.
@@ -57,7 +59,7 @@ test('card H17: the board is built in state order, then natural ID order, keepin
     assert.match(handoff, /- 2026-11-30 \[H18\]\(handoff\/H18\.md\): .*\n- 2026-11-06 \[C3\]\(handoff\/C3\.md\): /u, 'newest first');
     assert.doesNotMatch(handoff, /handoff\/history\.md/u, 'H17 round 6: no history link without the file');
     assert.match(readFileSync(join(repo, 'docs/handoff.md'), 'utf8'), /- \[history\]\(handoff\/history\.md\)/u, 'the link stays while the file is there');
-    assert.deepEqual(run(root, { check: true }), { problems: [], stale: [] }, 'a second run changes nothing');
+    assert.deepEqual(run(root, { check: true }), { problems: [], stale: [], edited: [] }, 'a second run changes nothing');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
