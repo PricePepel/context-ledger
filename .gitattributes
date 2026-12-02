@@ -3,3 +3,8 @@ demo/*.jsonl text eol=lf
 # Card P5c: the bin keeps LF, so its #!/usr/bin/env node line works on macOS and Linux
 # even when the package is packed from a Windows checkout.
 bin/* text eol=lf
+# Card H28: the files with generated parts merge through scripts/docs-index-merge.mjs once
+# `merge.docs-index.driver` is set (see that file); otherwise Git merges them as plain text.
+docs/delivery-board.md merge=docs-index
+docs/evals.md merge=docs-index
+docs/handoff.md merge=docs-index

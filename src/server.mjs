@@ -4,7 +4,7 @@ import { terminalJson } from './text.mjs';
 import { createServer } from 'node:http';
 import { GraphInputError } from './graph.mjs';
 import { LatentError, latentFiles, latentRead, latentTeam, latentTransfer } from './latent.mjs';
-import { maxBudget, maxQuestionCharacters, minBudget, questionLength } from './scope.mjs';
+import { contextParameters } from './scope.mjs';
 import { createSwarm } from './swarm.mjs';
 import { staticFiles, staticFileUrl } from './static-files.mjs';
 import { ConflictError, InputError, isProjectSlug, isProvider, openStore, projectSlugRule } from './store.mjs';
@@ -146,26 +146,6 @@ function sendExport(response, bundle) {
   return sent;
 }
 
-// Card G9: an optional question and token budget for a scoped briefing. The messages
-// are fixed and echo nothing back.
-function scopeParameters(url) {
-  for (const name of ['question', 'budget']) {
-    if (url.searchParams.getAll(name).length > 1) throw new InputError('Each context parameter may appear once.');
-  }
-  const question = url.searchParams.get('question') ?? undefined;
-  const budgetText = url.searchParams.get('budget') ?? undefined;
-  if (question !== undefined && (!question.trim() || questionLength(question) > maxQuestionCharacters)) {
-    throw new InputError(`question must be 1 to ${maxQuestionCharacters} characters.`);
-  }
-  let budget;
-  if (budgetText !== undefined) {
-    budget = /^[1-9]\d{0,5}$/u.test(budgetText) ? Number(budgetText) : NaN;
-    if (!(budget >= minBudget && budget <= maxBudget)) throw new InputError(`budget must be a whole number from ${minBudget} to ${maxBudget}.`);
-    if (question === undefined) throw new InputError('budget needs a question.');
-  }
-  return { question, budget };
-}
-
 // Host, URL and token checks run before this table; each write checks its Origin, in
 // readJson or, for the bodiless DELETE, in requireSameOrigin. Only the static files
 // (the sign-in page among them) and POST /api/session are open without the token or a
@@ -297,7 +277,7 @@ const routes = [
     return diff ? { diff } : undefined;
   } },
   { method: 'GET', pattern: idPattern('/api/graphs', '/context'), handler: ({ params: [id], url }) => {
-    const context = store.getGraphContext(id, scopeParameters(url));
+    const context = store.getGraphContext(id, contextParameters(url));
     return context ? { context } : undefined;
   } },
   { method: 'POST', path: '/api/latent/read', handler: async ({ request, origin }) => {
