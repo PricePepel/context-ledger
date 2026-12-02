@@ -5,12 +5,13 @@
 // review decisions the same way). A link whose node changed starts undecided again, and the
 // room says which choices were carried and which were reset.
 //
-// Only rows of room_choices are copied, and only the browser's decision route writes
-// those. A choice pulled from another machine (card R3) is never copied: it arrives again
+// Only rows of room_choices are copied, and only the browser's decision route and this
+// carry write those. A choice pulled from another machine (card R3) is never copied: it arrives again
 // when that machine carries its own and pushes. A copied choice goes through the
 // room_choices trigger into room_choice_log, so it syncs like a made one.
 //
-// "Last" is the place in room_choice_log. Each room records a key for every link it holds
+// "Last" is when the party last chose, also when the choice was the same as before
+// (room_choice_made; review round 4: room_choice_log records changes only). Each room records a key for every link it holds
 // (room_links), the same in every room of the two sessions and parties, so the last choice
 // on a link is found by index however many rooms there are (review round 3: a window of
 // recent rooms let opened rooms push a person's later word out of reach).
@@ -42,8 +43,34 @@ export const roomCarrySchema = `
     PRIMARY KEY (room_id, proposal_id)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS room_links_key ON room_links (link_key, room_id);
-  -- When each choice of a room was last made, found by index when a room is opened.
-  CREATE INDEX IF NOT EXISTS room_choice_log_latest ON room_choice_log (room_id, proposal_id, party, seq);
+  -- When each choice of a room was last made, also when it was made again unchanged, which
+  -- room_choice_log leaves out (review round 4). Choices before this step take their last
+  -- place in the log; choices before schema 9 the order the log was seeded in (ADR-24a).
+  CREATE TABLE IF NOT EXISTS room_choice_made (
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    proposal_id TEXT NOT NULL,
+    party TEXT NOT NULL,
+    made INTEGER NOT NULL UNIQUE,
+    PRIMARY KEY (room_id, proposal_id, party)
+  ) STRICT;
+  INSERT OR IGNORE INTO room_choice_made (room_id, proposal_id, party, made)
+    SELECT room_id, proposal_id, party, max(seq) FROM room_choice_log GROUP BY room_id, proposal_id, party;
+  -- Update, then insert if nothing was updated: OR REPLACE would not do, because the
+  -- decision's upsert overrides a trigger's conflict clause.
+  CREATE TRIGGER IF NOT EXISTS room_choices_made_insert AFTER INSERT ON room_choices BEGIN
+    UPDATE room_choice_made SET made = (SELECT max(made) + 1 FROM room_choice_made)
+      WHERE room_id = NEW.room_id AND proposal_id = NEW.proposal_id AND party = NEW.party;
+    INSERT INTO room_choice_made (room_id, proposal_id, party, made)
+      SELECT NEW.room_id, NEW.proposal_id, NEW.party, (SELECT coalesce(max(made), 0) + 1 FROM room_choice_made)
+      WHERE changes() = 0;
+  END;
+  CREATE TRIGGER IF NOT EXISTS room_choices_made_update AFTER UPDATE OF choice ON room_choices BEGIN
+    UPDATE room_choice_made SET made = (SELECT max(made) + 1 FROM room_choice_made)
+      WHERE room_id = NEW.room_id AND proposal_id = NEW.proposal_id AND party = NEW.party;
+    INSERT INTO room_choice_made (room_id, proposal_id, party, made)
+      SELECT NEW.room_id, NEW.proposal_id, NEW.party, (SELECT coalesce(max(made), 0) + 1 FROM room_choice_made)
+      WHERE changes() = 0;
+  END;
 `;
 
 /** A version 3 graph's node hashes by node ID; empty for versions 1 and 2 and graphs stored before P2c. */
@@ -71,9 +98,9 @@ export function linksBetween(graphs) {
 }
 
 /** Records the link key of every proposal of a room (when it is made, and in schema step 10). */
-export function indexRoomLinks(database, roomId, graphs) {
+export function indexRoomLinks(database, roomId, links) {
   const insert = database.prepare('INSERT OR IGNORE INTO room_links (room_id, proposal_id, link_key) VALUES (?, ?, ?)');
-  for (const [key, link] of linksBetween(graphs)) insert.run(roomId, link.id, key);
+  for (const [key, link] of links) insert.run(roomId, link.id, key);
 }
 
 /** Rows of (proposalId, party, choice) as a map of proposal to a map of party to its choices. */
@@ -121,16 +148,17 @@ export function mountRoomCarry(database, readGraph) {
      * carried and nothing is marked.
      */
     carryInto(roomId, graphs) {
-      indexRoomLinks(database, roomId, graphs);
+      const links = linksBetween(graphs);
+      indexRoomLinks(database, roomId, links);
       if (!graphs.every(graph => hashesOf(graph).size > 0)) return;
-      const lastMade = statement(`SELECT l.room_id AS roomId, l.choice FROM room_links k
-        JOIN room_choice_log l ON l.room_id = k.room_id AND l.proposal_id = k.proposal_id
-        WHERE k.link_key = ? AND k.room_id <> ? AND l.party = ? ORDER BY l.seq DESC LIMIT 1`);
+      const lastMade = statement(`SELECT m.room_id AS roomId, c.choice FROM room_links k
+        JOIN room_choice_made m ON m.room_id = k.room_id AND m.proposal_id = k.proposal_id
+        JOIN room_choices c ON c.room_id = m.room_id AND c.proposal_id = m.proposal_id AND c.party = m.party
+        WHERE k.link_key = ? AND k.room_id <> ? AND m.party = ? ORDER BY m.made DESC LIMIT 1`);
       const rooms = new Map();
       const parties = [...new Set(graphs.map(graph => graph.packet.party))];
-      for (const [key, link] of linksBetween(graphs)) {
+      for (const [key, link] of links) {
         for (const party of parties) {
-          // The log's last entry for a room, proposal and party is that room's current choice.
           const last = lastMade.get(key, roomId, party);
           if (!last) continue;
           if (!rooms.has(last.roomId)) rooms.set(last.roomId, earlierRoom(last.roomId));

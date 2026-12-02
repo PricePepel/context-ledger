@@ -1,7 +1,7 @@
 // Schema steps from version 8 on, kept out of src/migrate.mjs so that file stays within its
 // size budget (card H18). They run inside the transaction migrate() holds, after the steps
 // before them, and each checks the schema itself, so they are safe to repeat.
-import { indexRoomLinks, roomCarrySchema } from './room-carry.mjs';
+import { indexRoomLinks, linksBetween, roomCarrySchema } from './room-carry.mjs';
 import { roomSyncSchema } from './room-sync-schema.mjs';
 
 /** Steps 8 and later for a file at `version`. */
@@ -26,9 +26,11 @@ export function laterSteps(database, version) {
     database.exec(roomCarrySchema);
     const graphOf = database.prepare('SELECT payload FROM graphs WHERE id = ?');
     const read = id => ({ id, ...JSON.parse(graphOf.get(id).payload) });
-    for (const room of database.prepare('SELECT id, graph_a AS a, graph_b AS b FROM rooms').all()) {
-      indexRoomLinks(database, room.id, [read(room.a), read(room.b)]);
-    }
+    // A room whose graph payload is not valid JSON gets no keys and carries nothing; it must
+    // not stop the ledger from opening (review round 4).
+    const rooms = database.prepare(`SELECT r.id, r.graph_a AS a, r.graph_b AS b FROM rooms r
+      WHERE (SELECT json_valid(payload) FROM graphs WHERE id = r.graph_a) AND (SELECT json_valid(payload) FROM graphs WHERE id = r.graph_b)`);
+    for (const room of rooms.all()) indexRoomLinks(database, room.id, linksBetween([read(room.a), read(room.b)]));
     database.exec('PRAGMA user_version = 10;');
   }
 }

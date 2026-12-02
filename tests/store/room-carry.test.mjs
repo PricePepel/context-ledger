@@ -123,6 +123,24 @@ test('A6: a later reject in an older room wins over an earlier confirm carried i
   assert.deepEqual(third.agreedProposalIds, []);
 });
 
+test('A6: choosing the same again in an older room is the later word too', t => {
+  // Review round 4 (medium): room_choice_log records changes only, so a repeated reject in
+  // the older room was not seen and a newer confirm was carried and agreed.
+  const fixture = solo(t);
+  const { store, ana, ben, decide, room } = fixture;
+  decide(room.id, 'matches', 'ana', 'reject');
+  decide(room.id, 'matches', 'ben', 'confirm');
+  const ga2 = ana([...anaNodes, extra(1)]);
+  const second = store.openRoom({ graphIds: [ga2.id, ben(benNodes, ga2.id).id] });
+  decide(second.id, 'matches', 'ana', 'confirm');
+  decide(room.id, 'matches', 'ana', 'reject');
+  const ga3 = ana([...anaNodes, extra(2)]);
+  const third = store.openRoom({ graphIds: [ga3.id, ben(benNodes, ga3.id).id] });
+  assert.deepEqual(of(third, 'matches').choices, { ana: 'reject', ben: 'confirm' });
+  assert.equal(of(third, 'matches').carry.ana.fromRoomId, room.id);
+  assert.deepEqual(third.agreedProposalIds, []);
+});
+
 test('A6: an earlier room of the same parties in another session, or a renamed node, carries nothing', t => {
   // Review round 2: the session guard and the node IDs are what make a link the same.
   const fixture = solo(t);
@@ -290,7 +308,8 @@ test('A6: schema version 10 upgrades a version 9 file: its rooms get link keys a
   fixture.store.close();
   const raw = new DatabaseSync(path);
   // Back to version 9: every version 10 object gone (review round 3: the index too).
-  raw.exec('DROP TABLE room_carries; DROP TABLE room_links; DROP INDEX room_choice_log_latest; PRAGMA user_version = 9;');
+  raw.exec(`DROP TABLE room_carries; DROP TABLE room_links; DROP TRIGGER room_choices_made_insert; DROP TRIGGER room_choices_made_update;
+    DROP TABLE room_choice_made; PRAGMA user_version = 9;`);
   raw.close();
   const store = openStore(path);
   try {
@@ -308,8 +327,26 @@ test('A6: schema version 10 upgrades a version 9 file: its rooms get link keys a
   }
   const check = new DatabaseSync(path, { readOnly: true });
   assert.equal(check.prepare('PRAGMA user_version').get().user_version, schemaVersion);
-  const objects = check.prepare("SELECT type, name FROM sqlite_schema WHERE name IN ('room_carries', 'room_links', 'room_links_key', 'room_choice_log_latest') ORDER BY name").all()
+  const objects = check.prepare("SELECT type, name FROM sqlite_schema WHERE name IN ('room_carries', 'room_links', 'room_links_key', 'room_choice_made', 'room_choices_made_insert', 'room_choices_made_update') ORDER BY name").all()
     .map(row => `${row.type} ${row.name}`);
-  assert.deepEqual(objects.sort(), ['index room_choice_log_latest', 'index room_links_key', 'table room_carries', 'table room_links']);
+  assert.deepEqual(objects.sort(), ['index room_links_key', 'table room_carries', 'table room_choice_made', 'table room_links',
+    'trigger room_choices_made_insert', 'trigger room_choices_made_update']);
+  check.close();
+});
+
+test('A6: schema step 10 skips a room whose graph is not valid JSON, and the ledger still opens', t => {
+  // Review round 4 (low): an unguarded JSON.parse made the upgrade throw.
+  const fixture = solo(t);
+  const { path, ga } = fixture;
+  fixture.store.close();
+  const raw = new DatabaseSync(path);
+  raw.exec(`DROP TABLE room_carries; DROP TABLE room_links; DROP TRIGGER room_choices_made_insert; DROP TRIGGER room_choices_made_update;
+    DROP TABLE room_choice_made; PRAGMA user_version = 9;`);
+  raw.prepare("UPDATE graphs SET payload = 'not json' WHERE id = ?").run(ga.id);
+  raw.close();
+  openStore(path).close();
+  const check = new DatabaseSync(path, { readOnly: true });
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, schemaVersion);
+  assert.equal(check.prepare('SELECT count(*) AS n FROM room_links').get().n, 0);
   check.close();
 });
