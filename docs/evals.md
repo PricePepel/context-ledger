@@ -8993,3 +8993,51 @@ Clarifications:
 
 - Q: Does A0 answer whether to pivot to a Hermes-like agent system? → A: No. Card E0 holds that question; A0 says what each answer means for the protocol choice (recommended answer taken, the owner being away).
 - Q: May outside pages be quoted at length? → A: No. One short sentence is quoted and the rest is paraphrased with its source (recommended answer taken).
+
+## A1 — Current MCP revision (defined 2026-12-01, before the code)
+
+Card A1, from A0. What is checked: one adapter process (`node src/mcp.mjs`) serves a client of the handshake era and a client of the current revision.
+
+Sources, opened on 2026-12-01 at `https://modelcontextprotocol.io` (revision 2026-07-28, which the site's index lists as the current specification):
+
+- `/specification/2026-07-28/changelog.md`
+- `/specification/2026-07-28/basic/versioning.md`
+- `/specification/2026-07-28/basic/index.md` (the `_meta` section and the error codes)
+- `/specification/2026-07-28/basic/transports/stdio.md`
+- `/specification/2026-07-28/basic/patterns/cancellation.md`
+- `/specification/2026-07-28/server/discover.md`
+- `/specification/2026-07-28/server/tools.md`
+- `/specification/2026-07-28/server/utilities/caching.md`
+- `schema/2026-07-28/schema.ts` in `github.com/modelcontextprotocol/modelcontextprotocol`
+
+What they say, and so what A0 got right: the revision has no `initialize` handshake; every request carries `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `params._meta`; a server must implement `server/discover`; a version it does not speak is answered with error `-32022` and `data.supported`; a request missing a required field is answered with `-32602`; every result carries `resultType`, and the results of `server/discover` and `tools/list` also carry `ttlMs` and `cacheScope`; `ping` is removed; a server may serve both eras from one process, choosing by how each request opens. One correction to A0: the spec counts 2025-11-25 as a handshake revision too, and the adapter does not list it. It answers such a client with 2025-06-18, which the handshake allows, so A1 leaves that list alone.
+
+How a request is sorted (the design under test):
+
+- `initialize` is always the handshake.
+- A request is modern when its method is `server/discover`, or when `params._meta` holds `io.modelcontextprotocol/protocolVersion` or `io.modelcontextprotocol/clientCapabilities`.
+- Every other request is answered exactly as before this card.
+
+It passes when, with `node:test` against the real adapter process and no ledger unless said:
+
+1. **Handshake client, unchanged.** `initialize`, `ping`, `tools/list` and `tools/call` answer as before: the result of `initialize` has exactly the keys `protocolVersion`, `capabilities`, `serverInfo`, `instructions`; the result of `tools/list` has exactly the key `tools`; no result holds `resultType`. `node tests/helpers/mcp-snapshot.mjs` prints the same bytes before and after the change, and no existing test in `tests/mcp/` is edited.
+2. **Discovery.** `server/discover` with the two required fields returns `resultType` `complete`, `supportedVersions` `["2026-07-28"]`, `capabilities` `{"tools":{}}`, the server's name and version under `_meta["io.modelcontextprotocol/serverInfo"]`, the same `instructions` as `initialize`, an integer `ttlMs` of at least 0, and `cacheScope` `public`.
+3. **Modern `tools/list`, with no request before it.** The `tools` array equals the handshake client's array (14 tools, same order), and the result adds `resultType`, `ttlMs`, `cacheScope` and the server's identity in `_meta`.
+4. **Modern `tools/call`, with no request before it.** `graph_schema` returns the same `content` as for the handshake client, plus `resultType` `complete` and the server's identity. A tool error (`isError: true`) carries them too. An unknown tool is still error `-32602`.
+5. **Version not spoken.** A request whose version is `1900-01-01`, or a handshake version such as `2025-06-18`, gets error `-32022` with `data.supported` `["2026-07-28"]` and `data.requested` the version sent. This holds for `server/discover`, `tools/list` and a method the server does not have.
+6. **Malformed modern request.** Error `-32602` for: `server/discover` with no `params` or no `_meta`; a version that is not a string; a request with the version but no `clientCapabilities`, or with `clientCapabilities` that is not an object; a request with `clientCapabilities` but no version.
+7. **Removed and unknown methods.** With valid modern fields, `ping` and an unknown method get `-32601`.
+8. **Both eras in one process, no state.** In one process, in this order: modern `tools/list`, `initialize`, modern `server/discover`, handshake `tools/list`, handshake `ping`, modern `tools/call`. Each answer has the shape of its own era.
+9. **Cancellation.** A modern `tools/call` that is waiting on a slow fake ledger and is then named by `notifications/cancelled` gets no response, and the process still answers the next request. A handshake request cancelled the same way is still answered, as before.
+10. **Output rules.** stdout carries only JSON-RPC lines and stderr stays empty in all of the above.
+11. **Real clients.** Claude Code and Codex, started with this branch's adapter, each list all 14 tools. This step uses the installed CLIs and is recorded as run or not run, with the version of each.
+
+Synthetic data: none beyond a fake ledger that answers `{"graphs":[]}` slowly for step 9. No transcript is read.
+
+Clarifications:
+
+- Q: Should `supportedVersions` and `data.supported` also name the handshake versions, as the spec's own error example does? → A: No. Each lists only versions the adapter accepts in `_meta`, so a client that picks any entry succeeds. A client that speaks both eras and gets a `DiscoverResult` stays modern, per the stdio page (recommended answer taken, the owner being away).
+- Q: Is a request with a non-reserved `_meta` (for example only `progressToken`) modern? → A: No. Handshake clients send that today, and their answers must not change (recommended answer taken).
+- Q: Does cancelling stop the work? → A: No. The adapter withholds the response, which the spec requires; it does not abort the request to the ledger, which the spec only recommends. Recorded as not done (recommended answer taken).
+- Q: What `ttlMs`? → A: 300,000 (five minutes), the value in the spec's examples. The tool list is fixed for the life of the process, and a short hint costs a client one extra call (recommended answer taken).
+- Q: Should the handshake path now also list 2025-11-25? → A: No. It would change today's answer to such a client, and the card says to keep the handshake as it is. It goes to a Backlog card (recommended answer taken).
