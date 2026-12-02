@@ -69,7 +69,7 @@ One reader call per context and arm, with X1's own task, checklist, system promp
 | Astra | entity blocks | 5 | 0.987 | 4,598 | $0.046 | 9.4 s | +0.013 [−0.024, +0.050] |
 | Astra | entity blocks, no sources | 5 | 0.987 | 3,545 | $0.037 | 9.2 s | +0.013 [−0.024, +0.050] |
 
-- **Accuracy did not drop** in either direction. The only miss in the new arms is the open-items question on 61004, which the rows arm also missed: Fable's memory left a pending item out.
+- **Accuracy did not drop** in either direction. The only miss in the new arms is the open-items question on 61004, which the rows arm also missed. The memory has both open blockers; Astra also listed the pending shard migrations as things to finish, which exact grading marks wrong (main report, 2c).
 - **Without sources, the message is about 30% smaller** (net input, which includes the task and the checklist) and the hand-off costs about 25% less: 1.9 cents less for Fable, 1.3 cents less for Astra.
 - **With sources, the saving is 9–13% of the input.**
 - The test cost $1.16 at list price over 22 calls.

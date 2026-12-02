@@ -1,53 +1,175 @@
 // Offline write-stage score for the X1 v2 memories (recommendation 9), no model call.
-// The generator exposes only the log lines and the graded questions, not a fact list, so the facts come
-// from the log by pattern. That fails for value facts: a first version scored production settings this way
-// and flagged correct memories as stale, because the log also rolls settings back in phrasings the pattern
-// does not see (profile port 4305 is the graded final value; the last "set ... to" line says 2311). Scoring
-// values needs the generator to emit its own fact list. This script keeps only the structural checks:
-//   - duplicate keys: records sharing entity, attribute, scope and status.
-//   - empty values, records with no `source`, and sources that point outside the log.
-// Usage: node writestage.mjs   (reads the X1 checkout's memories; prints one row per memory and totals)
+//
+// 1. Structure: duplicate keys (records sharing entity, attribute, scope and status), empty values,
+//    records with no `source`, and sources that point outside the log.
+// 2. Values, against the generator's own fact list (`makeContext2(...).facts`, X1 commit 06da08f or later).
+//    A fact and a memory record are linked by the log lines they cite, not by their names, because two
+//    writers name the same fact differently. For each fact:
+//      kept        the linked records (not marked superseded) hold its value
+//      history     its value is only in a linked record's history, and the fact itself has no history
+//                  (for example "timeout at the outage": the reader can still find it)
+//      stale       the linked records hold an older value of the fact as their value, not the latest
+//      other value linked records exist, but none holds the value
+//      missing     no record cites any of the fact's lines, and none names its entity with its value
+//    A proposal mix-up is a kept fact whose holders all disagree on proposed against not proposed.
+//    A value counts as held when the record has all of its names and numbers (words with a capital or a
+//    digit); a value with none needs every word if it has one or two content words, else 60% of them.
+//    So a reworded value still counts, and the score cannot tell "chose A over B" from "chose B over A".
+//
+// Controls (the scorer must be able to fail): `--control rotate` gives each fact the value of the next fact
+// of the same attribute, scope and status in its context; `--control wrong-context` scores each memory
+// against the facts of the same writer's next context. Both should score near zero.
+//
+// X1_ROOT: a folder holding X1's evals/bridge code at a commit that has the fact list. Use a snapshot
+// (git archive), not a checkout another session is editing.
+// Usage: X1_ROOT=<snapshot> node writestage.mjs [--misses] [--control rotate|wrong-context]
 import { readFileSync, readdirSync } from 'node:fs';
-const root = 'file:///C:/Users/Asus/Desktop/context-ledger-x1/evals/bridge/';
+const root = `file:///${(process.env.X1_ROOT ?? 'C:/Users/Asus/Desktop/context-ledger-x1').split(String.fromCodePoint(92)).join('/')}/evals/bridge/`;
 const { makeContext2 } = await import(root + 'items2.mjs');
 const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks/memory';
 
+const STOP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'and', 'while', 'at', 'by', 'it', 'that']);
 const words = s => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const text = v => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
 const isEmpty = v => v == null || ['', 'none', 'null', 'unknown', 'n/a'].includes(String(v).trim().toLowerCase());
+const SETTINGS = new Set(['port', 'timeout', 'cache size', 'batch size', 'rate limit']);
 
+/** The report group of a fact. */
+function group(f) {
+  if (f.attribute === 'role') return 'service roles';
+  if (SETTINGS.has(f.attribute)) return f.scope === 'staging' ? 'staging settings' : f.status === 'proposed' ? 'production settings, proposed' : 'production settings, latest';
+  if (f.attribute === 'worker limit') return 'worker limits';
+  if (f.attribute === 'deploy freeze' || f.attribute === 'state') return 'deploy freezes and audits';
+  if (f.attribute.startsWith('decision')) return 'decisions and reasons';
+  if (f.attribute === 'fix') return 'fixes (failed, trying, claimed, verified)';
+  if (f.attribute === 'release blocker') return 'release blockers';
+  if (['vendor', 'sales engineer', 'account manager', 'support lead'].includes(f.attribute)) return 'vendors and contacts';
+  if (f.attribute === 'issue') return 'tickets';
+  if (f.attribute === 'members' || f.attribute === 'cluster after the release') return 'cluster members and planned moves';
+  if (f.attribute === 'outage' || f.attribute === 'timeout at the outage') return 'outages';
+  if (f.attribute.endsWith('shards')) return 'shards';
+  return f.attribute;
+}
+
+/** Whether a bag of words holds a value (see the rule at the top). */
+function holds(bag, value) {
+  const parts = Array.isArray(value) ? value : [value];
+  return parts.every(part => {
+    const raw = text(part).match(/[\p{L}\p{N}]+/gu) ?? [];
+    const keys = raw.filter(w => /\p{Lu}|\p{N}/u.test(w)).map(w => w.toLowerCase());
+    if (keys.length) return keys.every(w => bag.has(w));
+    const all = raw.map(w => w.toLowerCase());
+    const content = all.filter(w => !STOP.has(w));
+    const need = content.length ? content : all;
+    if (!need.length) return false;
+    const hit = need.filter(w => bag.has(w)).length;
+    return need.length <= 2 ? hit === need.length : hit / need.length >= 0.6;
+  });
+}
+
+function scoreFact(f, records) {
+  const cites = new Set(f.source);
+  const linked = records.filter(r => (r.source ?? []).some(s => cites.has(s)));
+  const live = linked.filter(r => r.status !== 'superseded');
+  const bagOf = r => new Set(words(`${r.entity} ${r.attribute} ${text(r.value)} ${r.status}`));
+  // A ticket's fact names the ticket in its entity: the record must hold the id as well as the description.
+  const idOk = bag => f.attribute !== 'issue' || words(f.entity).every(w => bag.has(w));
+  const union = new Set(live.flatMap(r => [...bagOf(r)]));
+  if (live.length && holds(union, f.value) && idOk(union)) {
+    const holders = live.filter(r => holds(bagOf(r), f.value));
+    const mix = holders.length > 0 && ['proposed', 'current'].includes(f.status) &&
+      holders.every(r => (r.status === 'proposed') !== (f.status === 'proposed'));
+    return { result: 'kept', mix };
+  }
+  const older = (f.history ?? []).filter(h => text(h) !== text(f.value));
+  if (older.length && live.some(r => r.status !== 'proposed' && older.some(h => holds(new Set(words(text(r.value))), h)))) return { result: 'stale' };
+  if (!older.length && linked.some(r => (r.history ?? []).some(h => holds(new Set(words(text(h))), f.value)))) return { result: 'history' };
+  if (linked.length) return { result: 'other value' };
+  // No shared citation: the fact still counts as kept when a record names its entity and holds its value.
+  const named = records.filter(r => r.status !== 'superseded').map(bagOf).some(bag => words(f.entity).filter(w => !STOP.has(w)).every(w => bag.has(w)) && holds(bag, f.value));
+  return { result: named ? 'kept' : 'missing' };
+}
+
+const control = process.argv.includes('--control') ? process.argv[process.argv.indexOf('--control') + 1] : null;
+const rotate = facts => {
+  const groups = new Map();
+  for (const f of facts) {
+    const k = `${f.attribute}|${f.scope}|${f.status}`;
+    (groups.get(k) ?? groups.set(k, []).get(k)).push(f);
+  }
+  // Only facts whose value really changes are scored.
+  return [...groups.values()].flatMap(g => g.map((f, i) => ({ ...f, value: g[(i + 1) % g.length].value, history: [] }))
+    .filter((f, i) => text(f.value) !== text(g[i].value)));
+};
 const rows = [];
-for (const f of readdirSync(DIR).filter(n => n.endsWith('.json')).sort()) {
-  const [writer, , seed, tokens] = f.replace('.json', '').split('-');
+const byGroup = {};
+const misses = [];
+const files = readdirSync(DIR).filter(n => n.endsWith('.json')).sort();
+for (const file of files) {
+  const [writer, , seed, tokens] = file.replace('.json', '').split('-');
   const ctx = makeContext2(Number(seed), Number(tokens));
-  const { records } = JSON.parse(readFileSync(`${DIR}/${f}`, 'utf8'));
+  if (!Array.isArray(ctx.facts)) throw new Error('This X1 code has no fact list; set X1_ROOT to commit 06da08f or later.');
+  if (control === 'rotate') ctx.facts = rotate(ctx.facts);
+  if (control === 'wrong-context') {
+    const mine = files.filter(n => n.startsWith(writer));
+    const other = mine[(mine.indexOf(file) + 1) % mine.length].replace('.json', '').split('-');
+    ctx.facts = makeContext2(Number(other[2]), Number(other[3])).facts;
+  }
+  const { records } = JSON.parse(readFileSync(`${DIR}/${file}`, 'utf8'));
 
   const keyCount = new Map();
   for (const r of records) {
     const k = [r.entity, r.attribute, r.scope, r.status].map(x => String(x).toLowerCase()).join('|');
     keyCount.set(k, (keyCount.get(k) ?? 0) + 1);
   }
-  const dupRecords = [...keyCount.values()].filter(n => n > 1).reduce((a, n) => a + n, 0);
-  const n = records.length;
   const lineCount = ctx.lines.length;
-  const badSource = records.filter(r => (r.source ?? []).some(s => {
-    const i = Number(String(s).replace(/^L/, ''));
-    return !Number.isInteger(i) || i < 1 || i > lineCount;
-  })).length;
+  const tally = { kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0 };
+  for (const f of ctx.facts) {
+    const s = scoreFact(f, records);
+    tally[s.result] += 1;
+    if (s.mix) tally.mix += 1;
+    const g = ((byGroup[group(f)] ??= {})[writer] ??= { n: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0 });
+    g.n += 1;
+    g[s.result] += 1;
+    if (s.result !== 'kept') misses.push(`${file.replace('.json', '')} ${s.result}: ${f.entity} | ${f.attribute} | ${text(f.value).slice(0, 50)} | ${f.scope} | ${f.status}`);
+  }
   rows.push({
-    memory: f.replace('.json', ''), writer, records: n,
-    duplicate_key_records: dupRecords, empty_values: records.filter(r => isEmpty(r.value)).length,
-    no_source: records.filter(r => !(r.source ?? []).length).length, source_out_of_range: badSource,
+    memory: file.replace('.json', ''), writer, records: records.length, facts: ctx.facts.length, ...tally,
+    duplicate_key_records: [...keyCount.values()].filter(n => n > 1).reduce((a, n) => a + n, 0),
+    empty_values: records.filter(r => isEmpty(r.value)).length,
+    no_source: records.filter(r => !(r.source ?? []).length).length,
+    source_out_of_range: records.filter(r => (r.source ?? []).some(s => {
+      const i = Number(String(s).replace(/^L/, ''));
+      return !Number.isInteger(i) || i < 1 || i > lineCount;
+    })).length,
   });
 }
 
 const pct = (a, b) => (b ? `${((100 * a) / b).toFixed(1)}%` : '-');
-console.log('| Memory | Records | Duplicate-key records | Empty values | No source | Source out of range |');
-console.log('| --- | --- | --- | --- | --- | --- |');
-for (const r of rows) {
-  console.log(`| ${r.memory} | ${r.records} | ${r.duplicate_key_records} | ${r.empty_values} | ${r.no_source} | ${r.source_out_of_range} |`);
-}
-for (const w of ['astra', 'fable']) {
+const WRITERS = ['astra', 'fable'];
+const sumOf = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
+
+console.log(control ? `Control: ${control}` : 'Values, by writer:');
+console.log('| Writer | Memories | Facts | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups |');
+console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+for (const w of WRITERS) {
   const rs = rows.filter(r => r.writer === w);
-  const sum = k => rs.reduce((a, r) => a + r[k], 0);
-  console.log(`| **${w}, ${rs.length} memories** | ${sum('records')} | ${pct(sum('duplicate_key_records'), sum('records'))} | ${pct(sum('empty_values'), sum('records'))} | ${pct(sum('no_source'), sum('records'))} | ${pct(sum('source_out_of_range'), sum('records'))} |`);
+  const n = sumOf(rs, 'facts');
+  console.log(`| ${w} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} |`);
 }
+console.log('\nValues, by kind of fact (kept, with not-kept counts in brackets: history / stale / other value / missing):');
+console.log('| Kind of fact | Astra facts | Astra kept | Fable facts | Fable kept |');
+console.log('| --- | --- | --- | --- | --- |');
+for (const [name, g] of Object.entries(byGroup)) {
+  const cell = x => (x ? [`${x.n}`, `${pct(x.kept, x.n)} (${x.history} / ${x.stale} / ${x['other value']} / ${x.missing})`] : ['-', '-']);
+  console.log(`| ${name} | ${cell(g.astra).join(' | ')} | ${cell(g.fable).join(' | ')} |`);
+}
+console.log('\nStructure:');
+console.log('| Writer | Records | Duplicate-key records | Empty values | No source | Source outside the log |');
+console.log('| --- | --- | --- | --- | --- | --- |');
+for (const w of WRITERS) {
+  const rs = rows.filter(r => r.writer === w);
+  const n = sumOf(rs, 'records');
+  console.log(`| ${w} | ${n} | ${pct(sumOf(rs, 'duplicate_key_records'), n)} | ${pct(sumOf(rs, 'empty_values'), n)} | ${pct(sumOf(rs, 'no_source'), n)} | ${pct(sumOf(rs, 'source_out_of_range'), n)} |`);
+}
+if (process.argv.includes('--misses')) console.log('\n' + misses.join('\n'));
