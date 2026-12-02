@@ -53,17 +53,27 @@ export function sectionHeadings(text) {
   const headings = [];
   let fence = null;
   let comment = false;
+  // The content column of the list item the scan is in, or null outside a list. A fence
+  // opened inside an item, on its marker line or on a continuation line, ends with the
+  // item (H16 round 7, fixed by H17; continuation lines from H17 round 2).
+  let item = null;
   let index = 0;
   for (const line of text.split('\n')) {
     // A byte order mark before the first heading does not hide it (the raw-character
     // rule still reports the mark itself).
     const bare = (index === 0 && line.startsWith(byteOrderMark) ? line.slice(1) : line).replace(/\r$/u, '');
-    const marker = fenceRun.exec(bare)?.[1];
+    const indent = bare.length - bare.trimStart().length;
+    const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+/u.exec(bare)?.[0];
+    if (!fence && !comment && listMarker) item = listMarker.length;
+    else if (bare.trim() && item !== null && indent < item) item = null;
+    // A non-blank line indented less than the item's content leaves the item and its fence,
+    // and is read as ordinary text.
+    if (fence?.list && bare.trim() && indent < fence.indent) fence = null;
+    // Inside an item, an opener may sit up to three spaces past the item's content.
+    const inner = item !== null && !listMarker && indent >= item ? bare.slice(item) : null;
+    const marker = (inner !== null ? fenceRun.exec(inner) : fenceRun.exec(bare))?.[1];
     // A backtick run with a backtick after it is not a fence opener (CommonMark).
     const opens = marker && !(marker[0] === '`' && bare.slice(bare.indexOf(marker) + marker.length).includes('`'));
-    // A fence opened in a list item ends with the item: a non-blank line indented less than
-    // the item's content leaves both, and is read as ordinary text (H16 round 7, fixed by H17).
-    if (fence?.list && bare.trim() && bare.length - bare.trimStart().length < fence.indent) fence = null;
     if (comment) {
       // An HTML comment block runs to the line holding "-->": nothing in it is a heading
       // or a fence (CommonMark HTML block 2; H16 round 4).
@@ -79,7 +89,9 @@ export function sectionHeadings(text) {
       comment = !bare.slice(bare.indexOf('<!--') + 4).includes('-->');
     } else if (opens) {
       const at = bare.indexOf(marker);
-      fence = { run: marker, indent: at, list: /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/u.test(bare) };
+      fence = listMarker ? { run: marker, indent: at, list: true }
+        : inner !== null ? { run: marker, indent: item, list: true }
+          : { run: marker, indent: at, list: false };
     } else {
       const text = levelTwo.exec(bare)?.[1]?.replace(/[ \t]+/gu, ' ');
       // "## ###" is an empty heading: its hashes are the closing sequence.

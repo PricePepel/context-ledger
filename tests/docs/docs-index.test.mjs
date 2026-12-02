@@ -108,6 +108,8 @@ test('card H17 round 1: exact states and five cells only, and nothing is written
     'docs/cards/A1.md': '| A1 One | A | - | S | Donezo |\n',
     'docs/cards/A2.md': '| A2 Two | A | - | S | extra | Ready |\n',
     'docs/cards/A3.md': '| A3 Three | A | - | a \\| b | Done (merged 2026-12-01) |\n',
+    'docs/cards/A4.md': '| A4 Four | A | - | S | Done (merged |\n',
+    'docs/cards/A5.md': '| A5 Five | A | - | S | Done (merged 2026-11-30, #127): gate failed |\n',
   });
   try {
     const before = readFileSync(join(root, 'docs/delivery-board.md'), 'utf8');
@@ -115,6 +117,9 @@ test('card H17 round 1: exact states and five cells only, and nothing is written
     assert.ok(problems.some(problem => /A1\.md: the state is not one of/u.test(problem)), problems.join('\n'));
     assert.ok(problems.some(problem => /A2\.md: the row has 6 cells, not five/u.test(problem)), problems.join('\n'));
     assert.ok(!problems.some(problem => /A3\.md/u.test(problem)), 'an escaped pipe and a note in brackets are fine');
+    // H17 round 2: an unclosed note is refused; a closed note with a remark after it is fine.
+    assert.ok(problems.some(problem => /A4\.md: the state is not one of/u.test(problem)), problems.join('\n'));
+    assert.ok(!problems.some(problem => /A5\.md/u.test(problem)), problems.join('\n'));
     assert.equal(readFileSync(join(root, 'docs/delivery-board.md'), 'utf8'), before, 'nothing written');
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -127,6 +132,8 @@ test('card H17 round 1: line endings are kept, a second marker pair is refused, 
   const twice = `${marker('board')}${marker('board')}`;
   assert.equal(withPart(twice, 'board', 'x'), null, 'two pairs are refused');
   assert.equal(withPart(`x <!-- BEGIN GENERATED: board -->\n${marker('board')}`, 'board', 'y'), null, 'a marker inside a line counts as a mention');
+  // H17 round 2: BEGIN and END on one line, plus a real END later, is refused.
+  assert.equal(withPart('<!-- BEGIN GENERATED: board --> <!-- END GENERATED: board -->\nx\n<!-- END GENERATED: board -->\n', 'board', 'y'), null);
   const root = tree({
     'docs/cards/P3.md': '| P3 Review | A | - | S | Done |\n',
     'docs/handoff/P3.md': '## Checkpoint — P3 (2026-11-18)\n\nOld.\n\n## Checkpoint — P3 review (2026-11-21)\n\nNewer, but second.\n',

@@ -1,13 +1,17 @@
 // One-off H17 migration: split docs/evals.md, docs/handoff.md and the board into one file
 // per card. Verifies that no line is lost before writing anything.
-//   node h17-migrate.mjs <repo root> [--write]
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+//   node scripts/one-off/h17-split-docs.mjs <repo root> [--write] [--from <git ref>]
+// With --from, the three old files are read from that ref (H17 ran it --from origin/main).
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const [root, mode] = process.argv.slice(2);
-const write = mode === '--write';
+const args = process.argv.slice(2);
+const root = args[0];
+const write = args.includes('--write');
+const from = args.includes('--from') ? args[args.indexOf('--from') + 1] : 'HEAD';
 const { sectionHeadings } = await import(pathToFileURL(`${root}/scripts/check-structure.mjs`).href);
-const read = path => readFileSync(`${root}/${path}`, 'utf8').replace(/\r\n/g, '\n');
+const read = path => execFileSync('git', ['show', `${from}:${path}`], { cwd: root, maxBuffer: 1e9 }).toString().replace(/\r\n/g, '\n');
 const out = new Map();
 const put = (path, text) => {
   if (out.has(path)) throw new Error(`written twice: ${path}`);
@@ -68,9 +72,14 @@ export function moveLinks(text) {
       return line;
     }
     const relative = target => !/^(?:[a-z][a-z0-9+.-]*:|#|\/)/iu.test(target);
-    return line
-      .replace(/\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/gu, (whole, target, title) => (relative(target) ? `](../${target}${title})` : whole))
-      .replace(/^(\s*\[[^\]]+\]:\s+)(\S+)/u, (whole, label, target) => (relative(target) ? `${label}../${target}` : whole));
+    if (/^\s*\[[^\]]+\]:\s+\S/u.test(line)) {
+      return line.replace(/^(\s*\[[^\]]+\]:\s+)(\S+)/u, (whole, label, target) => (relative(target) ? `${label}../${target}` : whole));
+    }
+    // Inline code spans are recorded text, such as a test input: they are kept as they
+    // are, and only the text between them is relinked (H17 round 2).
+    return line.split(/(`+[^`]*?`+)/u).map((part, index) => (index % 2
+      ? part
+      : part.replace(/\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/gu, (whole, target, title) => (relative(target) ? `](../${target}${title})` : whole)))).join('');
   }).join('\n');
 }
 

@@ -18,6 +18,11 @@ test('card H17 (from H16 round 7): a top-level closer is indented three spaces a
   const text = '## A\n- ```md\n  example\n## A\n';
   assert.deepEqual(repeatedHeadings(text, none).map(repeat => repeat.index), [text.lastIndexOf('## A')]);
   assert.deepEqual(repeatedHeadings('## A\n- ```md\n  ## A\n  ```\n', none), [], 'inside the item it is still an example');
+  // H17 round 2: a fence opened on an item's continuation line ends with the item too.
+  const continued = '## A\n- item\n  ```md\n  example\n## A\n';
+  assert.deepEqual(repeatedHeadings(continued, none).map(repeat => repeat.index), [continued.lastIndexOf('## A')]);
+  assert.deepEqual(repeatedHeadings('## A\n- item\n  ```md\n  ## A\n  ```\n', none), [], 'an example inside the continued item stays hidden');
+  assert.deepEqual(repeatedHeadings('## A\n10. item\n    ```\n    ## A\n    ```\n', none), [], 'a four-column item');
 });
 
 test('card H17: no evals file repeats a section heading, and the H16 baseline is gone', async () => {
