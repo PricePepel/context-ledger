@@ -9,7 +9,7 @@ Most sources are 2025–26 preprints, vendor papers or blog benchmarks. I read t
 Keep the memory as an **append-only log of fact records**, where each record is one fact with its qualifiers (status, scope, time, source, writer) and a link to the record it replaces. That is a temporal graph of many-part facts, stored as rows. Send it to a reader as **entity blocks**: the entity name once, then one short line per fact.
 
 - This is the shape the memory already has, with three additions: a record id, a "replaces" link, and a "valid from" position in the log.
-- X1 already sends the reader compact rows, not JSON. Against those rows, entity blocks are 12% smaller (4,331 against 4,900 tokens per memory), and 36% smaller without the source citations.
+- X1 already sends the reader compact rows, not JSON. Against those rows, entity blocks are 12% smaller (4,330 against 4,900 tokens per memory), and 36% smaller without the source citations.
 - A reader test on Fable and Astra (section 2a) found no loss of accuracy with entity blocks, with or without sources, at about 25% lower cost per hand-off without sources. The readers score at the ceiling, so only a large loss would have shown.
 - Published tests find that the text format changes token cost a lot and accuracy little, for strong models. Structured state beats a prose summary.
 - A graph database, RDF, a community hierarchy (GraphRAG), a hypergraph engine or a CRDT library would each add cost without evidence of a gain at this size (about 175 records).
@@ -40,8 +40,8 @@ Measured on the 12 X1 v2 memories (2,121 records, mean 177 per memory) with [for
 | Triples, qualifiers as extra triples | 43.5 | 7,692 | 105% |
 | X1 rows (what the reader gets today) | 27.7 | 4,900 | 67% |
 | Table, one header row | 26.8 | 4,729 | 65% |
-| **Entity blocks** | **24.5** | **4,331** | **59%** |
-| Entity blocks, no sources | 17.8 | 3,152 | 43% |
+| **Entity blocks** | **24.5** | **4,330** | **59%** |
+| Entity blocks, no sources | 17.8 | 3,151 | 43% |
 
 - Most of the JSON cost is the seven key names repeated in every record.
 - Source citations cost about 7 tokens per record, a quarter of the entity-block format.
