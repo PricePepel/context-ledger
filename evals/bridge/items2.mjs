@@ -15,7 +15,7 @@
 //   - Answers come from the event model that wrote the log (the generator is the solver).
 // Everything is invented. Nothing runs on import.
 import { rng } from './items.mjs';
-import { BUGS, CHATTER, COMPONENTS, CONTACT_ROLES, OPTIONS, REGIONS, SERVICES, SETTINGS, SET_VERBS, cap, finishFacts, org,
+import { BUGS, CHATTER, COMPONENTS, CONTACT_ROLES, OPTIONS, REGIONS, SERVICES, SETTINGS, SET_VERBS, cap, chatterFacts, finishFacts, org,
   person, pick, shuffle, ticket, word } from './items2-data.mjs';
 
 export { SERVICES };
@@ -339,27 +339,34 @@ export function makeContext2(seed, tokens) {
   while (size < tokens * 4) {
     const x = r();
     let text;
-    let said = null;  // [entity, attribute, value, more] when the filler line states a fact
+    let said = [];  // the facts the filler line states: [[entity, attribute, value, more], ...]
     if (x < 0.05) {
       const setting = pick(r, Object.values(SETTINGS));
       const name = pick(r, names);
       const value = setting.make(r);
       text = `set the ${name} ${setting.label} in staging to ${value}`;
-      said = [name, setting.label, value, { scope: 'staging', fold: true }];
+      said = [[name, setting.label, value, { scope: 'staging', fold: true }]];
     } else if (x < 0.07) {
       const id = ticket(r);
       const what = pick(r, ['a typo in the footer', 'a flaky test on the build agents', 'a slow dashboard export', 'a broken link in the docs']);
       text = `filed ${id}: ${what}`;
-      said = [id, 'issue', what, {}];
+      said = [[id, 'issue', what, {}]];
     } else if (x < 0.08) {
-      text = `moved ${pick(r, names)} to the ${cap(word(r, 2))} cluster for a test, then back`;
+      const name = pick(r, names);
+      const where = cap(word(r, 2));
+      text = `moved ${name} to the ${where} cluster for a test, then back`;
+      // WRITER_SYSTEM names cluster membership; a test move leaves it unchanged, so the move itself is unnamed.
+      said = [[name, 'cluster test move', `${where}, then back`, { unnamed: true, related: 'cluster membership', status: 'closed' }]];
     } else {
-      text = pick(r, CHATTER).replace('{svc}', pick(r, names)).replace('{person}', pick(r, people))
-        .replace('{org}', pick(r, orgs)).replace('{n}', String(10 + Math.floor(r() * 900)));
+      // Same draws in the same order as before: template, service, person, organisation, number.
+      const tpl = pick(r, CHATTER);
+      const v = { svc: pick(r, names), person: pick(r, people), org: pick(r, orgs), n: String(10 + Math.floor(r() * 900)) };
+      text = tpl.replace('{svc}', v.svc).replace('{person}', v.person).replace('{org}', v.org).replace('{n}', v.n);
+      said = chatterFacts(tpl, v);
     }
     const item = { t: r() * 0.98, agent: pick(r, ['planner', 'builder', 'reviewer', 'ops']), text };
     filler.push(item);
-    if (said) fact(...said, item);
+    for (const one of said) fact(...one, item);
     size += text.length + 30;
   }
   const ordered = [...events, ...filler].sort((a, b) => a.t - b.t);
