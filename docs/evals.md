@@ -9041,3 +9041,37 @@ Clarifications:
 - Q: Does cancelling stop the work? → A: No. The adapter withholds the response, which the spec requires; it does not abort the request to the ledger, which the spec recommends "as soon as practical". Stopping it needs an abort signal passed from `protocol.mjs` through `callTool` in `src/mcp/tools.mjs` and every tool into `src/mcp/ledger.mjs`; card A5 is about to change `tools.mjs`, so A1 does not. Until then the cost is bounded: each ledger request already ends after its own time limit (5 seconds by default), and the adapter holds nothing else for it. Recorded as not done, with a Backlog card (recommended answer taken).
 - Q: What `ttlMs`? → A: 300,000 (five minutes), the value in the spec's examples. The tool list is fixed for the life of the process, and a short hint costs a client one extra call (recommended answer taken).
 - Q: Should the handshake path now also list 2025-11-25? → A: No. It would change today's answer to such a client, and the card says to keep the handshake as it is. It goes to a Backlog card (recommended answer taken).
+
+### A1 review round 1 (Codex, read-only, commit 118286b)
+
+Codex (`codex exec --sandbox read-only`), spec and code. Changes requested. Findings and fixes, each with a regression test in `tests/mcp/mcp-eras.test.mjs`:
+
+- Medium: a request lacking `clientCapabilities` got `-32022` when its version was also wrong. The spec gives no order; the adapter now checks both required fields first (step 6).
+- Medium: a request whose `_meta` held only `clientInfo` ran under handshake rules. All four request fields of the revision now mark a request as modern (step 6).
+- Medium: a malformed `notifications/cancelled` (not JSON-RPC 2.0, or a `reason` that is not a string) silenced a live request. It is now ignored (step 9).
+- Medium: a modern answer echoed a raw bidi character from the client's id. Modern answers are now written through `terminalLabel`, which keeps the JSON value; handshake answers keep their bytes (step 7).
+- Low: a modern request with id `1.5` was served. It is now `-32600` on the modern path only (step 7).
+- Low: the discovery test ran `initialize` first; it now probes in a fresh process. Low: `ttlMs` is pinned to 300,000; the echo cut is pinned at 64 and 65 code points; the eval names the right fixture.
+- Low: cancellation does not stop the ledger request. Kept as recorded under Clarifications, with Backlog card A1a.
+
+None is a repeat: no earlier review in this file covers the MCP protocol layer's request sorting or cancellation.
+
+### A1 review round 2 (independent Claude subagent, Opus 5.5, commit 5a940ce)
+
+A read-only `code-reviewer` subagent on a different model from the one that wrote the code (Fable 5.2), run because Codex reached its usage limit before reporting. It confirmed the legacy snapshot byte for byte against a temporary worktree of the base commit. Blocked by one medium finding. Fixes, each with a regression test:
+
+- Medium: cancellation was tracked by id, so a cancelled request's result could be sent as the answer to a later request reusing the id, and that request's own answer withheld. Each request now has its own entry, and the cancellation marks the entry (step 9).
+- Low: no test showed an id is answered again after its cancelled request ends. The new step 9 test does.
+- Low: the echoed version was spread into an array before being cut, about 560 ms and 144 MB for a 16 MB version. It is now walked only to 64 code points.
+- Nit, taken: `data.requested` was escaped twice; it is now escaped once, on the wire, so it decodes to the client's text (step 5). Nit, taken: a modern request with an id of `true` got the handshake wording (step 7).
+- FYI: the answers that changed are only those the eval moves into the modern era (`server/discover` without fields, a modern request with a fractional id, a request with only `clientInfo`).
+
+Not a repeat: round 1 found a different cancellation defect (malformed notifications), not id tracking.
+
+### A1 review round 3 (independent Claude subagent, Sonnet 5.5, commit d981f7d)
+
+A read-only `code-reviewer` subagent on a model that wrote none of the code (the code is by Fable 5.2, the round 2 fixes by Opus 5.5), on the final diff `1b5275c..d981f7d`, given the eval and the specification. It ran `node --test tests/mcp/mcp-eras.test.mjs` (13 pass), `node scripts/check.mjs` (no findings), and compared the legacy snapshot with the one taken before any change (identical). Verdict: approve, no high or medium finding. This is the last round.
+
+Low findings, all on Backlog card A1c: no test cancels a modern request that then fails; one cancellation silences every in-flight request sharing its id (only a client that breaks the spec's id rule can trigger it); the step 9 tests rely on timed waits; a cancellation arriving before its request is dropped (allowed by the spec). Low, fixed in the docs: step 11 and this round were not yet recorded here (see below and "A1 results"). Nit: a comment on why the in-flight entry is added before the first `await` (A1c).
+
+Codex reached its usage limit during round 2, so rounds 2 and 3 used Claude reviewers on other models, as Ruslan asked on 2026-12-01 (relayed by the coordinating session).

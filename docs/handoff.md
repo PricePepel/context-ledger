@@ -8,6 +8,21 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — A1 current MCP revision (2026-12-01)
+
+Branch `claude/a1-mcp-revision-ae647d`, stacked on #159 (A0). One adapter process, `node src/mcp.mjs`, now answers both eras of MCP: the `initialize` handshake (revisions up to 2025-06-18, unchanged byte for byte: `node tests/helpers/mcp-snapshot.mjs` prints the same 12 lines as before) and the handshake-free revision 2026-07-28, read from modelcontextprotocol.io on 2026-12-01 (eval A1 in [evals.md](evals.md) lists the pages). A0's finding held; one correction: the spec also counts 2025-11-25 as a handshake revision.
+
+- **How a request is sorted.** `initialize` is the handshake. `server/discover`, or any request whose `params._meta` holds one of the revision's four request fields (`io.modelcontextprotocol/protocolVersion`, `clientCapabilities`, `clientInfo`, `logLevel`), is modern: checked (`-32602` for a missing field, then `-32022` with `data.supported` `["2026-07-28"]`), answered with `resultType`, the server's identity in `_meta`, and `ttlMs` 300,000 and `cacheScope` `public` on `server/discover` and `tools/list`. Everything else is answered as before.
+- **Cancellation.** `notifications/cancelled` withholds the answer to the modern request it names (per request, not per id). It does not stop the ledger request: card A1a.
+- **Real clients, run on this machine.** Claude Code 2.1.330 lists all 14 tools and calls one. It sends `server/discover` first, but the machine was so loaded that `node` took about 2 to 8 seconds to start, past its probe deadline, so it fell back to `initialize` (2025-11-25, answered with 2025-06-18). Its log says a late `DiscoverResult` marks the server as modern, so it is not remembered as legacy. Codex 0.171.0 sends `initialize` 2025-06-18 only and lists all 14 tools; its tool call was blocked by its own approval policy in `exec` mode, not by the adapter. **Not verified:** a real client completing a session in the modern era.
+
+Files and exports changed in `src/mcp/` (for A5, which changes `src/mcp/tools.mjs`): `tools.mjs` is untouched. New `src/mcp/modern.mjs` exports `modernVersions`, `selectsModern(params)` and `modernEra({ serverInfo, instructions, toolList, callTool })`, which returns the chooser `select(method, params)`. `src/mcp/protocol.mjs`: `serve(table, chooseModern)` takes the chooser as an optional second argument; the cancellation set and the escaping of modern answers live there. `src/mcp/common.mjs`: `RpcError` takes an optional third argument, `data`. `src/mcp.mjs` builds `serverInfo` once and passes `toolList` and `callTool` to `modernEra`. A5 can change the tool list freely: both eras read the same `toolList`.
+
+Next owner:
+- Merge main after #159 and H17 land (H17 moves board, eval and handoff text into `docs/cards/`).
+- Check the modern path with a real client on a quiet machine: run Claude Code with `--debug` and look for `"protocolEra":"modern"` on the context-ledger connection.
+- A1a (abort cancelled ledger requests, after A5) and A1b (whether to echo 2025-11-25) are Backlog.
+
 ## Current checkpoint — A0 agent-to-agent communication analysis (2026-12-01)
 
 Branch `claude/a2a-communication-research-a2b864`, docs only. [a2a-communication.md](a2a-communication.md) surveys how agents exchange context today, from sources opened on 2026-12-01: A2A 1.0, MCP 2026-07-28, ACP (archived, merged into A2A), AGNTCY, ANP, and the hand-offs in Claude Code, Codex, the OpenAI Agents SDK, LangGraph, AutoGen with Microsoft Agent Framework, and CrewAI. It then sets the ledger against them and proposes cards A1 to A9.
