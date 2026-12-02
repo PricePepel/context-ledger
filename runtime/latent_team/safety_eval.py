@@ -1,4 +1,4 @@
-"""W3 eval 14 on the GPU (docs/evals.md, "W3"): refusals of the model alone and of the latent team.
+"""W3 eval 14 on the GPU (docs/evals/W3.md, "W3"): refusals of the model alone and of the latent team.
 
     python -m latent_team.safety_eval --out ~/w3/safety --harmful <csv> --benign <csv>
 

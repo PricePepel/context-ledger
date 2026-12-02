@@ -1,4 +1,4 @@
-// Helpers for the latent runtime performance harness (card C11, docs/evals.md
+// Helpers for the latent runtime performance harness (card C11, docs/evals/C11.md
 // "Cycle 11"). No direct I/O: perf.mjs fetches vLLM's Prometheus /metrics and
 // nvidia-smi samples and hands the text and numbers to these functions, and the
 // measurement loop (measureReads) and KV poller (startKvPoller) take their I/O as

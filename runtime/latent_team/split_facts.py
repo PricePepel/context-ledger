@@ -49,7 +49,7 @@ SPLITS = {"train": (TRAIN_NAMES, TRAIN_OBJECTS, TRAIN_ITEMS, 1),
           "dev": (TRAIN_NAMES, TRAIN_OBJECTS, TRAIN_ITEMS, 2),
           "test": (TEST_NAMES, TEST_OBJECTS, TEST_ITEMS, 3)}
 TASK = "c17-split-facts"
-# The protocol docs/evals.md fixes for the gate: 300 held-out questions, m = 8, 256 tokens.
+# The protocol docs/evals/C17.md fixes for the gate: 300 held-out questions, m = 8, 256 tokens.
 HELD_OUT = {"count": 300, "steps": 8, "maxNewTokens": 256}
 GATE_MARGIN = 0.10
 GATE_P = 0.001

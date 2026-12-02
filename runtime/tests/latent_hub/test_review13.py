@@ -1,4 +1,4 @@
-"""T1d: regression tests for the findings of the Codex review, round 13 (docs/evals.md).
+"""T1d: regression tests for the findings of the Codex review, round 13 (docs/evals/T1d.md).
 All three mediums need only a static layout, so they block under the refined stop rule."""
 import json
 import os

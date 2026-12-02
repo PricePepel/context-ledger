@@ -12,6 +12,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { terminalJson, terminalLabel } from '../src/text.mjs';
+import { proseLines } from '../src/markdown.mjs';
 
 export const sources = [
   { key: 'board', path: 'docs/delivery-board.md', levels: [] },
@@ -94,7 +95,9 @@ export function parseBoard(text, path = 'docs/delivery-board.md') {
 export function parseSections(text, path, levels) {
   const lines = splitLines(text);
   const sections = [];
-  let fence = null;
+  // Card H17 round 5: code fences and comment blocks are found by the same scan the
+  // docs check and docs-index use, so the tools agree on where a list item's fence ends.
+  const prose = new Set(proseLines(String(text)).map(line => line.number));
   let current = null;
   const close = end => {
     if (!current) return;
@@ -103,16 +106,7 @@ export function parseSections(text, path, levels) {
     sections.push(current);
   };
   lines.forEach((line, index) => {
-    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
-    if (fence) {
-      // Only the same character, at least as many of them, with nothing after, closes.
-      if (mark && mark[1][0] === fence.character && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
-      return;
-    }
-    if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) {
-      fence = { character: mark[1][0], length: mark[1].length };
-      return;
-    }
+    if (!prose.has(index)) return;
     const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/u.exec(line);
     if (!heading || !levels.includes(heading[1].length)) return;
     close(index);

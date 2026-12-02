@@ -745,7 +745,7 @@ class NothingOnDiskTest(unittest.TestCase):
             # position and size of every regular file open for writing, anywhere, is compared
             # across the run, with a positive control that writes through a handle opened at
             # model initialization outside every folder above. Elsewhere the claim is limited
-            # to the folders and the audit hook (docs/evals.md, eval 10).
+            # to the folders and the audit hook (docs/evals/W2.md, eval 10).
             if report["fds"] is not None:
                 self.assertEqual(report["fds"], [])
                 self.assertEqual(report["fdControl"], [True, True],

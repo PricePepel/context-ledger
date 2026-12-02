@@ -1,4 +1,4 @@
-"""W3 evals 11 to 13 on the GPU (docs/evals.md, "W3").
+"""W3 evals 11 to 13 on the GPU (docs/evals/W3.md, "W3").
 
     python -m latent_team.abstain_eval --part run --out ~/w3 --w1 ~/w1/out        # batched (exploratory)
     python -m latent_team.abstain_eval --part certify --out ~/w3 --shard 0 --shards 2   # single requests
@@ -23,7 +23,7 @@ safety_eval.py.
 Written to --out on this machine only: per-question numbers (decision, correct or not,
 scores, seconds) and the probe's aggregate results. No question, answer, thought record,
 memory or hidden state is written: the probe is fitted in memory at the end of its run.
---part analyze prints the aggregate numbers that go into docs/evals.md and writes the
+--part analyze prints the aggregate numbers that go into docs/evals/W3.md and writes the
 committed calibration file only when the threshold is certified and passes eval 11.
 """
 import argparse
@@ -398,7 +398,7 @@ def part_certify(args):
     thresholds = load_thresholds(MODEL, team_weights(team)[0])   # the committed set, as the service loads it
     # W1's blocks are excluded by number, so W1 must have cut the same split the same way
     # (review W3-4). Its file records no dataset revision; the GPU machine has held one
-    # snapshot since before W1 ran (docs/evals.md, W3).
+    # snapshot since before W1 ran (docs/evals/W3.md, W3).
     measured = thresholds.get("measuredOn") or {}
     if (measured.get("split"), measured.get("seed"), measured.get("count")) != ("test", SEED, COUNT):
         raise SystemExit("W1's thresholds were not fitted on blocks of this split: its fitted rows are unknown")
