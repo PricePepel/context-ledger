@@ -3,7 +3,7 @@
 Standard library only, apart from one check of the sigma arithmetic that skips without
 torch. Nothing here loads a model or trains: the runner is driven with a stand-in for the
 training and measuring processes. Tests named `r1_*` are regression tests for the findings
-of the first Codex review (docs/evals.md, L5).
+of the first Codex review (docs/evals/L5.md, L5).
 """
 import json
 import os

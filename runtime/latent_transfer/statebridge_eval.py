@@ -5,7 +5,7 @@
     python -m latent_transfer.statebridge_stats phi-qwen15.json
 
 Same 300 SQuAD questions, prompts and grading as M2b-S (`latent_transfer.evaluate`). Arms are
-listed in docs/evals.md (L4). Every aligned arm has a mismatched control: the same pipeline
+listed in docs/evals/L4.md (L4). Every aligned arm has a mismatched control: the same pipeline
 on the next item's passage. Nothing is tuned on these questions; K, alpha and lambda are the
 paper's (arXiv 2608.13317).
 """

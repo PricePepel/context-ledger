@@ -2,7 +2,7 @@
 
     python -m latent_transfer.statebridge_stats report-a.json report-b.json
 
-prints the Markdown tables of docs/evals.md from the files `statebridge_eval` wrote.
+prints the Markdown tables of docs/evals/L4.md from the files `statebridge_eval` wrote.
 """
 import hashlib
 import json

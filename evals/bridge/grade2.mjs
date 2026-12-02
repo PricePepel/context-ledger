@@ -1,4 +1,4 @@
-// X1 v2: exact grading of a typed checklist reply (docs/evals.md, "X1 v2: grading").
+// X1 v2: exact grading of a typed checklist reply (docs/evals/X1.md, "X1 v2: grading").
 // The receiver answers with one JSON object: each question id maps to a value of the type
 // the question asks for (a string, true or false, a list, an integer, or null when the log
 // does not say). Comparisons are exact after normalising case, width and spacing; no
