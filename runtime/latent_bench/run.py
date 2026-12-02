@@ -48,6 +48,18 @@ def load_rows(path):
     return rows
 
 
+def append_row(path, row):
+    """Append one row as one line. A torn last line (a run killed mid-write) is cut off first, so the
+    new row never joins it and load_rows only ever has to forgive the last line."""
+    if os.path.exists(path):
+        with open(path, "rb+") as handle:
+            data = handle.read()
+            if data and not data.endswith(b"\n"):
+                handle.truncate(data.rfind(b"\n") + 1)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
 def pending(contexts, arms, rows, inputs=None):
     """(context index, arm) pairs with no successful row for this input, in context order."""
     done = {(r["key"], r["arm"]) for r in rows if not r.get("error") and (inputs is None or r.get("inputs") == inputs)}
@@ -132,8 +144,7 @@ def main(argv=None):
             row.update(bench.run(arm, docs(context), context["questions"], wrong_docs=docs(wrong) if wrong else None))
         except Exception as error:  # recorded and re-run on resume; the run goes on with the next arm
             row["error"] = f"{type(error).__name__}: {error}"
-        with open(args.out, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row) + "\n")
+        append_row(args.out, row)
         shown = {k: v for k, v in row.items() if k not in ("replies", "agents")}
         print(f"[{time.monotonic() - started:.0f}s]", visible(json.dumps(shown)), flush=True)
     return 0

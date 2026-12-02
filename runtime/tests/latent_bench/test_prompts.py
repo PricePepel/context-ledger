@@ -132,7 +132,7 @@ class KeeperTest(unittest.TestCase):
         auto = SimpleNamespace(from_pretrained=lambda name: SimpleNamespace(to_dict=lambda: config))
         fakes = {"vllm": SimpleNamespace(LLM=engine, SamplingParams=lambda **kw: kw),
                  "transformers": SimpleNamespace(AutoConfig=auto, AutoTokenizer=SimpleNamespace(from_pretrained=lambda n: n))}
-        env = {k: v for k, v in os.environ.items() if k != "VLLM_USE_FLASHINFER_SAMPLER"}
+        env = {**os.environ, "VLLM_USE_FLASHINFER_SAMPLER": "1"}   # even an inherited 1 is overridden
         with mock.patch.dict(sys.modules, fakes), mock.patch.dict(os.environ, env, clear=True):
             Keeper()
         self.assertEqual(seen["sampler"], "0", "the JIT sampler needs nvcc, which the venv lacks")

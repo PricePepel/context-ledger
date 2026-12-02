@@ -1,8 +1,8 @@
 // O1 scoring, grading and export with a fake X1 module (synthetic data only; docs/evals.md, O1).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exportContexts } from '../../evals/openbench/export.mjs';
-import { checkX1, current, fingerprint, gradeRows, tables } from '../../evals/openbench/grade.mjs';
+import { exportCommit, exportContexts } from '../../evals/openbench/export.mjs';
+import { checkX1, current, fingerprint, gradeRows, parseRows, tables } from '../../evals/openbench/grade.mjs';
 import { COMPARISONS, EXPLORATORY, asReply, coerce, compare, pairedInterval, summarize, wellFormed, word } from '../../evals/openbench/score.mjs';
 
 test('coerce: booleans need a leading true/yes or false/no', () => {
@@ -158,6 +158,8 @@ test('summarize and compare: per arm, per kind and paired over shared contexts',
   const explored = md.slice(md.indexOf('Exploratory'));
   assert.ok(md.indexOf('Exploratory') > md.indexOf('`team` − `text3`'), 'exploratory rows come after the fixed ones');
   assert.match(explored, /\| `text3` − `none3` \|/);
+  assert.match(explored, /\| Comparison \| Contexts \| Mean difference \| 95% interval \|\r?\n/, 'no Reading column');
+  assert.doesNotMatch(explored, /beats|loses|matches|inconclusive|provisional/, 'no reading word for exploratory rows');
   assert.match(md, /\| latest \(3\) \|/);
 });
 
@@ -176,4 +178,20 @@ test('checkX1 refuses X1 code that differs from the export commit', () => {
   checkX1('x1', 'abc', (cmd, args) => { calls.push([cmd, ...args]); });
   assert.deepEqual(calls, [['git', '-C', 'x1', 'diff', '--quiet', 'abc', '--', 'evals/bridge']]);
   assert.throws(() => checkX1('x1', 'abc', () => { throw new Error('exit 1'); }), /differs from abc/);
+});
+
+test('exportCommit refuses an X1 worktree whose evals/bridge has uncommitted changes', () => {
+  const calls = [];
+  const clean = (cmd, args) => { calls.push(args.slice(2, 4).join(' ')); return args[2] === 'rev-parse' ? 'abc123\n' : ''; };
+  assert.equal(exportCommit('x1', clean), 'abc123');
+  assert.deepEqual(calls, ['status --porcelain', 'rev-parse HEAD'], 'checked before the commit is read');
+  const dirty = (cmd, args) => (args[2] === 'status' ? ' M evals/bridge/grade2.mjs\n' : 'abc123');
+  assert.throws(() => exportCommit('x1', dirty), /uncommitted changes/);
+});
+
+test('parseRows drops only a torn last line, as the runner does', () => {
+  const good = JSON.stringify({ key: 'a', arm: 'text3' });
+  assert.deepEqual(parseRows(`${good}\n{"key": "b", "ar`), [{ key: 'a', arm: 'text3' }]);
+  assert.deepEqual(parseRows(`${good}\n\n`), [{ key: 'a', arm: 'text3' }]);
+  assert.throws(() => parseRows(`{broken}\n${good}\n`), SyntaxError, 'a bad line in the middle is not forgiven');
 });

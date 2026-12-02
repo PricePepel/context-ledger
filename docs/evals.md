@@ -9354,7 +9354,7 @@ Torch arms on `astra-v2-61000`, commit 2b602e0. Accuracy was not looked at, as f
 
 ### O1 review round 1 (Codex, read-only, commit acc7cdc, before the test run's results)
 
-Codex reviewed the eval, the diff and a walkthrough: 2 high, 8 medium and 3 low findings. A first test run had written 7 rows before the review came back; it was stopped and set aside ungraded, and the test run started again from commit 6ded135. What each finding changed:
+Codex reviewed the eval, the diff and a walkthrough: 2 high, 8 medium and 3 low findings. A first test run was running when the review came back; it was stopped and its 9 rows were set aside ungraded, and the test run started again from commit 6ded135. What each finding changed:
 
 1. **High: `team_think` changes the turn layout as well as adding thoughts, and the sealed team's closing tokens were computed with the memory in view.** Two controls were added: `team_turns` (same turns as `team_think`, 0 thoughts) and `team_sealed0` (sealed, 0 thoughts, so only the closing tokens are visible). They're reported as exploratory comparisons: `team_turns` − `team`, `team_think` − `team_turns`, `team_sealed` − `team_sealed0`, `team_sealed0` − `none3`. The fixed comparisons are unchanged. `team_sealed` − `none3` is read as "what passes through the thoughts *and* the closing tokens".
 2. **High: the bridge's mapper ran with gradients enabled**, so its graph was kept through the answers, inflating build time and peak memory. Every arm now runs in `torch.inference_mode()`. A tiny-model test checks that the mapper is called in inference mode. The first test context shows the effect: bridge peak 9.25 GiB, against 11.33 GiB with gradients.
@@ -9392,9 +9392,9 @@ Codex reviewed the eval, the diff and a walkthrough: 2 high, 8 medium and 3 low 
 - **Swarm telepathy (`team`)** gives exactly the same answers as every agent re-reading the text (`text3`), and costs less: 1.34 s per answer against 2.53 s, after building the shared cache once in 1.1 s. That is the gain: the same accuracy, with the memory read once instead of once per question.
 - **Latent thoughts** add nothing measurable. `team_think` − `team` is +0.04 (−0.01 to 0.10), and the zero-thought control `team_turns` gets the same +0.04 by itself, so what small gain there is comes from the turn layout, not the thoughts. Sealed thoughts carry nothing: `team_sealed` 0.01, the same as no memory (0.03).
 - **The mapper bridge** loses clearly. It scores 0.06 against 0.33 when the receiver reads the text itself (−0.27, −0.36 to −0.17) and 0.36 when the sender answers (−0.30). It beats the zeroed sender (+0.06, 0.02 to 0.10), so something passes through the mapper. But it only matches the wrong-memory control (+0.04, −0.01 to 0.08), so there is no evidence that what passes is *this* memory's facts.
-- **A bigger keeper** (Qwen2.5-7B-AWQ reading the text, `text7`) scores 0.41 against 0.36 for Qwen2.5-3B: +0.05 (−0.03 to 0.14), inconclusive. It is the only open model that does not fabricate: it answered null on the `unknown` item in all 11 contexts, where `text3`, `team`, `team_turns` and `text15` gave a value in all 11 and `team_think` in 9. In vLLM it answers in 0.15 s.
+- **A bigger keeper** (Qwen2.5-7B-AWQ reading the text, `text7`) scores 0.41 against 0.36 for Qwen2.5-3B: +0.05 (−0.03 to 0.14), inconclusive. It is the only arm that reads the memory and does not fabricate: it answered null on the `unknown` item in all 11 contexts, where `text3`, `team`, `team_turns` and `text15` gave a value in all 11 and `team_think` in 9. In vLLM it answers in 0.15 s.
 
-Every open model stays far below the closed models' 0.97 to 1.00 on the same memories (X1). The limit is the small reader, not how the memory reaches it.
+Every open model stays far below the closed models' 0.97 to 1.00 on the same memories (X1). O1 does not show why. The fixed test of reader size (`text7` − `text3`) is inconclusive, and X1's closed models answered all questions in one JSON reply with another prompt, so the gap mixes the reader with the protocol.
 
 **Runs.** Torch arms from commit 6ded135 (the code reviewed in round 1), 11 test contexts × 12 arms, 132 rows, no failures. The run was stopped by Ruslan's GPU pause on 2026-12-01 with 129 rows done. On 2026-12-02 the runner resumed the 3 missing rows (`fable-v2-61004`: `bridge`, `bridge_zero`, `bridge_wrong`) under the same input fingerprint (`86f8324a45f572c4`). vLLM arms: 11 contexts × 2 arms, 22 rows, no failures. The first vLLM attempt died at engine start, because FlashInfer's sampler is compiled on first use and needs nvcc, which the venv lacks. The keeper now turns that sampler off before vLLM starts, as `serve-vllm.sh` and `latent_compare.vllm_engine` already do, and a test checks this. Decoding is greedy, so the sampler does not change replies. Graded from the X1 worktree pinned at 06da08f.
 
@@ -9461,14 +9461,16 @@ Accuracy per item kind (the number of items over the 11 contexts in brackets):
 **Reading the numbers.**
 
 - `team` and `text3` gave the same reply to every question in every context. That is expected: the tokens are the same, and the shared cache only skips the re-reading. The tiny-model test of this is now backed by 209 real questions.
-- The 7B keeper is better where an answer needs two records joined (two-hop 0.64 against 0.27, identifier 0.82 against 0.00), and worse on `latest` (0.27 against 0.68). In one context checked by hand (`astra-v2-60001`), its wrong `latest` answers were current values of another entity's record: the ingest port instead of the render port. They were not formatting slips. So the difference between the two readers is in which record they pick, and the overall gain stays inside the noise.
-- The bridge's few correct answers are mostly on `verified` (0.36), a mirror pair of yes/no checks that `bridge_wrong` also gets 0.18 on. Its replies are well formed (parse rate 0.93), so the problem is content, not format.
+- The 7B keeper is better where an answer needs two records joined (two-hop 0.64 against 0.27, identifier 0.82 against 0.00), and worse on `latest` (0.27 against 0.68). In one context checked by hand (`astra-v2-60001`), its wrong `latest` answers were current values of another entity's record: the ingest port instead of the render port. They were not formatting slips. Across the 11 contexts its wrong `latest` replies also include "none" (3 contexts), source-line ids and number fragments, so that one context does not explain the gap; the overall gain stays inside the noise.
+- The bridge's 10 correct items over the 11 contexts are 4 on `verified` (0.36), 3 on `conflict` and one each on `history`, `reason` and `scoped`. `verified` is a mirror pair of yes/no checks that `bridge_wrong` also gets 0.18 on. Its replies are well formed (parse rate 0.93), so the problem is content, not format.
 - `bridge_wrong`'s memory differs in length from the right one (for example 16 against 17 chunks on `fable-v2-61004`), as review round 1 noted. Both lengths are in the rows.
+- **The bridge comparison has a second difference besides the latent hop.** The bridge encodes each chunk on its own and joins the caches, so no chunk sees another; `text15` prefills the joined text, so later chunks attend to earlier ones. The −0.27 against `text15` is therefore the mapper and chunk-by-chunk encoding together. A control where the receiver encodes each chunk itself is Backlog card O1b. The `bridge_wrong` comparison, on which "does not carry this memory" rests, has the same encoding on both sides.
+- **"Beats" and "matches" can both fit.** `bridge` − `bridge_zero` (0.02 to 0.10) lies above 0 and also inside ±0.10. The scorer gives "beats" precedence (`score.mjs` `word`), which the rule as written did not say: the effect is real but small.
 
 **Costs** (RTX 4090 Laptop, 16 GiB; times are this implementation on this laptop, see the timing caveat in review round 1):
 
 - **Weights:** the three torch models and the mapper take 8.88 GiB. The torch peak is 11.11 GiB (text and team arms), and 9.34 GiB for the bridge, whose sender prefills one chunk of at most 384 tokens at a time.
-- **vLLM:** 13.6 GiB used on average and 14.0 GiB at most (nvidia-smi), most of it the KV pool that vLLM reserves at 0.80 utilisation.
+- **vLLM:** 13.6 GiB used on average and 14.0 GiB at most (nvidia-smi), most of it the KV pool that vLLM reserves at 0.80 utilisation. The size of that pool was not recorded, although the definition asked for it; Backlog card O1b records it.
 - **Everything stayed under the 15.5 GiB limit.**
 - **The memory's KV:** about 5.9k tokens take 209 MiB in Qwen2.5-3B, 163 MiB in Qwen2.5-1.5B and 325 MiB in Qwen2.5-7B.
 - **vLLM's reuse is measured, not assumed:** every `text7` answer took at least the memory's tokens minus at most 15 from the prefix cache (block rounding).
@@ -9476,6 +9478,32 @@ Accuracy per item kind (the number of items over the 11 contexts in brackets):
 - **GPU time on 2026-12-02:** 17 minutes of torch (model loading, warm-up and the 3 rows), and 8 minutes of vLLM, most of it engine start and compilation. The 2026-12-01 torch run went from its start until the pause.
 - **GPU budget:** the definition set 90 minutes, raised to 120 before the run (dev check) and to 140 after review round 1. The stop and resume kept every run inside it.
 
-**What this means for the product.** Between open models on one GPU, the useful form of "telepathy" is the plain one: read the memory once into a shared cache and let every agent answer from it. It costs no accuracy and about half the time per answer here. A cross-model latent bridge built from today's L5 mappers is not usable for project memory: it carries something, but not the facts. A bigger open reader helps a little at most, and stops fabricating. None of this changes the closed-model result from X1: the memory itself works, and the readers here are too small to use it well.
+**What this means for the product.** Between open models on one GPU, the useful form of "telepathy" is the plain one: read the memory once into a shared cache and let every agent answer from it. It costs no accuracy and about half the time per answer here. A cross-model latent bridge built from today's L5 mappers, encoding the memory chunk by chunk, did not carry this memory's facts: it beats a zeroed sender but only matches a wrong memory. A bigger open reader helps a little at most, and stops fabricating. None of this changes the closed-model result from X1, that the memory itself works; why open readers use it so much worse is not settled here.
 
 Reviewers: the review requirement changed from Codex to Claude on Ruslan's instruction ("every session that is paused on the codex review we need to check it out just with claude - sonnet or opus"). Round 1 was Codex (above); the final round is an independent Claude Opus reviewer, recorded below.
+
+### O1 review round 2 (Claude Opus, independent and read-only, commit 0f9fd2f)
+
+An Opus subagent was given the eval, the diff, a walkthrough and the Git-ignored rows. It regraded from the pinned X1 worktree, and its output was byte-identical to `summary.json`; every table above matches. It found 4 medium and 8 low findings. What each changed:
+
+1. **Medium: the results claimed more than the rows show.** "The limit is the small reader" and "the readers here are too small" do not follow: the fixed test of reader size is inconclusive, the bridge shows that how the memory arrives does matter, and X1's closed models used another answering protocol. Both sentences are reworded above as open questions.
+2. **Medium: the bridge differs from `text15` in more than the latent hop.** It encodes chunks one at a time, while `text15` reads them joined. This is stated as a caveat in the results, and the product sentence is narrowed to what `bridge_wrong` shows. The control (the receiver encoding each chunk itself) is Backlog card O1b: it needs the GPU again.
+3. **Medium: resuming after a torn last line corrupted the rows file.** The runner appended the next row to the unterminated fragment. The next load dropped the glued line, and a later resume crashed. `grade.mjs` parsed every line and threw on a torn one.
+   - This repeats round 1 finding 8, whose torn-line fix did not hold, so the fix changes the API. Rows are written only through `append_row`, which cuts a torn last line before appending, so a row cannot join a fragment. `grade.mjs` reads rows through `parseRows`, which forgives only the last line, as `load_rows` does.
+   - New tests: `test_resuming_twice_after_a_torn_line_keeps_every_row` fails on the old runner, and a `parseRows` test covers grading.
+   - The real run was unaffected: no row file had a torn line.
+   - A `scripts/check.mjs` rule cannot see this mistake (it is about file state at run time, not a pattern in code), so the API change is the guard.
+4. **Medium: the handoff and the board card were not updated.** Both are updated in this change.
+5. **Low:** "the only open model that does not fabricate" is now "the only arm that reads the memory and does not fabricate"; the no-memory arms also answer null.
+6. **Low:** "mostly on `verified`" now gives the bridge's 10 correct items by kind.
+7. **Low:** the 7B `latest` explanation was generalised from one context. It now says that context does not explain the gap.
+8. **Low: the grader printed reading words for exploratory comparisons.** This repeats round 1 finding 7 (a reading word printed where none is claimed). The table function now takes the exploratory rows without a word column, so it cannot print one; a test checks the column and the words are absent.
+9. **Low:** `bridge` − `bridge_zero` is both above 0 and inside ±0.10. The precedence of "beats" is now stated in the results.
+10. **Low:** vLLM's reserved KV pool was not recorded. This is stated in the costs and goes to Backlog card O1b, since recording it needs a vLLM run.
+11. **Low: the export could stamp a commit on uncommitted X1 code.** `exportCommit` now refuses when X1's `evals/bridge` has uncommitted or untracked changes, with a test. The contexts used here were checked against 06da08f in round 1.
+12. **Low:** the set-aside run held 9 rows, not 7; corrected in round 1's record.
+
+Not defects:
+- **Optional, done:** the keeper now sets `VLLM_USE_FLASHINFER_SAMPLER=0` outright rather than as a default, and the test starts from an inherited `1`.
+- **Nit, kept:** `bridge_wrong` rows' `chunks` counts the right memory and `wrongChunks` the wrong one, as round 1 set out.
+- **FYI:** the team's three answerers share one model and one cache, as the eval defines. The fabricated `unknown` answers are other records' approval codes copied from the memory.

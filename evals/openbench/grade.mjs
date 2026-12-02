@@ -49,6 +49,17 @@ export function current(rows, inputs) {
   return { rows: [...best.values()], stale };
 }
 
+/** Rows of a JSONL text; a torn last line (a run killed mid-write) is dropped, as latent_bench.run does. */
+export function parseRows(text) {
+  const lines = text.split('\n').filter(l => l.trim());
+  return lines.flatMap((line, i) => {
+    try { return [JSON.parse(line)]; } catch (e) {
+      if (i === lines.length - 1) return [];
+      throw e;
+    }
+  });
+}
+
 const parseRate = (questions, replies) =>
   questions.filter(q => wellFormed(q.format, coerce(q.format, replies?.[q.id]))).length / questions.length;
 
@@ -75,10 +86,11 @@ const f2 = x => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(2) : '�
 const f0 = x => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(0) : '—');
 const s1 = ms => (typeof ms === 'number' ? (ms / 1000).toFixed(1) : '—');
 
-function comparisonRows(comparisons) {
+/** Exploratory rows carry no reading word: the rule was fixed only for the fixed comparisons. */
+function comparisonRows(comparisons, words = true) {
   return comparisons.map(c => {
     const i = c.interval;
-    return `| \`${c.arm}\` − \`${c.against}\` | ${i ? i.n : 0} | ${i ? f2(i.mean) : '—'} | ${i ? `${f2(i.low)} to ${f2(i.high)}` : '—'} | ${c.word} |`;
+    return `| \`${c.arm}\` − \`${c.against}\` | ${i ? i.n : 0} | ${i ? f2(i.mean) : '—'} | ${i ? `${f2(i.low)} to ${f2(i.high)}` : '—'} |${words ? ` ${c.word} |` : ''}`;
   });
 }
 
@@ -91,8 +103,9 @@ export function tables(summary, comparisons, exploratory = []) {
     lines.push(`| \`${a}\` | ${s.contexts} | ${f2(s.accuracy)} | ${f2(s.fabricated)} | ${f2(s.parseRate)} | ${s1(s.buildMs)} | ${f0(s.answerMs)} | ${s.peakGiB > 0 ? f2(s.peakGiB) : '—'} | ${s.gpuUsedMiB ? (s.gpuUsedMiB / 1024).toFixed(1) : '—'} | ${f0(s.kvMiB)} | ${f0(s.memoryTokens)} |`);
   }
   const head = ['| Comparison | Contexts | Mean difference | 95% interval | Reading |', '| --- | --- | --- | --- | --- |'];
+  const bare = ['| Comparison | Contexts | Mean difference | 95% interval |', '| --- | --- | --- | --- |'];
   if (comparisons.length) lines.push('', 'Fixed comparisons:', '', ...head, ...comparisonRows(comparisons));
-  if (exploratory.length) lines.push('', 'Exploratory (no reading word is claimed from these):', '', ...head, ...comparisonRows(exploratory));
+  if (exploratory.length) lines.push('', 'Exploratory (no reading word is claimed from these):', '', ...bare, ...comparisonRows(exploratory, false));
   const kinds = [...new Set(arms.flatMap(a => Object.keys(summary[a].byKind ?? {})))].sort();
   if (kinds.length) {
     lines.push('', `| Kind (items) | ${arms.map(a => `\`${a}\``).join(' | ')} |`, `| --- |${arms.map(() => ' --- |').join('')}`);
@@ -118,7 +131,7 @@ async function main() {
   const tag = values.dev ? 'dev' : 'test';
   const paths = values.rows ?? `${BENCH}/rows-torch-${tag}.jsonl,${BENCH}/rows-vllm-${tag}.jsonl`;
   const all = paths.split(',').filter(Boolean).flatMap(path => {
-    try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) {
+    try { return parseRows(readFileSync(path, 'utf8')); } catch (e) {
       if (e.code === 'ENOENT') return [];
       throw e;
     }

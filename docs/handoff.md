@@ -26,6 +26,20 @@ Next owner:
 
 A separate analysis session (graph-sync-analysis) is writing a deeper report on the sync and the 1.00 audit.
 
+## Current checkpoint — O1 open models sharing project memory (2026-12-02)
+
+Branch `claude/open-model-bench`. O1 measured, on X1 v2's 11 contexts and the memories closed models wrote, whether latent sharing between open models beats text, and what it costs on the 16 GB laptop GPU. Full results, costs and caveats are in `docs/evals.md`, "O1 results"; the review record follows them.
+
+- Swarm telepathy (Qwen2.5-3B agents on one shared KV cache) gives the same reply as re-reading the text on all 209 questions (accuracy 0.36), at about half the time per answer. Latent thoughts add nothing, and sealed thoughts carry nothing.
+- The L5 mapper bridge (Qwen2.5-3B to Qwen2.5-1.5B) scores 0.06 against 0.33 for the receiver reading the text. It beats a zeroed sender but only matches a wrong memory, so it does not carry this memory's facts.
+- Qwen2.5-7B-AWQ reading the text in vLLM scores 0.41: inconclusive against the 3B, but it never fabricates.
+- Harness: `runtime/latent_bench/` (torch arms, the vLLM keeper, a resumable runner, `run-wsl.sh`), grading in `evals/openbench/`. Run outputs stay Git-ignored in `.context-ledger/benchmarks/openbench/`. Grade from an X1 worktree at 06da08f (`grade.mjs` refuses any other).
+- The vLLM keeper turns off FlashInfer's sampler: it needs nvcc, which the venv lacks.
+
+Next owner:
+- The PR touches `docs/evals.md`, so it waits for H17 before merging.
+- O1b (Backlog) holds the two controls the review asked for: a receiver that encodes chunks on its own, and the vLLM KV pool size.
+
 ## Current checkpoint: R3 room sync between two machines (2026-12-01)
 
 PR #131 (`claude/r3-room-sync-99ba60`). It adds `ledger room push <room-id> --out <file> | --relay <url> [--full]` and `ledger room pull <file> | --from <code> [--as <party>]`, with `room status`, `room forget` and `room renew-origin` (`src/room-sync.mjs`, `src/room-update.mjs`, `src/cli/commands/room.mjs`). They move one room's choices and review events between the two machines whose parties made its graphs. Schema version 9 adds:

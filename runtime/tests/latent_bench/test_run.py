@@ -106,6 +106,18 @@ class RunTest(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             run.load_rows(self.out)
 
+    def test_resuming_twice_after_a_torn_line_keeps_every_row(self):
+        self.main("--arms", "text3", "--contexts", "astra-v2-1")
+        with open(self.out, "a", encoding="utf-8") as handle:
+            handle.write('{"key": "astra-v2-2", "arm": "te')
+        self.main("--arms", "text3", "--contexts", "astra-v2-1,astra-v2-2")
+        self.main("--arms", "text3,bridge_wrong", "--contexts", "astra-v2-1,astra-v2-2")
+        rows = run.load_rows(self.out)
+        self.assertEqual([(r["key"], r["arm"]) for r in rows],
+                         [("astra-v2-1", "text3"), ("astra-v2-2", "text3"), ("astra-v2-1", "bridge_wrong"), ("astra-v2-2", "bridge_wrong")])
+        with open(self.out, encoding="utf-8") as handle:
+            self.assertTrue(all(json.loads(line) for line in handle), "no line is torn or glued")
+
     def test_a_context_that_cannot_be_chunked_is_an_error_row_and_the_run_goes_on(self):
         bad = context("astra-v2-7", "astra")
         bad["records"] = ["word " * 400]

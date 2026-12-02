@@ -35,7 +35,7 @@ class Keeper:
     def __init__(self, max_model_len=12288, utilization=0.80):
         # FlashInfer's sampler is JIT-built and needs nvcc, which this venv lacks; the engine dies in its
         # profile run without this (as in serve-vllm.sh and latent_compare.vllm_engine). Decoding is greedy.
-        os.environ.setdefault("VLLM_USE_FLASHINFER_SAMPLER", "0")
+        os.environ["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
         from transformers import AutoConfig, AutoTokenizer
         from vllm import LLM, SamplingParams
         self.params = SamplingParams(temperature=0.0, max_tokens=ANSWER_TOKENS, stop=[END])

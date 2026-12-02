@@ -26,6 +26,16 @@ export async function loadX1(x1) {
   return { ...items2, ...memory, ...grade2, DIR: run.DIR };
 }
 
+/**
+ * X1's HEAD, refused if its evals/bridge has uncommitted or untracked changes: the commit stamped
+ * on the export must be the code that made it, since grading later checks out that commit.
+ */
+export function exportCommit(x1, run = execFileSync) {
+  const dirty = run('git', ['-C', x1, 'status', '--porcelain', '--', 'evals/bridge'], { encoding: 'utf8' }).trim();
+  if (dirty) throw new Error(`X1's evals/bridge in ${x1} has uncommitted changes; commit or discard them before exporting`);
+  return run('git', ['-C', x1, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+}
+
 export function exportContexts(x1mod, contexts = CONTEXTS) {
   return contexts.map(({ writer, seed, dev }) => {
     const context = x1mod.makeContext2(seed, TOKENS);
@@ -42,9 +52,9 @@ export function exportContexts(x1mod, contexts = CONTEXTS) {
 async function main() {
   const { values } = parseArgs({ options: { x1: { type: 'string' }, out: { type: 'string', default: '.context-ledger/benchmarks/openbench/inputs.json' } } });
   if (!values.x1) throw new Error('--x1 <X1 worktree> is required');
+  const commit = exportCommit(values.x1);
   const x1mod = await loadX1(values.x1);
   const contexts = exportContexts(x1mod);
-  const commit = execFileSync('git', ['-C', values.x1, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   mkdirSync(dirname(values.out), { recursive: true });
   writeFileSync(values.out, JSON.stringify({ x1Commit: commit, tokens: TOKENS, contexts }, null, 1));
   for (const c of contexts) console.log(`${c.key}${c.dev ? ' (dev)' : ''}: ${c.records.length} records, ${c.questions.length} questions`);
