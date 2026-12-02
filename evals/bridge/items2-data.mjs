@@ -65,7 +65,9 @@ export const CHATTER = [
 /**
  * Every proposition a chatter line states, for the fact list: [[entity, attribute, value, more], ...].
  * WRITER_SYSTEM names none of these kinds, so each is marked `unnamed`. Each line is its own
- * observation (a later report is a new fact, not an update), so none is folded.
+ * observation (a later report is a new fact, not an update), so none is folded. So several unnamed
+ * facts can share an entity and attribute, all "current": a consumer judging conflicts or the latest
+ * value should skip unnamed facts or order them by their source line.
  */
 export function chatterFacts(template, { svc, person: who, org: company, n }) {
   const u = { unnamed: true };
