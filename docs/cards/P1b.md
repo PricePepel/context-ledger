@@ -1,0 +1,1 @@
+| P1b Projects | Claude Code (for Ruslan) | PR #42, `ruslan/p1b-projects` | `projects` table and a project on every session, as schema version 2 on top of today's version 1; first eval: an import names its project and search filters by it | Done (merged 2026-11-19) |

@@ -11,7 +11,7 @@ status.json. The command can be run again after an interruption:
 
 The first pair of the batch is the M2b-S pair again and is measured into --repro, beside
 the registered checkpoint's result in --compare. No other pair starts before the recipe
-decision of docs/evals.md (L5) is made from those two results and written to recipe.json;
+decision of docs/evals/L5.md (L5) is made from those two results and written to recipe.json;
 that decision sets the step counts for the rest. No new pair starts once the batch has used
 its budget. Standard library only: training and measuring run as their own processes, so the
 GPU is empty between them.
