@@ -8975,3 +8975,25 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 ### R3 human review and merge (2026-12-01)
 
 Ruslan approved the change, including ADR-24's restore design (a restored machine runs `room renew-origin`, the other runs `room forget`; no in-place replace), with the words "approve everything that's green", relayed by the coordinating session. PR #131 was merged as f5affbd, with all 16 CI checks passing on a3506fd. Card R3b holds the non-blocking findings.
+
+## V0 — Weights for the harness loop, analysis (defined 2026-12-01, before the document)
+
+Card V0, docs only, research for card E10. What is checked: `docs/harness-weights.md` answers five questions (what "weights" can mean for a harness loop and which reading pays off; how to weight data; what changing model weights could add for local open models; the risks; how to build a first version here). It passes when:
+
+1. every outside claim names a source that was opened on 2026-12-01, the source list gives each URL, and nothing outside is cited from memory;
+2. every claim about what the ledger stores names the table, field or file, and a reader who opens it finds it;
+3. what was read, what this repository measured and what is inferred are told apart;
+4. both readings are covered, and each proposed card is marked reading 1 (weighting data) or reading 2 (changing model weights);
+5. each recommended change is a Backlog card with what it needs (a GPU, a decision of Ruslan's, another card) and its eval in one line;
+6. the results on record are respected and cited by card: C13, C14 and C17 (trained hand-offs tie random controls), C13 against C14 on answer style, W1's rule on a loaded adapter, M2b-S and L5 (trained mappers work), X1 (a prompt that names the graded facts inflates the score), G7 (quoted or inferred) and P3 (review events);
+7. the recommendation names the reading to pursue first and gives the strongest argument against it;
+8. `node scripts/check.mjs` and `node scripts/doc-links.mjs` pass.
+
+Synthetic data: none is needed. No transcript is read, nothing is trained and the GPU is not used.
+
+Clarifications:
+
+- Q: Does V0 decide whether E10 is built? → A: No. E10 is on the board by Ruslan's direction of 2026-12-01; V0 says what E10 should count and how to score it (recommended answer taken, the owner being away).
+- Q: May the first version add a runtime dependency or need a GPU? → A: No. The task sets both limits; anything that needs either is a later card that says so.
+- Q: May outside pages be quoted at length? → A: No. They are paraphrased with their source; at most one short phrase is quoted.
+- Q: Which review rule applies? → A: The stop rule Ruslan approved for A0 on 2026-12-01, from the first round: a finding blocks only if it shows a statement about this repository or an outside source to be false; a hole in a proposed card's eval goes to that card's row; wording wider than its evidence is fixed when cheap and otherwise listed. The session that started this card relayed that the rule applies here.
