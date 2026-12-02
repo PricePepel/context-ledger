@@ -595,7 +595,7 @@ Non-blocking comments not changed: the default path for `X1_GRAPHSYNC` is a sess
 
 | Finding | Severity | What was done |
 | --- | --- | --- |
-| The record said the token counts did not change after the block text changed, with no recount shown | medium | Recounted on the new text (the totals are in the round-2 table above); the figures stand |
+| The record said the token counts did not change after the block text changed, with no recount shown | medium | Recounted on the text of the shared renderer (totals in the round-2 table above); the figures moved by one token per memory, to 4,330 and 3,151 |
 | No test guarded that the stale control changes only a fact's main record | low | The control prints how many records it changed, and a test adds a second record holding the latest value and checks the count does not rise |
 | 1b still said plain hybrid is worse than append-all with no τ; short answer 3's heading was stronger than its text; recommendation 6 did not name its baseline | low | Fixed in the text |
 | `formats.mjs` and `formats_reader.mjs` each had their own copy of the block renderer | low | One renderer, `blocks.mjs`, with a test of its output |
