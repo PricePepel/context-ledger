@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { briefing, buildProjectGraph, parseBoard, parseSections, run } from '../../scripts/project-context.mjs';
+import { sectionHeadings } from '../../scripts/check-structure.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(root, 'scripts', 'project-context.mjs');
@@ -289,11 +290,9 @@ test('on this repository: every board row and handoff heading is found, and a br
   const read = path => readFileSync(join(root, path), 'utf8');
   const rows = read('docs/delivery-board.md').split(/\r?\n/u)
     .filter(line => line.startsWith('|') && !/^\|\s*(?:Card\s*\||:?-+)/u.test(line));
-  let inFence = false;
-  const headings = read('docs/handoff.md').split(/\r?\n/u).filter(line => {
-    if (line.startsWith(fence)) inFence = !inFence;
-    return !inFence && line.startsWith('## ');
-  });
+  // Card H17: the handoff is docs/handoff.md plus one file per card in docs/handoff/.
+  const handoffFiles = ['docs/handoff.md', ...readdirSync(join(root, 'docs', 'handoff')).filter(name => name.endsWith('.md')).map(name => `docs/handoff/${name}`)];
+  const headings = handoffFiles.flatMap(path => sectionHeadings(read(path)).map(found => `${path}:${read(path).slice(0, found.index).split('\n').length}`)); // H17 round 4: fence state per file
   const built = JSON.parse(execFileSync(process.execPath, [script, '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
   const cards = built.nodes.filter(node => node.kind === 'card');
   assert.equal(cards.length, rows.length);
@@ -301,11 +300,12 @@ test('on this repository: every board row and handoff heading is found, and a br
   for (const found of cards) {
     assert.ok(rows.includes(read(found.file).split(/\r?\n/u)[found.line - 1]), `${found.cardId} cites its own row`);
   }
-  assert.equal(built.nodes.filter(node => node.file === 'docs/handoff.md' && node.level === 2).length, headings.length);
+  assert.ok(headings.length > 50); // each heading is a node at its own file and line (H17 round 1)
+  assert.deepEqual(built.nodes.filter(node => handoffFiles.includes(node.file) && node.level === 2).map(node => `${node.file}:${node.line}`).sort(), headings.sort());
   assert.equal(built.bodies, undefined, 'the graph does not carry the section texts');
   const own = execFileSync(process.execPath, [script, 'k1'], { encoding: 'utf8' });
   assert.match(own, /^K1 Project context graph\n/u);
-  assert.match(own, /docs\/evals\.md:\d+-\d+ {2}2026-11-27 {2}K1 /u);
+  assert.match(own, /docs\/evals\/K1\.md:\d+-\d+ {2}2026-11-27 {2}K1 /u);
   assert.ok(Buffer.byteLength(own) < 8 * 1024, `${Buffer.byteLength(own)} bytes`);
   assert.ok(Buffer.byteLength(execFileSync(process.execPath, [script], { encoding: 'utf8' })) < 8 * 1024);
 });
@@ -315,7 +315,7 @@ test('the script is not part of the package', () => {
   assert.equal(files.some(entry => entry.startsWith('scripts')), false);
   const source = readFileSync(script, 'utf8');
   const imports = [...source.matchAll(/from '([^']+)'/gu)].map(match => match[1]);
-  assert.deepEqual(imports.filter(name => !name.startsWith('node:')), ['../src/text.mjs']);
+  assert.deepEqual(imports.filter(name => !name.startsWith('node:')), ['../src/text.mjs', '../src/markdown.mjs']); // markdown.mjs: H17 round 5
 });
 
 // Codex review, round 1.

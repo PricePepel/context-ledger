@@ -1,11 +1,11 @@
-// X1 v2: the hand-off checklist pilot (docs/evals.md, "X1 v2: the hand-off data set").
+// X1 v2: the hand-off checklist pilot (docs/evals/X1.md, "X1 v2: the hand-off data set").
 //
 //   node evals/bridge/run2.mjs --smoke [--receivers fable] [--dry-run]   dev seeds, arms full / none / oracle
 //   node evals/bridge/run2.mjs --report                                   per-arm and per-kind accuracy
 //
 // Arms in this file: full (the whole log), none (checklist only), oracle (BM25 keyed on the
 // paraphrased checklist, 10%), lexical (BM25 keyed on the lexical twins, 10%). The pull and
-// packet arms come next and are defined in docs/evals.md before they run. Rows (with
+// packet arms come next and are defined in docs/evals/X1.md before they run. Rows (with
 // answers) stay in the Git-ignored .context-ledger/benchmarks/ folder.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -70,7 +70,7 @@ export async function smoke(options) {
   }
 }
 
-// ---- Pull and packet (docs/evals.md, "X1 v2: arms for the test-seed run"). ----
+// ---- Pull and packet (docs/evals/X1.md, "X1 v2: arms for the test-seed run"). ----
 
 const PULL_SYSTEM = 'You are an AI agent taking over a project from another agent. You cannot see the shared work log ' +
   'yet; you can search it. Reply with exactly one JSON object {"queries": [...]} holding up to 8 short search queries ' +

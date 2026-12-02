@@ -29,7 +29,7 @@ def no_grad(test):
     run.__name__, run.__doc__ = test.__name__, test.__doc__
     return run
 
-# KV shapes as L2 measured them (docs/evals.md, L2, "Models"), and each model's hidden size.
+# KV shapes as L2 measured them (docs/evals/L2.md, L2, "Models"), and each model's hidden size.
 PHI, QWEN15, QWEN3, GRANITE = (32, 32, 96), (28, 2, 128), (36, 2, 128), (40, 8, 64)
 EMBED = {PHI: 3072, QWEN15: 1536, QWEN3: 2048, GRANITE: 2048}
 
@@ -99,7 +99,7 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn("evil", str(caught.exception))
 
     def test_a_direct_mapper_is_its_encoder_plus_its_decoder(self):
-        # 100.5M is the M2b-S mapper as trained and logged (docs/evals.md, M2b-S, run 1).
+        # 100.5M is the M2b-S mapper as trained and logged (docs/evals/M2b-S.md, M2b-S, run 1).
         self.assertEqual(plan.direct_params(PHI, QWEN15, EMBED[QWEN15]), 100_509_696)
         self.assertEqual(plan.encoder_params(PHI) + plan.decoder_params(QWEN15, EMBED[QWEN15]), 100_509_696)
 

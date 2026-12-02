@@ -424,7 +424,7 @@ function storeOn(database) {
      * Stores a transcript in a project (the default one when none is named), creating
      * the project on first use. The session ID depends only on the provider and the
      * bytes, so bytes already stored return the stored session, in the project it
-     * already has; nothing is moved or created (docs/evals.md, P1b).
+     * already has; nothing is moved or created (docs/evals/P1b.md, P1b).
      */
     importTranscript(input) {
       const { provider, source, transcript } = input ?? {};

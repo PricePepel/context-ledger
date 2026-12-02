@@ -1,4 +1,4 @@
-"""W1 evals 1 to 4 and 6 on the GPU (docs/evals.md, "W1").
+"""W1 evals 1 to 4 and 6 on the GPU (docs/evals/W1.md, "W1").
 
     python -m latent_team.watch_eval --part reference --out ~/w1     # block 2: distance reference
     python -m latent_team.watch_eval --part thresholds --out ~/w1    # block 0: thresholds, eval 4

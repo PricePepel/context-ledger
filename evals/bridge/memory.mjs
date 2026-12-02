@@ -1,4 +1,4 @@
-// X1 v2: the shared project memory (docs/evals.md, "X1 v2: the shared-memory arm").
+// X1 v2: the shared project memory (docs/evals/X1.md, "X1 v2: the shared-memory arm").
 // The sending model reads the whole log once and writes one JSON record per fact; the
 // memory is stored per context and reused by every receiver arm. A receiver sees the
 // index (entities and their attributes, no values), asks queries, and gets the best
