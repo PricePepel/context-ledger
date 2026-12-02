@@ -47,7 +47,9 @@ def fake_arms():
 
 class RunTest(unittest.TestCase):
     def setUp(self):
-        self.folder = tempfile.mkdtemp()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = temp.name
         self.inputs = os.path.join(self.folder, "inputs.json")
         self.out = os.path.join(self.folder, "rows.jsonl")
         with open(self.inputs, "w", encoding="utf-8") as handle:
@@ -84,6 +86,38 @@ class RunTest(unittest.TestCase):
         _, docs, wrong = FakeBench.calls[0]
         self.assertIn("astra-v2-1", wrong[0])
         self.assertNotIn("astra-v2-1", docs[0])
+
+    def test_rows_from_another_input_do_not_count_as_done(self):
+        self.main("--arms", "text3", "--contexts", "astra-v2-1")
+        with open(self.inputs, "a", encoding="utf-8") as handle:
+            handle.write(chr(10))   # a different input file, so a different fingerprint
+        self.main("--arms", "text3", "--contexts", "astra-v2-1")
+        rows = run.load_rows(self.out)
+        self.assertEqual(len(rows), 2)
+        self.assertNotEqual(rows[0]["inputs"], rows[1]["inputs"])
+
+    def test_a_torn_last_line_is_dropped_and_the_run_resumes(self):
+        self.main("--arms", "text3", "--contexts", "astra-v2-1")
+        with open(self.out, "a", encoding="utf-8") as handle:
+            handle.write('{"key": "astra-v2-2", "arm": "te')
+        self.assertEqual(len(run.load_rows(self.out)), 1)
+        with open(self.out, "a", encoding="utf-8") as handle:
+            handle.write(chr(10).join(["", "{broken}", json.dumps({"key": "x", "arm": "y"}), ""]))
+        with self.assertRaises(json.JSONDecodeError):
+            run.load_rows(self.out)
+
+    def test_a_context_that_cannot_be_chunked_is_an_error_row_and_the_run_goes_on(self):
+        bad = context("astra-v2-7", "astra")
+        bad["records"] = ["word " * 400]
+        with open(self.inputs, "w", encoding="utf-8") as handle:
+            json.dump({"contexts": [bad, CONTEXTS[0]]}, handle)
+        self.main("--arms", "text3")
+        rows = run.load_rows(self.out)
+        self.assertIn("longer than one", rows[0]["error"])
+        self.assertNotIn("error", rows[1])
+
+    def test_terminal_output_escapes_control_and_bidi_characters(self):
+        self.assertEqual(run.visible("a" + chr(27) + "[2J" + chr(0x202E) + "b"), "a" + "\\" + "u001b[2J" + "\\" + "u202eb")
 
     def test_a_lone_writer_gets_no_wrong_memory(self):
         self.main("--arms", "bridge_wrong", "--contexts", "fable-v2-3")

@@ -29,18 +29,22 @@ def mib(pairs):
 
 
 class Bench:
-    def __init__(self, device="cuda"):
-        spec = MAPPERS[PAIR]
-        self.pair = TransferPair(SENDER, RECEIVER, device=device, checkpoint=os.path.expanduser(spec["checkpoint"]))
-        if self.pair.checkpoint_id != spec["id"]:
-            raise SystemExit(f"checkpoint {self.pair.checkpoint_id} is not the registered {spec['id']}")
-        self.device = device
+    def __init__(self, device="cuda", pair=None, team=None, warm=True):
+        """pair and team are injected by the tiny-model tests; a real run loads the registered pair."""
+        if pair is None:
+            spec = MAPPERS[PAIR]
+            pair = TransferPair(SENDER, RECEIVER, device=device, checkpoint=os.path.expanduser(spec["checkpoint"]))
+            if pair.checkpoint_id != spec["id"]:
+                raise SystemExit(f"checkpoint {pair.checkpoint_id} is not the registered {spec['id']}")
+        self.pair, self.device = pair, device
         # The team gets its own tokenizer: LatentTeam left-pads, and the pair's tokenizers must not change.
-        self.team = LatentTeam(SENDER, device=device, model=self.pair.sender,
-                               tokenizer=AutoTokenizer.from_pretrained(SENDER))
-        self.models = {"3b": (self.pair.sender, self.pair.sender_tok), "1.5b": (self.pair.receiver, self.pair.receiver_tok)}
-        self.weights_gib = round(torch.cuda.memory_allocated() / 2**30, 2)
-        self.warm_up()
+        self.team = team or LatentTeam(SENDER, device=device, model=pair.sender,
+                                       tokenizer=AutoTokenizer.from_pretrained(SENDER))
+        self.models = {"3b": (pair.sender, pair.sender_tok), "1.5b": (pair.receiver, pair.receiver_tok)}
+        self.cuda = str(device).startswith("cuda")
+        self.weights_gib = round(torch.cuda.memory_allocated() / 2**30, 2) if self.cuda else None
+        if warm:
+            self.warm_up()
 
     def warm_up(self):
         """Run every arm once on a one-record memory, untimed: the dev check's first bridge build
@@ -48,7 +52,8 @@ class Bench:
         docs = [doc_text("M1 warm | port | 1")]
         for arm in ARMS:
             self.run(arm, docs, [{"id": "w", "format": "value", "question": "What port?"}], wrong_docs=docs)
-        torch.cuda.empty_cache()
+        if self.cuda:
+            torch.cuda.empty_cache()
 
     def counters(self):
         return [lambda text, t=tok: len(t(text, add_special_tokens=False)["input_ids"])
@@ -59,7 +64,8 @@ class Bench:
         return torch.tensor([tok(text, add_special_tokens=False)["input_ids"]], device=self.device)
 
     def sync(self):
-        torch.cuda.synchronize()
+        if self.cuda:
+            torch.cuda.synchronize()
 
     def answer(self, model, tok, keys, values, question):
         """One answer on a fresh copy of a position-free memory cache: the memory is reused,
@@ -72,8 +78,9 @@ class Bench:
 
     def measured(self, build, ask, questions):
         """Run build() once and ask(memory, question) per question, timing both."""
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
+        if self.cuda:
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
         start = time.perf_counter()
         memory = build()
         self.sync()
@@ -85,7 +92,7 @@ class Bench:
             self.sync()
             times.append((time.perf_counter() - start) * 1000)
         return memory, {"replies": replies, "buildMs": round(build_ms), "answerMs": round(sum(times) / len(times)),
-                        "peakGiB": round(torch.cuda.max_memory_allocated() / 2**30, 2)}
+                        "peakGiB": round(torch.cuda.max_memory_allocated() / 2**30, 2) if self.cuda else None}
 
     # ------------------------------------------------------------------ text arms
     def text(self, size, docs, questions, reread):
@@ -114,10 +121,11 @@ class Bench:
         return self.text("3b", docs, questions, reread=False) | {"agents": answerers(questions)}
 
     # ------------------------------------------------------------------ latent team arms
-    def team_think(self, docs, questions, sealed):
-        """The writer reads the memory, opens its assistant turn, takes THOUGHTS soft latent
+    def team_think(self, docs, questions, sealed, thoughts=THOUGHTS):
+        """The writer reads the memory, opens its assistant turn, takes `thoughts` soft latent
         steps and closes the turn; answerers ask in a later user turn. sealed hides the memory
-        and the turn header (C15), so only the thoughts and the closing tokens are visible."""
+        and the turn header (C15), so only the thoughts and the closing tokens are visible.
+        thoughts=0 is the review's control for the turn layout alone (team_turns, team_sealed0)."""
         team, model, tok = self.team, self.pair.sender, self.pair.sender_tok
         doc_ids = self.ids(tok, "".join(docs))
         header = self.ids(tok, f"{END}\n{ASSISTANT}")
@@ -129,7 +137,7 @@ class Bench:
             memory, mask = build_cache(model, read.keys, read.values), torch.ones_like(doc_ids)
             out, mask = team.forward(memory, mask, ids=header, hidden_only=True)
             memory, hidden = out.past_key_values, out.last_hidden_state[:, -1]
-            for _ in range(THOUGHTS):
+            for _ in range(thoughts):
                 vector = team.thought(hidden, "soft").to(model.dtype)[:, None, :]
                 out, mask = team.forward(memory, mask, embeds=vector, hidden_only=True)
                 memory, hidden = out.past_key_values, out.last_hidden_state[:, -1]
@@ -137,7 +145,7 @@ class Bench:
             layers = [(layer.keys, layer.values) for layer in out.past_key_values.layers]
             hide = None
             if sealed:
-                row = sealed_columns(doc_ids.shape[1], header.shape[1], THOUGHTS, close.shape[1])
+                row = sealed_columns(doc_ids.shape[1], header.shape[1], thoughts, close.shape[1])
                 hide = torch.tensor([row], dtype=torch.long, device=self.device)
                 if hide.shape[1] != mask.shape[1]:
                     raise RuntimeError(f"sealed hide row covers {hide.shape[1]} of {mask.shape[1]} memory columns")
@@ -153,7 +161,7 @@ class Bench:
 
         (layers, _, _), row = self.measured(build, ask, questions)
         return {**row, "agents": answerers(questions), "memoryTokens": shape["tokens"],
-                "visibleTokens": shape["visible"], "thoughts": THOUGHTS, "kvMiB": round(mib(layers), 1)}
+                "visibleTokens": shape["visible"], "thoughts": thoughts, "kvMiB": round(mib(layers), 1)}
 
     # ------------------------------------------------------------------ bridge arms
     def mapped(self, docs, zero):
@@ -186,6 +194,12 @@ class Bench:
 
     # ------------------------------------------------------------------ dispatch
     def run(self, arm, docs, questions, wrong_docs=None):
+        """One arm, entirely without autograd: the mapper's weights require grad, and outside
+        inference mode its graph was kept through the answers (Codex review round 1)."""
+        with torch.inference_mode():
+            return self._run(arm, docs, questions, wrong_docs)
+
+    def _run(self, arm, docs, questions, wrong_docs):
         if arm == "none3":
             return self.none("3b", questions)
         if arm == "none15":
@@ -200,6 +214,10 @@ class Bench:
             return self.team_think(docs, questions, sealed=False)
         if arm == "team_sealed":
             return self.team_think(docs, questions, sealed=True)
+        if arm == "team_turns":
+            return self.team_think(docs, questions, sealed=False, thoughts=0)
+        if arm == "team_sealed0":
+            return self.team_think(docs, questions, sealed=True, thoughts=0)
         if arm == "bridge":
             return self.bridge(docs, questions)
         if arm == "bridge_zero":
@@ -211,5 +229,5 @@ class Bench:
         raise ValueError(f"unknown arm {arm!r}")
 
 
-ARMS = ("none3", "none15", "text3", "team", "team_think", "team_sealed", "text15", "bridge", "bridge_zero",
-        "bridge_wrong")
+ARMS = ("none3", "none15", "text3", "team", "team_turns", "team_think", "team_sealed", "team_sealed0", "text15",
+        "bridge", "bridge_zero", "bridge_wrong")
