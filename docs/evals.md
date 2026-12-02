@@ -8989,10 +8989,32 @@ Clarifications:
 - Q: Pickers or suggestions for graph IDs? → A: Suggestions on the existing inputs (a `datalist` filled from `GET /api/graphs`), so a typed or pasted ID works exactly as before and no control is replaced.
 
 Acceptance (synthetic data only):
-- E1.1. A request without credentials to a checkout server gets 401 with the sentence it had before, byte for byte (`npm run ledger -- login`). The same request to a server started through `bin/context-ledger.mjs` gets the sentence with `context-ledger login`. A spent sign-in code is answered the same two ways.
+- E1.1. A request without credentials to a checkout server gets 401 with the sentence it had before, byte for byte (`npm run ledger -- login`). The same request to a server started through `bin/context-ledger.mjs` gets the sentence with `context-ledger login`. A spent sign-in code is answered the same two ways, and so is a signed-in browser that asks for a sign-in link without the access token (403; added after review round 1).
 - E1.2. The sign-in page opened without a code shows a sentence that names both `context-ledger login` and `npm run ledger -- login`.
 - E1.3. The library opened at `http://localhost:<port>/` shows a note that sign-in works only at `127.0.0.1`, with a link to `http://127.0.0.1:<port>/`. Opened at `127.0.0.1` the note is hidden.
 - E1.4. An empty archive says where Claude Code and Codex keep their session files. With one transcript the status is the count, as before; a search with no match still says "No matching transcripts."
-- E1.5. The console's empty graph links `/console/?demo` in live mode. In demo mode it has no such link.
-- E1.6. The Room and Review graph inputs suggest the ledger's newest graphs, each labelled with its party, session title and date; choosing one fills the graph's ID, and the form then opens the room or the review as a typed ID does. A party name or title that holds markup is shown as text. With no graphs, or signed out, there are no suggestions and no new error message.
+- E1.5. The console's empty graph links `/console/?demo` in live mode. In demo mode the same paragraph has no such link.
+- E1.6. The Room and Review graph inputs suggest the ledger's newest graphs, each labelled with its party, session title, date and version (a room takes version 2 and 3 graphs, a review version 3); a suggestion's value is the graph's ID, so choosing one fills it, and the form then opens the room as a typed ID does. A title that holds markup is shown as text, and its control, format and bidi characters as escapes. With no graphs, or signed out, there are no suggestions; a list that fails for another reason keeps the earlier ones; none of these adds an error message. (Version, escapes and the signed-out rule were made exact after review round 1. Playwright cannot drive the browser's native suggestion list, so the test asserts each option's value and label and fills the ID.)
 - E1.7. `node scripts/check.mjs` passes, and every existing test passes with at most the sentences of E1.2 and E1.4 changed in its expectation. (Corrected on 2026-12-01 after the first run: `tests/e2e/auth.spec.mjs` pins the empty-archive sentence, which E1.4 changes on purpose.)
+
+### E1 results (2026-12-01)
+
+What changed: `src/welcome.mjs` gains `loginCommand`; the three sign-in sentences in `src/server.mjs` use it with `installedCommand(process.argv[1])`, computed once at load; `public/login.js` names both commands; `public/first-run.js` (new, one entry in `src/static-files.mjs`) holds the `localhost` note and the graph suggestions; `public/app.js` changes one sentence and keeps its 655 lines; `public/console/brain.mjs` links the demo from the empty graph in live mode. No route, host check, origin check or session check changed.
+
+Seen in the browser on a new database: the note at `localhost` with its link, the empty-archive sentence after sign-in, and the demo link in the empty console.
+
+Found on the way, not part of E1: the first page request after a start can get a bare JSON 503 "Context Ledger is starting." while the Windows token file is written (H15's behaviour); and the fixed Playwright port 4318 fails a run when another session is using it.
+
+### E1 review, round 1 (2026-12-01): Claude Opus, read-only, on 4dd61d4
+
+Codex was out of usage, and Ruslan asked on 2026-12-01 for Claude reviewers (Sonnet or Opus) in its place. Two parts: the eval item by item, then the diff. One medium, five low, five nits; no high. It confirmed that no host, origin, session or route logic changed, that the sentence cannot be influenced by a request, that deferred classic scripts run in document order, that graph fields reach the page only as text or values, and that the package ships the new file.
+
+- *(medium, fixed)* `tests/cli/first-run.test.mjs` could hang after a start timeout: a child killed by the timer has a signal and no exit code, so the cleanup waited for an exit that had already happened. The cleanup now checks `signalCode` too, and the start limit is 90 s, as in `tests/cli/npx-entry.test.mjs`.
+- *(low, fixed)* Suggestions stayed after sign-out. A 401 now clears them; any other failure keeps them. Tested with a 401, a 500 and an empty list.
+- *(low, fixed)* A session title's bidi and format characters went into the option label as they were (a right-to-left override would show the date reversed). The label now passes the title through `pathLabel`. Tested with U+202E.
+- *(low, fixed)* A third sentence, the 403 for a signed-in browser asking for a sign-in link, still named the checkout command. Fixed the same way and added to E1.1 and its test.
+- *(low, fixed)* One list serves inputs that take different graph versions. The label now ends with the version.
+- *(low, fixed)* The demo-mode check could pass if the empty paragraph were missing. It now asserts the paragraph first.
+- *(nit, fixed)* The `window.__e1` check was empty, since the content security policy blocks inline handlers anyway; removed. The title is now compared with the list route's own row. `loginCommand` sits above `startLines`' comment. The link says "recorded demo", not a duration that can go stale, and has a style. A comment says the note's port is the page's own.
+- *(noted)* Suggestions are fetched again on each focus, by design, so a new publish shows up.
+

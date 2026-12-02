@@ -47,9 +47,11 @@ test('E1.5: the empty console graph links the demo live, and not inside the demo
   await page.goto('/console/');
   const empty = page.locator('.brain-empty');
   await expect(empty).toContainText('Nothing published yet.');
-  await expect(empty.getByRole('link', { name: 'watch the 34-second demo' })).toHaveAttribute('href', '/console/?demo');
+  await expect(empty.getByRole('link', { name: 'watch the recorded demo' })).toHaveAttribute('href', '/console/?demo');
 
+  // In the demo the same paragraph is there, without the link.
   await page.goto('/console/?demo&autoplay=0');
+  await expect(page.locator('.brain-empty')).toContainText('Nothing published yet.');
   await expect(page.locator('.brain-empty a')).toHaveCount(0);
 });
 
@@ -64,48 +66,69 @@ test('E1.6: the graph inputs suggest published graphs, and a chosen one opens th
   const listed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/graphs');
   await page.getByLabel('First graph ID').focus();
   await listed;
+  // Each label is the row's party, session title, day and version, as the list route gives them.
+  const { graphs } = await (await request.get('/api/graphs?limit=50')).json();
   for (const [graph, party] of [[leo, 'leo'], [ali, 'ali']]) {
-    const option = page.locator(`#graph-options option[value="${graph.id}"]`);
-    await expect(option).toHaveCount(1);
-    const parts = (await option.getAttribute('label')).split(' · ');
-    expect(parts).toHaveLength(3);
-    expect(parts[0]).toBe(party);
-    expect(parts[1].length).toBeGreaterThan(0);
-    expect(parts[2]).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    const row = graphs.find(entry => entry.id === graph.id);
+    expect(row.sessionTitle.length).toBeGreaterThan(0);
+    await expect(page.locator(`#graph-options option[value="${graph.id}"]`))
+      .toHaveAttribute('label', `${party} · ${row.sessionTitle} · ${row.createdAt.slice(0, 10)} · v2`);
   }
   for (const id of ['room-graph-a', 'room-graph-b', 'review-graph']) await expect(page.locator(`#${id}`)).toHaveAttribute('list', 'graph-options');
 
-  // Choosing a suggestion puts its value, the ID, in the input.
+  // A browser puts a chosen suggestion's value in the input; the value is the ID (asserted
+  // above), and Playwright cannot drive the native list, so the ID is filled here.
   await page.getByLabel('First graph ID').fill(leo.id);
   await page.getByLabel('Second graph ID').fill(ali.id);
   await page.getByRole('button', { name: 'Open room' }).click();
   await expect(page.locator('#room-status')).toContainText('proposals');
 });
 
-test('E1.6: a title that holds markup is a suggestion label, never markup; a failed list adds no message', async ({ page }) => {
+test('E1.6: a title is a suggestion label, never markup, with hidden characters escaped; a failed list adds no message', async ({ page }) => {
   const title = '<img src=x onerror="window.__e1=1"> session';
-  let status = 200;
-  await page.route('**/api/graphs?limit=50', route => (status === 200
-    ? route.fulfill({ json: { graphs: [
-      { id: 'b'.repeat(64), party: 'ali', sessionTitle: title, createdAt: '2026-12-01 10:00:00' },
-      { id: 'c'.repeat(64), party: null, sessionTitle: null, createdAt: null },
-    ], next: null } })
-    : route.fulfill({ status, json: { error: 'Sign in first.' } })));
+  const rlo = String.fromCodePoint(0x202e);
+  let answer = { status: 200, graphs: [
+    { id: 'b'.repeat(64), party: 'ali', sessionTitle: title, createdAt: '2026-12-01 10:00:00', version: 3 },
+    { id: 'c'.repeat(64), party: null, sessionTitle: null, createdAt: null, version: null },
+    { id: 'd'.repeat(64), party: 'leo', sessionTitle: `plan ${rlo}10-21-6202`, createdAt: '2026-12-01 11:00:00', version: 2 },
+  ] };
+  await page.route('**/api/graphs?limit=50', route => (answer.status === 200
+    ? route.fulfill({ json: { graphs: answer.graphs, next: null } })
+    : route.fulfill({ status: answer.status, json: { error: 'Sign in first.' } })));
+  const refocus = async () => {
+    const answered = page.waitForResponse(response => response.url().includes('/api/graphs?limit=50'));
+    await page.getByLabel('Search transcripts').focus();
+    await page.getByLabel('First graph ID').focus();
+    await answered;
+  };
   await page.goto('/');
   await page.getByLabel('Graph ID', { exact: true }).focus();
   const options = page.locator('#graph-options option');
-  await expect(options).toHaveCount(2);
-  await expect(options.nth(0)).toHaveAttribute('label', `ali · ${title} · 2026-12-01`);
+  await expect(options).toHaveCount(3);
+  // The label is an attribute, so markup in a title stays text, and nothing but options is made.
+  await expect(options.nth(0)).toHaveAttribute('label', `ali · ${title} · 2026-12-01 · v3`);
   await expect(options.nth(1)).toHaveAttribute('label', 'no party · untitled session');
+  // A right-to-left override would show the date reversed; it is shown as an escape instead.
+  await expect(options.nth(2)).toHaveAttribute('label', ['leo · plan ', 'u202e10-21-6202 · 2026-12-01 · v2'].join(String.fromCodePoint(0x5c)));
   expect(await page.locator('#graph-options *:not(option)').count()).toBe(0);
-  expect(await page.evaluate(() => window.__e1)).toBeUndefined();
 
   // A list that fails keeps what was there and writes nothing on the page.
-  status = 500;
   const before = await page.locator('main').innerText();
-  const failed = page.waitForResponse(response => response.url().includes('/api/graphs?limit=50'));
-  await page.getByLabel('First graph ID').focus();
-  await failed;
-  await expect(options).toHaveCount(2);
+  answer = { status: 500 };
+  await refocus();
+  await expect(options).toHaveCount(3);
   expect(await page.locator('main').innerText()).toBe(before);
+
+  // An empty ledger has no suggestions.
+  answer = { status: 200, graphs: [] };
+  await refocus();
+  await expect(options).toHaveCount(0);
+
+  // Signed out, the earlier suggestions go: they would name graphs the page may no longer read.
+  answer = { status: 200, graphs: [{ id: 'b'.repeat(64), party: 'ali', sessionTitle: 'kept', createdAt: '2026-12-01 10:00:00', version: 3 }] };
+  await refocus();
+  await expect(options).toHaveCount(1);
+  answer = { status: 401 };
+  await refocus();
+  await expect(options).toHaveCount(0);
 });

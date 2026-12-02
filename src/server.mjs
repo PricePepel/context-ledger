@@ -200,7 +200,7 @@ const routes = [
   } },
   { method: 'POST', path: '/api/login', handler: ({ request }) => {
     // Sign-in codes are made with the token file, not with a browser session.
-    if (!auth.bearer(request)) throw new HttpError(403, 'Sign-in links are made with the access token: run npm run ledger -- login.');
+    if (!auth.bearer(request)) throw new HttpError(403, `Sign-in links are made with the access token: run ${loginCommand(installedCommand(process.argv[1]))}.`);
     return { path: '/login?code=' + auth.mintCode(), expiresInSeconds: codeLifetimeMs / 1000 };
   } },
   { method: 'POST', path: '/api/import', handler: async ({ request, origin }) => {

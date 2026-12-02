@@ -30,7 +30,7 @@ export function createBrain(container, { onSelect, demoLink = false }) {
   const empty = el('p', 'brain-empty', 'Nothing published yet. When an agent publishes to the ledger, its nodes appear here.');
   // Card E1: live, an empty graph offers the recorded demo as the next step.
   if (demoLink) {
-    const link = el('a', 'brain-demo-link', 'watch the 34-second demo');
+    const link = el('a', 'brain-demo-link', 'watch the recorded demo');
     link.href = '/console/?demo';
     empty.append(' To see how it looks, ', link, '.');
   }

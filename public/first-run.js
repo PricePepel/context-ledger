@@ -2,7 +2,9 @@
 // `request`, so every call carries the sign-in session. All text is set as text.
 
 // At localhost the ledger issues no browser session (P1f), so say which address works.
-// The link is built from this page's own port, never from data.
+// The link is built from this page's own port, never from data. The ledger answers only
+// at 127.0.0.1 or localhost with its own port, so the port is right whenever it served
+// this page itself; behind a proxy that rewrites Host the link would name the proxy's.
 const addressNote = document.querySelector('#address-note');
 if (location.hostname !== '127.0.0.1') {
   const address = `http://127.0.0.1${location.port ? `:${location.port}` : ''}/`;
@@ -14,13 +16,17 @@ if (location.hostname !== '127.0.0.1') {
 }
 
 // The graph ID inputs suggest the ledger's newest graphs, so nobody has to copy a
-// 64-character ID. A suggestion's value is the ID and its label is set as text. Typing an
-// ID works as before, and a failed list (signed out, say) leaves the inputs as they were.
+// 64-character ID. A suggestion's value is the ID and its label is set as text, with
+// control, format and bidi characters of a session title escaped by app.js's pathLabel,
+// since an option cannot isolate them. The label ends with the graph's version: a room
+// takes version 2 and 3 graphs and a review version 3. Typing an ID works as before. A
+// list that fails leaves the inputs as they were, and a signed-out one clears them.
 const graphOptions = document.querySelector('#graph-options');
 const graphOptionLabel = graph => [
   graph.party || 'no party',
-  graph.sessionTitle || 'untitled session',
+  graph.sessionTitle ? pathLabel(graph.sessionTitle) : 'untitled session',
   typeof graph.createdAt === 'string' ? graph.createdAt.slice(0, 10) : '',
+  Number.isInteger(graph.version) ? `v${graph.version}` : '',
 ].filter(Boolean).join(' · ');
 let graphOptionsRequest = null;
 function loadGraphOptions() {
@@ -33,7 +39,7 @@ function loadGraphOptions() {
         return option;
       }));
     })
-    .catch(() => {})
+    .catch(error => { if (error.status === 401) graphOptions.replaceChildren(); })
     .finally(() => { graphOptionsRequest = null; });
   return graphOptionsRequest;
 }

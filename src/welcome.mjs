@@ -119,14 +119,14 @@ export async function printWelcome({ title, lines, footer }, { stream = process.
 /** Card U11: true when node was started with the package's bin (a global install or npx), not a checkout's script. */
 export const installedCommand = script => /[\\/]\.?bin[\\/]context-ledger(?:\.mjs|\.cmd)?$/u.test(String(script ?? ''));
 
+/** Card E1: the command that prints a new sign-in link, as the running copy spells it. */
+export const loginCommand = installed => (installed ? 'context-ledger login' : 'npm run ledger -- login');
+
 /**
  * Card U11: what `start` prints once it listens. Piped, the same two plain lines as before
  * (scripts and tests read them); at a terminal, the steps to sign in, with the link on a
  * line of its own. The caller mints one code and passes it here.
  */
-/** Card E1: the command that prints a new sign-in link, as the running copy spells it. */
-export const loginCommand = installed => (installed ? 'context-ledger login' : 'npm run ledger -- login');
-
 export function startLines({ port, code, seconds, installed }) {
   const origin = `http://127.0.0.1:${port}`;
   const link = `${origin}/login?code=${code}`;
