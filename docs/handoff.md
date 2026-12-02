@@ -12,7 +12,10 @@ Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at 
 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
 - 2026-12-02 [E1](handoff/E1.md): Current checkpoint: E1 first five minutes (2026-12-02)
+- 2026-12-02 [H20d](handoff/H20d.md): Current checkpoint — H20d (2026-12-02)
+- 2026-12-02 [O1](handoff/O1.md): Current checkpoint — O1 open models sharing project memory (2026-12-02)
 - 2026-12-02 [X1](handoff/X1.md): Current checkpoint — X1 analysis of sync, the memory audit and the memory format (2026-12-02)
+- 2026-12-01 [A0](handoff/A0.md): Current checkpoint — A0 agent-to-agent communication analysis (2026-12-01)
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [E0](handoff/E0.md): Current checkpoint: E0 experience analysis (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)

@@ -3,6 +3,7 @@
 Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.md`; `docs/evals/history.md` holds the sections from before H17 that name no card.
 
 <!-- BEGIN GENERATED: evals (node scripts/docs-index.mjs; do not edit by hand) -->
+- [A0](evals/A0.md): A0 — Agent-to-agent communication analysis (defined 2026-12-01, before the document)
 - [C3](evals/C3.md): Cycle 3 — Semantic graph handoff
 - [C10](evals/C10.md): Cycle 10 — Bounded MCP results and discovery (defined 2026-11-11, before implementation)
 - [C11](evals/C11.md): Cycle 11 — Latent runtime performance baseline (defined 2026-11-12, before measuring)
@@ -40,6 +41,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [H20a](evals/H20a.md): H20a — Store transcript parser split out (defined 2026-11-30, before the move)
 - [H20b](evals/H20b.md): H20b — CLI shared helpers split out (defined 2026-11-30, before the move)
 - [H20c](evals/H20c.md): H20c — CLI parcel commands split out (defined 2026-11-30, before the move)
+- [H20d](evals/H20d.md): H20d — Install helpers split out of `src/install.mjs` (defined 2026-12-02, before the move)
 - [H21](evals/H21.md): H21 — Remove the re-exports left by H20 (defined 2026-12-01, before the change)
 - [H22](evals/H22.md): H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
 - [H23](evals/H23.md): H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
@@ -55,6 +57,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [L4](evals/L4.md): L4 — Training-free alignment, StateBridge-style (defined 2026-11-26, before the code)
 - [L5](evals/L5.md): L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
 - [M2b-S](evals/M2b-S.md): M2b-S — Latent transfer at 4B scale (defined 2026-11-21, before the run)
+- [O1](evals/O1.md): O1 — Open models sharing project memory: text, latent team and mapper bridge (defined 2026-12-01, before the code and any run)
 - [P1a](evals/P1a.md): P1a — Storage engine decision (evidence collected 2026-11-17)
 - [P1b](evals/P1b.md): P1b — Projects (defined 2026-11-17, before implementation)
 - [P1c](evals/P1c.md): P1c — One row per message, stable keys (defined 2026-11-17, before implementation)
