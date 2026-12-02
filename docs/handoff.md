@@ -12,6 +12,7 @@ Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at 
 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
 - 2026-12-02 [A6](handoff/A6.md): Current checkpoint: A6 rooms follow the graph (2026-12-02)
+- 2026-12-01 [A0](handoff/A0.md): Current checkpoint — A0 agent-to-agent communication analysis (2026-12-01)
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
 - 2026-12-01 [H17](handoff/H17.md): Current checkpoint — H17 one file per card (2026-12-01)
