@@ -1,4 +1,4 @@
-// X1 v2: checks of the data set that need no model (docs/evals.md, "X1 v2: validity").
+// X1 v2: checks of the data set that need no model (docs/evals/X1.md, "X1 v2: validity").
 //   node evals/bridge/diagnose2.mjs [--tokens 48000] [--seeds dev|test]
 // For each question it reports whether the line holding the answer survives a 10% BM25
 // selection keyed on the paraphrased question and on its lexical twin, and whether the
