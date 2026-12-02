@@ -17,7 +17,7 @@ Every statement carries one of three marks, by section or by sentence:
 
 ## Short answers
 
-Each answer is a summary; the section it points to carries the marks.
+Each answer is a summary. The marks are in the sections: answers 1 and 2 in section 1, answer 3 in section 2, answer 4 in section 3, answers 5 and 6 in section 4, answer 7 in section 5.
 
 1. **"Weights" has five meanings in this literature, and the published harness optimisers use two of them, neither on the data.** Meta-Harness gives its proposer every raw trace and no weights at all. HarnessFlow weights candidates (which harness to refine next). MoMHa weights objectives (accuracy, safety, tokens). None of the four papers weights traces or memories, and Meta-Harness measured that summaries in place of raw traces did far worse than raw traces and no better than scores alone.
 2. **Reading 1 pays off here, but as gates and an order, not as a learned score.** The ledger already stores three signals no outside system has in this form: a person's decision on each node (P3), a quoted-or-inferred mark (G7) and supersession edges. Today `context_for` uses none of the three when it cuts a briefing to a budget, and a node a person rejected is still shown, unmarked. That is the cheapest gain in this document.
@@ -83,7 +83,7 @@ But the form matters. Meta-Harness's ablation is evidence against any weighting 
 | Superseded later | Yes, for decisions | `supersedes` edges between decision nodes in the packet; `currentDecisionIds` is derived in `src/graph.mjs` | Only decisions can be superseded. A goal or constraint that went stale has no edge |
 | Who wrote it | Partly | `sessions.provider` (`claude` or `codex`), `messages.role` (`user`, `assistant`, `agent`), `messages.author_json` and `recipient_json` for agent-to-agent turns (I3), `graphs.party`, `review_events.reviewer` | `role = 'user'` does not mean a person typed it. See section 4 |
 | Order inside a session | Yes | `messages.seq` and `messages.line` | |
-| Recency in time | No | `src/store/transcript.mjs` keeps `role`, `text` and `line` of each record (and author and recipient for agent messages) and reads no timestamp. `sessions` has no time column. No column holds when a message was written or when a session ran. The times that exist are of other things: `graphs.created_at` (when a graph was published), `review_events.decided_at`, `artifacts.created_at`, `projects.created_at`, `rooms.created_at`, and `session_excerpts.received_at` (when a session arrived from another machine) | Publish time is not session time: an old session can be published today |
+| Recency in time | No | `src/store/transcript.mjs` keeps `role`, `text` and `line` of each record (and author and recipient for agent messages) and reads no timestamp. `sessions` has no time column. No column holds when a message was written or when a session ran. The times that exist are of other things: `graphs.created_at` (when a graph was published), `review_events.decided_at`, `artifacts.created_at`, `projects.created_at`, `rooms.created_at`, `synced_review_events.decided_at`, and `session_excerpts.received_at` (when a session arrived from another machine) | Publish time is not session time: an old session can be published today |
 | How often a correction repeats | No | Nothing marks a message as a correction. It would be derived from `messages` rows | This is the proposer's work in E10 |
 | The session's outcome passed its eval | No | The ledger has no outcome for a session. Eval results live in files under `evals/` and in a spend log, outside the database | `artifacts` can name a commit or a pull request, but not whether it merged or passed |
 
@@ -262,7 +262,7 @@ Three choices:
 | Choice | For | Against |
 | --- | --- | --- |
 | A stored column | Fast to read | A second truth beside the review chain, which can go stale or be written by something other than a person. Needs a schema step |
-| A derived view in SQL | No stale copy | Grounding and supersession live inside the graph's JSON payload. A view can reach them with SQLite's JSON functions, as `src/store.mjs` already does for one field, but the tier rule would then be written twice, in SQL and in JavaScript, and the role of a cited line needs a join through resolved message keys |
+| A derived view in SQL | No stale copy | Grounding and supersession live inside the graph's JSON payload. A view can reach them with SQLite's JSON functions, as `src/store.mjs` already does, but the tier rule would then be written twice, in SQL and in JavaScript, and the role of a cited line needs a join through resolved message keys |
 | **Computed at read time** by a pure function | The review state is already a fold of events; a weight is one more fold. The rule can change without a migration. Nothing new to tamper with | Costs a little on every read. A graph has at most 100 nodes (the comment in `scopedText`, `src/scope.mjs`), so this is small |
 
 **Recommendation: compute at read time.** One new module, `src/weights.mjs`, exports a pure function from (node, its review, its grounding, the role of its cited lines, whether it is superseded) to a tier and the reasons for it. The rule carries a version number, and every output that used it says which version.
