@@ -18,7 +18,8 @@ Branch `claude/a4-changed-briefing-65c334`, stacked on #159 (A0). `context_for` 
 - **Measured (roaster chat, estimated tokens).** Full briefing 458. A reader with the later graph: 352, 0.769 of it. A reader with the first graph, where most nodes changed: 469, 1.024. `meter.since.share` reports this, so a reader can see when the full briefing is as cheap.
 
 Next owner:
-- After #159 and H17 land, merge main into this branch (E1 also edits `src/server.mjs`, in another place) and move this checkpoint, the eval and the board row where H17 puts card text.
+- 2026-12-02: resumed after the pause; the A0 base and `origin/main` (X1) are merged in, review round 3 found one low (fixed), and the suite results are in the eval. #164 stays a draft.
+- After #159 and H17 land, merge main into this branch again (E1 also edits `src/server.mjs`, in another place) and move this checkpoint, the eval and the board row where H17 puts card text.
 - Card A4b (Backlog) holds the two review FYIs: name a superseded decision a question did not pick, and say in the meter when the share is at or above 1.
 - Whether a model answers as well from a `since` briefing as from the full one is not measured; it needs paid D4 runs and Ruslan's yes to spend.
 

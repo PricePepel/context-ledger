@@ -585,7 +585,7 @@ test('tools/list: the cycle\'s thirteen closed tools, at most 3,500 characters m
   assert.equal(new Set(names).size, names.length);
   for (const name of cycleTools) assert.ok(names.includes(name), name);
   const size = cycleSize(result.tools);
-  assert.ok(size <= 7066 + 3500 + 150, `tools/list is ${size} characters`); // + 150: card A4's since argument (145)
+  assert.ok(size <= 7066 + 3500 + 150, `tools/list is ${size} characters`); // + 150: card A4's since argument (146 with its key)
   // P2a's own budget: the three project arguments and their mention, at most 400 characters.
   const scoped = JSON.stringify(result.tools.filter(tool => cycleTools.includes(tool.name))).length;
   assert.ok(scoped - size <= 400, `the project filters add ${scoped - size} characters`);
