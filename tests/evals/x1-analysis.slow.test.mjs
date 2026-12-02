@@ -198,5 +198,7 @@ test('X1 analysis round 3: one renderer writes the entity blocks for the size co
   for (const script of ['formats.mjs', 'formats_reader.mjs']) {
     const source = readFileSync(join(SCRIPTS, script), 'utf8');
     assert.match(source, /import \{ entityBlocks \} from '\.\/blocks\.mjs';/u, `${script} uses the shared renderer`);
+    assert.match(source, /=> entityBlocks\(rs, true\)/u, `${script} renders the blocks with sources through it`);
+    assert.match(source, /=> entityBlocks\(rs, false\)/u, `${script} renders the blocks without sources through it`);
   }
 });
