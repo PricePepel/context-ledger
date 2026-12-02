@@ -62,6 +62,23 @@ export const CHATTER = [
   'cleaned up stale branches in the {svc} repository',
 ];
 
+/**
+ * What a chatter line states, for the fact list: [entity, attribute, value, more] or null. These are
+ * the line types WRITER_SYSTEM does not name, marked `unnamed` so a scorer can tell them apart.
+ */
+export function chatterFact(template, { svc, person: who, org: company, n }) {
+  const more = { unnamed: true, fold: true };
+  switch (CHATTER.indexOf(template)) {
+    case 2: return [who, 'availability', 'out tomorrow', more];
+    case 3: return [svc, 'overnight errors', n, more];
+    case 4: return [svc, 'migration script dry run', 'before Thursday', { ...more, status: 'open' }];
+    case 6: return [svc, 'memory peak in the load test (MB)', n, more];
+    case 9: return [`call with ${company}`, 'date', 'moved to next week', more];
+    case 10: return [svc, 'p95 latency (ms)', n, more];
+    default: return null;
+  }
+}
+
 export function person(r) { return `${cap(word(r, 2))} ${cap(word(r, 2))}`; }
 export function org(r) { return `${cap(word(r, 2))} ${pick(r, ['Labs', 'Systems', 'Works', 'Group', 'Partners'])}`; }
 export function ticket(r) {
@@ -84,8 +101,9 @@ export function finishFacts(facts, ordered) {
   for (const f of facts.filter(x => x.fold).sort((a, b) => line.get(a.events[0]) - line.get(b.events[0]))) {
     const key = `${f.entity}|${f.attribute}|${f.scope}`;
     const prev = folded.get(key);
-    folded.set(key, prev ? { ...prev, value: f.value, history: [...prev.history, prev.value], events: [...prev.events, ...f.events] }
-      : { ...f, history: [] });
+    // A value stated again unchanged is not a change: it adds a source, not a history entry.
+    const history = prev && prev.value !== f.value ? [...prev.history, prev.value] : prev?.history ?? [];
+    folded.set(key, prev ? { ...prev, value: f.value, history, events: [...prev.events, ...f.events] } : { ...f, history: [] });
   }
   for (const { events, fold, ...f } of folded.values()) out.push({ ...f, source: source(events) });
   return out;
