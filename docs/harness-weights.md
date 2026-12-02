@@ -20,7 +20,7 @@ Every statement carries one of three marks, by section or by sentence:
 1. **"Weights" has five meanings in this literature, and the published harness optimisers use three of them, none on the data.** Meta-Harness gives its proposer every raw trace and no weights at all. HarnessFlow weights candidates (which harness to refine next). MoMHa weights objectives (accuracy, safety, tokens). None of the four papers weights traces or memories, and Meta-Harness measured that compressing traces into summaries made the search worse.
 2. **Reading 1 pays off here, but as gates and an order, not as a learned score.** The ledger already stores three signals no outside system has in this form: a person's decision on each node (P3), a quoted-or-inferred mark (G7) and supersession edges. Today `context_for` uses none of the three when it cuts a briefing to a budget, and a node a person rejected is still shown, unmarked. That is the cheapest gain in this document.
 3. **Four of the seven signals Ruslan listed are stored today, and three are not.** Stored: review decision, grounding, supersession, author. Not stored: the time of a message or a session, whether a session's outcome passed anything, and how often a correction repeats.
-4. **The evidence here does not support reading 2.** Three cards trained adapters or LoRA for the latent team and tied random controls (C13, C14, C17). One of them damaged answer style without anyone asking for it (C13). W1 treats any loaded adapter as a configuration fault. What did work here is a different kind of training: mappers between models, on a dense target with thousands of examples (M2b-S, L5). Outside sources show that a prompt can be trained into a LoRA at a small loss, not that it then beats the prompt.
+4. **The evidence here does not support reading 2.** Three cards trained adapters or LoRA for the latent team and tied random controls (C13, C14, C17). One of them damaged answer style without anyone asking for it (C13). W1 treats any loaded adapter as a configuration fault. What did work here is a different kind of training: mappers between models, on a dense target with thousands of examples (M2b-S, L5), and card O1 reports that even those fell to 0.07 against 0.33 for text on project memory. Outside sources show that a prompt can be trained into a LoRA at a small loss, not that it then beats the prompt.
 5. **The loop is an injection path, and every weighting signal can be gamed except one.** Repetition, recency, authorship and grounding can all be raised by whoever writes the transcript. A person's review event cannot, as long as the person reads the cited lines. So the review event is the gate and the other signals only order what a person is shown.
 6. **Scoring a harness against its own traces repeats X1's leak unless the split is by session and the proposal is audited.** A proposer that reads the graded sessions will write an instruction that names the graded facts.
 7. **Recommendation.** Build reading 1 first, starting with a benchmark of synthetic sessions with planted truth (V1) and tiers computed at read time in `context_for` (V2). Hold reading 2 as one gated experiment (V6) until a prompt-level gain exists and has stopped growing.
@@ -90,13 +90,77 @@ Two more facts about how the signals are used today:
 - `context_for` does not read review events. `src/context.mjs` and `src/scope.mjs` contain no reference to them. A node a person rejected appears in the briefing like any other. An edited node appears with its old label.
 - Under a token budget, `rankNodes` in `src/scope.mjs` keeps nodes that match the question by how many of its words they match, then their neighbours in packet order. Grounding, review state and supersession play no part in what is cut. An inferred node is marked `, inferred` in its line (G7), and that is all.
 
-<!-- SURVEY-2.2 -->
+### 2.2 What the published methods do
+
+All **read** on 2026-12-01 unless marked. "Ledger has it?" names the input the method needs and where the ledger keeps it, from section 2.1.
+
+**Prompt and harness optimisers**
+
+| Method | How it weights or selects | Needs | Cost it states | Ledger has the input? |
+| --- | --- | --- | --- | --- |
+| DSPy BootstrapFewShot (arXiv 2310.03714; dspy.ai API page) | A pass filter: a trace becomes a demonstration only if the metric passes (or reaches `metric_threshold`). Failed traces count for nothing, passing ones equally | A metric per run | Compiling runs the program up to a few thousand times | No. There is no pass or fail per session |
+| MIPRO (arXiv 2406.11695) | The same pass filter for demonstrations. Candidates are scored on random minibatches, and the best by mean are re-scored on the full set. For credit between modules it uses a Bayesian surrogate; a greedy one-module-at-a-time scheme was slower and no better | A training set and a program-level metric | 20 to 50 full evaluations, about 300 minibatch trials | No metric per session |
+| GEPA (arXiv 2507.19457) | Per-instance Pareto selection: a candidate stays if it is the best on at least one validation instance, and a parent is drawn in proportion to how many instances it leads. A child is kept only if it beats its parent on a minibatch of 3. Always taking the single best candidate stalled | Traces, per-example scores, text feedback from the evaluator; a split into a feedback set and a selection set | 1,839 to 7,051 rollouts per task; most of the budget goes on the selection set | Traces yes (`messages`). Scores and feedback no |
+| TextGrad (arXiv 2406.07496) | Equal weight per example in a batch of 3. A new prompt is kept only if it beats the last one on a validation set | A loss or critique per instance; a validation set | 12 iterations of 3 examples plus a validation pass each | No validation set of sessions |
+| OPRO (arXiv 2309.03409) | Scores only. The best 20 past instructions, sorted by score, plus 3 random examples. No validation set by default; the paper reports training accuracy 5 to 20 points above test | A score per instruction | 200 steps of 8 instructions | No |
+| Trace, OptoPrime (arXiv 2406.16218) | No weighting. A buffer of the last parameter and feedback pairs (10 in one experiment) | An execution trace and feedback per step | More tokens per call than OPRO | Traces yes |
+| ExpeL (arXiv 2308.10144) | Integer vote counters on learned insights: a new insight starts at 2, an upvote or edit adds 1, a downvote subtracts 1, and it is removed at 0. Only successful trajectories are kept for recall. The stated reason: successful runs can still mislead | Success or failure per trajectory | Not stated as a count | No success mark. Review events could play the vote's part, made by a person and not by the model |
+| Reflexion (arXiv 2303.11366) | Recency only: a window of the last 1 to 3 reflections, for retries of the same task | An evaluator signal per trial | A handful of trials per task | Order inside a session yes (`messages.seq`) |
+| ACE (arXiv 2510.04618) | Each playbook bullet has helpful and harmful counters, and duplicates are merged by embedding similarity. The paper gives no formula for how counters drive pruning. No validation gate on an update; without reliable feedback the context gets polluted | Execution feedback or labels | 357 rollouts against GEPA's 1,434 on one task | No feedback signal per session |
+| Dynamic Cheatsheet (arXiv 2504.07952) | The model itself decides what to keep, with no labels. Appending the full history to the prompt was worse than no memory (a 20.0% baseline fell to 6.7% on one task for one model), and a faulty heuristic that enters memory is amplified | Nothing but the model's own outputs | 2.8 to 4.9 times the baseline's tokens on one task | Yes, and that is the warning: this is the design with no outside check |
+
+**Credit assignment over agent traces.** One paper was read (arXiv 2505.00212, "Which Agent Causes Task Failures and When?"). An LLM judge named the responsible agent in 53.5% of failed multi-agent logs and the decisive step in 14.2%, with accuracy falling towards zero on logs of about 100 steps. Aggregated over a dataset the same judges did identify the agent with the most errors. **Inferred:** blame for a single step of a single session is not a signal to weight by. A pattern across sessions is. This is the reason section 5 counts distinct sessions.
+
+**Memory systems**
+
+| System | How it weights | Needs | Ledger has the input? |
+| --- | --- | --- | --- |
+| Generative Agents (arXiv 2304.03442) | Score = recency + importance + relevance, each scaled to 0..1, all three coefficients 1. Recency decays by 0.995 per game hour since the memory was last *retrieved*. Importance is a 1 to 10 rating the model gives once, at creation | Creation and last-access times, one model call per memory, an embedding | No times, no access log, no embeddings (the ledger's search is by keyword) |
+| MemoryBank (arXiv 2305.10250) | Retention R = e^(-t/S). Strength S starts at 1 and grows by 1 each time the item is recalled, which also resets t. The authors call it exploratory and highly simplified | A timestamp and a recall count | Neither |
+| Mem0 (arXiv 2504.19413; docs.mem0.ai) | The paper: a model chooses ADD, UPDATE, DELETE or NOOP per fact, and ranks by similarity only. The graph variant marks a contradicted relation invalid and keeps it. The docs: an opt-in "memory decay" multiplies a search score by 0.3 to 1.5 from when and how often the memory was retrieved, described as a ranking bias and never a filter | A model call per fact; an access history for decay | Supersession yes, for decisions. No access history |
+| Zep, Graphiti (arXiv 2501.13956; Graphiti README) | Each edge has four times: when the fact held and stopped holding, and when the system learned and expired it. A contradicted edge is invalidated, not deleted, and the newer statement always wins. Rerankers include one by how often a fact is mentioned and one by graph distance | Event times and ingestion times; a model call to detect contradiction | Ingestion time only (`graphs.created_at`). `supersedes` edges are the same idea, written by the agent and checked for cycles |
+| MemGPT, Letta (arXiv 2310.08560; docs.letta.com) | No scoring. First-in-first-out eviction with a recursive summary, and writes the model chooses | Nothing | Not applicable |
+| A-MEM (arXiv 2502.12110) | No decay or importance. The model rewrites neighbouring notes in place, so no history is kept | A model call per write | Not applicable. The ledger keeps history by design |
+
+**Example reweighting and data valuation, for a small set**
+
+| Method | What it does | Needs | Fits a few dozen traces? |
+| --- | --- | --- | --- |
+| Learning to Reweight Examples (arXiv 1803.09050) | Weights a training example by how well its gradient agrees with the gradient on a small clean validation set | Gradients; a clean validation set (it worked with as few as 15 items) | **Inferred:** only the principle carries over, because there is no gradient here. Weight a record by its agreement with a small trusted set |
+| Data Shapley (arXiv 1904.02868) | A point's value is its average marginal contribution over subsets. Exact cost is exponential; a sampled version runs until it converges | A metric and a held-out test set | **Inferred:** affordable when "training" is building a prompt from a subset, but it needs the metric the ledger lacks |
+| Influence functions (arXiv 1703.04730) | Approximates the effect of removing a point, from gradients and the Hessian | A differentiable model's parameters | No. Not possible through a closed model's API |
+| In-context influences (arXiv 2302.11042) | Sample many random subsets of examples, score each by prompting, and value an example by the mean score with it minus the mean without it. Query access only | A labelled validation set; each example seen about 30 times | **Inferred:** the closest fit. It is how V5 could later value single traces, once V1 gives it a validation set |
+
+### 2.3 What the survey means for the seven signals
+
+**Inferred**, from sections 2.1 and 2.2.
+
+- **Nobody in this survey weights by a person's decision, by provenance or by outcome of a trusted check.** The memory systems use time, access count, a model's rating, similarity and mention frequency. The optimisers use a metric. The ledger's review events and grounding mark are inputs the others lack, and they are the two hardest for a writer of transcripts to forge.
+- **Every method that learns from traces needs a trusted yardstick**: a metric, a pass mark or a clean validation set. The ledger has none per session. That, not a formula, is the missing piece (cards V1 and V3).
+- **Weights that rise on retrieval or on mention are common and are the easiest to game.** Generative Agents, MemoryBank and Mem0's decay all strengthen what is read often; Zep can rank by mention count. The ledger should not copy them: an agent decides what it reads and what it repeats.
+- **Raw lines on demand, not raw lines in the prompt.** Meta-Harness gained from raw traces its proposer could open with `grep`; Dynamic Cheatsheet lost by pasting the whole history into the prompt. The two agree: keep everything, show an ordered index, let the reader open what it needs.
+- **Invalidate, do not delete.** Zep and Mem0's graph variant keep the old fact and mark it. The ledger already does this with `supersedes`, and the benchmark's graders already demand it.
+- **Recency is a tie-break at most.** Zep's "the newer statement always wins" is what X1 measured going wrong in sync. And the ledger has no session times yet.
+- **A pass filter is the strongest simple weight in the optimiser papers** (DSPy, MIPRO, ExpeL keep only what passed). The nearest thing the ledger has to "passed" is "a person approved it".
+- **A held-out gate before accepting a change is what separates the methods that report honest gains** (GEPA, TextGrad, MIPRO, AutoDesign, HarnessFlow) from those that report training accuracy (OPRO) or warn of pollution (ACE, Dynamic Cheatsheet).
+
+Signal by signal:
+
+| Signal | Use it as | Why |
+| --- | --- | --- |
+| Review decision | The gate, and the top tier | A person made it; it is hash-chained; nothing in the survey has a better one |
+| Quoted against inferred | A tier below review | A code check, cheap, already stored. Weak alone: see section 4 |
+| Superseded later | Not support; cut first under a budget | Already stored; matches invalidation in Zep and Mem0 |
+| Author | A modifier on grounding: quoted from a `user` turn ranks above quoted from the agent's own turn | Stored. Not proof of a person |
+| Repetition of a correction | A count of distinct sessions, capped, used to order candidates for a person | Per-step blame is unreliable; patterns across sessions are not. Easy to game by repetition inside one session |
+| Recency | A tie-break inside a tier | Not stored across sessions yet; "newest wins" is a known failure |
+| Session outcome | A pass filter for traces, once it exists | The strongest simple weight in the optimisers, and the ledger cannot compute it today |
 
 ## 3. Changing model weights (reading 2)
 
 For local open models only. Sizes in mind: 3B to 8B parameters on the 16 GB laptop GPU.
 
-### 3.1 The three options
+### 3.1 The options
 
 | Option | What it could add over a better prompt | What it needs and costs | What the sources report against it |
 | --- | --- | --- | --- |
@@ -116,12 +180,13 @@ The reader of these sources reported one gap that matters: **no source read says
 - **Trained hand-offs tied random controls three times.** On Phi-3.5-mini a trained thought adapter scored 0.815 against 0.840 for random vectors, and a LoRA 0.750 against 0.775 (C13). A self-distilled LoRA scored 0.870 against 0.860, p = 0.77 (C14). On Qwen2.5-3B with sealed split facts, trained and random thoughts each scored 2 of 300 (C17).
 - **A gold-trained LoRA damaged answer style, and a self-distilled one did not.** C13: accuracy 0.855 to 0.730, answers 280 to 102 tokens. C14: 0.870 with 274-token answers, the same as the untrained model.
 - **W1 rules out a loaded adapter in production squads.** In [watchdog-security.md](watchdog-security.md), any change of weights is a new weights hash, and every threshold and reference statistic is void until measured again. The configuration check lists "an adapter or other weights left on from an experiment" as a fault. The C17 handoff note repeats it: a trained team would need a design decision from Ruslan.
-- **Trained mappers do work.** Five pairs pass their rule and beat the sender's text summary by 0.30 to 0.39 F1 (M2b-S, L5). One mapper cost 3.6 to 5.4 GPU hours and 8 to 13 GiB.
+- **Trained mappers do work, on the task they were trained for.** Five pairs pass their rule and beat the sender's text summary by 0.30 to 0.39 F1 on SQuAD passages of at most 256 tokens (M2b-S, L5). One mapper cost 3.6 to 5.4 GPU hours and 8 to 13 GiB.
+- **Reported, not yet on record:** card O1 (open models sharing project memory, in progress on `claude/open-model-bench`) ran after this analysis began. The session that started this card relayed its result on 2026-12-02: on X1 v2 contexts the L5 mapper bridge scored 0.07 against 0.33 for text, one shared KV cache matched text in about half the time, and latent thoughts carried none of the memory. The numbers were not in the eval log of that branch at 686da6d, so check them there before quoting.
 
 **Inferred** from those:
 
 - These cards tested training the *hand-off between agents*, not training a model to follow its instructions. So they do not prove that a harness LoRA fails. They show three things that carry over: a small training set can change behaviour nobody targeted (C13), a gain must be compared with a control that has the same weights (all three), and self-distilled targets are the safer kind (C14). Prompt baking is a self-distilled target by construction, which fits C14.
-- The mappers succeeded with a dense target (one cache to another), thousands of examples and strong controls. "Approved traces of one agent" is the opposite regime: a few dozen examples and a sparse target. Training works on this laptop; this kind of training has no support yet.
+- The mappers succeeded with a dense target (one cache to another), thousands of examples and strong controls. "Approved traces of one agent" is the opposite regime: a few dozen examples and a sparse target. Training works on this laptop; this kind of training has no support yet. If O1's reported result holds, even the mapper did not carry over from short passages to project memory, which is one more case of a trained part failing outside the data it was trained on.
 - An adapter per agent collides with the model lanes. Mapper parts are keyed by exact model build (T1d), so each adapter is a new build with no mapper, and the warm-cache lane shares one model's cache between copies of that same model.
 - A steering vector changes activations without changing the weights hash. W1's configuration check keys on the hash and on a loaded adapter, so a steering hook would pass it unseen. If steering is ever tried, the check must learn to refuse it first.
 - Hermes Agent, which E10 follows, does not touch weights. **Read:** its loop writes skill files and two small memory files; approval of skill writes is off by default (`skills.write_approval`), and its README mentions trajectories for training future models only as a research feature (github.com/NousResearch/hermes-agent).
@@ -139,7 +204,14 @@ The honest case *for* reading 2 is narrow: the local swarm runs small models wit
 
 A loop that turns transcript text into instructions is an injection path. A loop that turns it into training data is a poisoning path. Weights decide what the loop believes, so they are the first thing an attacker, or a confused agent, will push on.
 
-<!-- SURVEY-4 -->
+**Read**, from three attack papers and one study of evidence in context:
+
+- **A few records are enough.** AgentPoison reached about 82% retrieval success and 63% end-to-end success with a poisoning ratio under 0.1% of the store; a single poisoned record was retrieved 62% of the time (arXiv 2407.12784). PoisonedRAG reports about 90% success with five injected texts per question in a store of millions (arXiv 2402.07867).
+- **Write access is not needed.** In MINJA the attacker is an ordinary user who only sends queries; the agent itself writes the harmful record into a shared memory. Average injection success was 98.2% (arXiv 2503.03704).
+- **The usual filters failed.** Perplexity filters and query rephrasing were evaded (AgentPoison, PoisonedRAG). Duplicate filtering by hash changed nothing (PoisonedRAG). A model asked to detect bad records caught 131 of 135 on one agent and 0 of 135 on another (MINJA). MINJA's authors say time decay does not stop their attack, because the attacker can write just before the victim reads.
+- **Models side with the larger pile of evidence.** When evidence in context conflicts, models tend to answer with the side that has more pieces (arXiv 2305.13300, in its section on following the herd). **Inferred:** this is about evidence in a prompt, not stored memory, but it is the mechanism by which repetition would raise a claim's weight in a proposer's eyes.
+
+**Inferred** for the ledger: these attacks win at retrieval, by similarity, before any other weight applies. The ledger's defence is not a better similarity score. It is that a record cannot become an instruction, or support for one, without a person's review event.
 
 ### How each signal can be gamed
 
@@ -251,11 +323,70 @@ No card is proposed for steering vectors or model editing. Section 3 gives the r
 
 **Why the recommendation stands anyway. Inferred.** Meta-Harness's traces come from benchmark runs it started itself. The ledger's come from transcripts that hold pasted text and other agents' words, so the gate is a safety control before it is an optimisation. The design keeps raw access and uses tiers only to gate, order and mark. And V1 comes first precisely so that this argument is settled by a number: if tiers do not beat the unweighted briefing on the held-out set, V2 stops there.
 
-<!-- SOURCES -->
+## Sources
+
+All opened on 2026-12-01. Every arXiv page is `https://arxiv.org/abs/<id>` with full text at `https://arxiv.org/html/<id>`. "Author" means read by the author of this document; "reader" means read by one of three Claude research subagents and spot-checked by the author in the saved copy.
+
+| Source | URL | Opened | Read by |
+| --- | --- | --- | --- |
+| Meta-Harness: End-to-End Optimization of Model Harnesses | https://arxiv.org/abs/2603.28052 | 2026-12-01 | Author |
+| HarnessFlow: MCTS-Guided Harness Optimization for LLM Agents | https://arxiv.org/abs/2611.06254 | 2026-12-01 | Author |
+| MoMHa: Multi-Objective Optimization of LLM Harnesses over Accuracy, Safety, and Tokens | https://arxiv.org/abs/2609.30967 | 2026-12-01 | Author |
+| AutoDesign: Meta-Harness Optimization for Long-Horizon Agentic Design | https://arxiv.org/abs/2608.13560 | 2026-12-01 | Author |
+| DSPy | https://arxiv.org/abs/2310.03714 | 2026-12-01 | Reader |
+| DSPy API pages: BootstrapFewShot, MIPROv2, GEPA | https://dspy.ai/current/api/optimizers/BootstrapFewShot/ (and `MIPROv2/`, `GEPA/overview/`) | 2026-12-01 | Reader |
+| MIPRO | https://arxiv.org/abs/2406.11695 | 2026-12-01 | Reader |
+| GEPA | https://arxiv.org/abs/2507.19457 | 2026-12-01 | Reader |
+| TextGrad | https://arxiv.org/abs/2406.07496 | 2026-12-01 | Reader |
+| OPRO (Large Language Models as Optimizers) | https://arxiv.org/abs/2309.03409 | 2026-12-01 | Reader |
+| Trace, OptoPrime | https://arxiv.org/abs/2406.16218 | 2026-12-01 | Reader |
+| ExpeL | https://arxiv.org/abs/2308.10144 | 2026-12-01 | Reader |
+| Reflexion | https://arxiv.org/abs/2303.11366 | 2026-12-01 | Reader |
+| ACE (Agentic Context Engineering) | https://arxiv.org/abs/2510.04618 | 2026-12-01 | Reader |
+| Dynamic Cheatsheet | https://arxiv.org/abs/2504.07952 | 2026-12-01 | Reader |
+| Which Agent Causes Task Failures and When? | https://arxiv.org/abs/2505.00212 | 2026-12-01 | Reader |
+| Generative Agents | https://arxiv.org/abs/2304.03442 | 2026-12-01 | Reader |
+| Mem0 | https://arxiv.org/abs/2504.19413 | 2026-12-01 | Reader |
+| Mem0 docs: memory decay, expiration, advanced retrieval | https://docs.mem0.ai | 2026-12-01 | Reader |
+| Zep: A Temporal Knowledge Graph Architecture for Agent Memory | https://arxiv.org/abs/2501.13956 | 2026-12-01 | Reader |
+| Graphiti README | https://github.com/getzep/graphiti | 2026-12-01 | Reader |
+| MemGPT | https://arxiv.org/abs/2310.08560 | 2026-12-01 | Reader |
+| Letta docs: memory | https://docs.letta.com | 2026-12-01 | Reader |
+| MemoryBank | https://arxiv.org/abs/2305.10250 | 2026-12-01 | Reader |
+| A-MEM | https://arxiv.org/abs/2502.12110 | 2026-12-01 | Reader |
+| Learning to Reweight Examples for Robust Deep Learning | https://arxiv.org/abs/1803.09050 | 2026-12-01 | Reader |
+| Data Shapley | https://arxiv.org/abs/1904.02868 | 2026-12-01 | Reader |
+| Understanding Black-box Predictions via Influence Functions | https://arxiv.org/abs/1703.04730 | 2026-12-01 | Reader |
+| In-context Example Selection with Influences | https://arxiv.org/abs/2302.11042 | 2026-12-01 | Reader |
+| AgentPoison | https://arxiv.org/abs/2407.12784 | 2026-12-01 | Reader |
+| MINJA (Memory Injection Attacks on LLM Agents via Query-Only Interaction) | https://arxiv.org/abs/2503.03704 | 2026-12-01 | Reader |
+| PoisonedRAG | https://arxiv.org/abs/2402.07867 | 2026-12-01 | Reader |
+| Adaptive Chameleon or Stubborn Sloth (knowledge conflicts) | https://arxiv.org/abs/2305.13300 | 2026-12-01 | Reader |
+| LoRA | https://arxiv.org/abs/2106.09685 | 2026-12-01 | Reader |
+| QLoRA | https://arxiv.org/abs/2305.14314 | 2026-12-01 | Reader |
+| Activation Addition (ActAdd) | https://arxiv.org/abs/2308.10248 | 2026-12-01 | Reader |
+| Contrastive Activation Addition | https://arxiv.org/abs/2312.06681 | 2026-12-01 | Reader |
+| Representation Engineering | https://arxiv.org/abs/2310.01405 | 2026-12-01 | Reader |
+| Analysing the Generalisation and Reliability of Steering Vectors | https://arxiv.org/abs/2407.12404 | 2026-12-01 | Reader |
+| ReFT | https://arxiv.org/abs/2404.03592 | 2026-12-01 | Reader |
+| ROME | https://arxiv.org/abs/2202.05262 | 2026-12-01 | Reader |
+| MEMIT | https://arxiv.org/abs/2210.07229 | 2026-12-01 | Reader |
+| Model Editing at Scale leads to Gradual and Catastrophic Forgetting | https://arxiv.org/abs/2401.07453 | 2026-12-01 | Reader |
+| Model Editing Harms General Abilities of Large Language Models | https://arxiv.org/abs/2401.04700 | 2026-12-01 | Reader |
+| T-Few (Few-Shot Parameter-Efficient Fine-Tuning is Better and Cheaper than In-Context Learning) | https://arxiv.org/abs/2205.05638 | 2026-12-01 | Reader |
+| Prompt Baking | https://arxiv.org/abs/2409.13697 | 2026-12-01 | Reader |
+| LoRATK: LoRA Once, Backdoor Everywhere in the Share-and-Play Ecosystem | https://arxiv.org/abs/2403.00108 | 2026-12-01 | Reader (abstract and parts) |
+| Sleeper Agents | https://arxiv.org/abs/2401.05566 | 2026-12-01 | Reader (abstract and parts) |
+| Fine-tuning Aligned Language Models Compromises Safety | https://arxiv.org/abs/2310.03693 | 2026-12-01 | Reader |
+| Hermes Agent: README and the skills, memory and curator docs | https://github.com/NousResearch/hermes-agent | 2026-12-01 | Reader |
+
+What the readers could not do: they found no primary source on feedback gaming or sycophancy in stored memory; they did not read the DSPy optimiser overview page (it returned a stub); QLoRA's per-model training memory is only in a figure; and no source read says how much trace data a per-agent adapter needs.
+
+Repository sources: [the eval log](evals.md) and [handoff notes](handoff.md) for C13, C14, C17, L5, M2b-S, W1, G7, G10 and P3; [watchdog-security.md](watchdog-security.md); [experience-analysis.md](experience-analysis.md) (E0); `docs/x1-sync-memory-analysis.md` on `origin/claude/happy-merkle-620185` (X1, draft PR #155); the code at eec0653.
 
 ## Limits of this analysis
 
-- Nothing was measured for this document. Every number is from an outside source or from an earlier card.
+- Nothing was measured for this document. Every number is from an outside source or from an earlier card. O1's numbers were relayed by another session and are not yet in the eval log.
 - Outside sources were opened on 2026-12-01. The four harness papers were read by the author; the others were read by three research subagents and spot-checked by the author in the saved copies. A reviewer can check what a page says, not the day it was opened.
 - arXiv serves the latest version of a paper, so a number may differ from an earlier version.
 - The three follow-up papers to Meta-Harness are recent preprints. Their results are their authors' claims.
