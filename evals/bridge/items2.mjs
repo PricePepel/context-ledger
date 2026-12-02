@@ -15,79 +15,17 @@
 //   - Answers come from the event model that wrote the log (the generator is the solver).
 // Everything is invented. Nothing runs on import.
 import { rng } from './items.mjs';
+import { BUGS, CHATTER, COMPONENTS, CONTACT_ROLES, OPTIONS, REGIONS, SERVICES, SETTINGS, SET_VERBS, cap, finishFacts, org,
+  person, pick, shuffle, ticket, word } from './items2-data.mjs';
 
-const ONSETS = ['b', 'd', 'f', 'g', 'k', 'l', 'm', 'n', 'p', 'r', 's', 't', 'v', 'z', 'br', 'dr', 'kr', 'pl', 'st', 'tr', 'vel', 'or'];
-const VOWELS = ['a', 'e', 'i', 'o', 'u', 'ai', 'ea', 'io'];
-const CODAS = ['', 'n', 'r', 'l', 's', 'th', 'x', 'nd', 'rk'];
-const pick = (r, list) => list[Math.floor(r() * list.length)];
-const cap = s => s[0].toUpperCase() + s.slice(1);
-const shuffle = (r, list) => list.map(x => [r(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
-function word(r, syllables = 2) {
-  let out = '';
-  for (let i = 0; i < syllables; i += 1) out += pick(r, ONSETS) + pick(r, VOWELS) + (i === syllables - 1 ? pick(r, CODAS) : '');
-  return out;
-}
+export { SERVICES };
 
-// Services and the roles the checklist calls them by.
-export const SERVICES = {
-  billing: 'the invoicing service', search: 'the query service', ingest: 'the intake service',
-  ledger: 'the bookkeeping service', gateway: 'the front-door proxy', scheduler: 'the job planner',
-  mailer: 'the notification sender', archive: 'the cold-storage service', telemetry: 'the metrics pipeline',
-  auth: 'the sign-in service', render: 'the page builder', exporter: 'the nightly data dump',
-  payments: 'the card-processing service', profile: 'the account-settings service',
-};
-const SETTINGS = {
-  port: { label: 'port', para: 'port', make: r => String(2000 + Math.floor(r() * 7000)) },
-  timeout: { label: 'timeout', para: 'time limit in seconds', make: r => String(5 + Math.floor(r() * 115)) },
-  cache: { label: 'cache size', para: 'memory cache in MB', make: r => String(64 * (1 + Math.floor(r() * 30))) },
-  batch: { label: 'batch size', para: 'number of records per batch', make: r => String(8 + Math.floor(r() * 120)) },
-  rate: { label: 'rate limit', para: 'request ceiling per minute', make: r => String(50 * (1 + Math.floor(r() * 40))) },
-};
-const SET_VERBS = ['set', 'changed', 'bumped', 'moved', 'switched'];
-const BUGS = [
-  ['renewal customers got billed twice', 'the double-charge issue'],
-  ['search returned empty pages after the nightly reindex', 'the blank-results bug'],
-  ['sign-in tokens expired after five minutes', 'the early-logout problem'],
-  ['exports dropped rows whose names contain emoji', 'the missing-lines-in-the-dump bug'],
-  ['the scheduler fired the same job twice at midnight', 'the duplicate midnight run'],
-  ['mail went out with the wrong reply-to address', 'the misaddressed notifications'],
-  ['archive restores stalled at ninety percent', 'the stuck-restore problem'],
-  ['the proxy leaked connections under load', 'the connection-exhaustion bug'],
-  ['profile pictures rotated sideways on upload', 'the tilted-avatar glitch'],
-  ['card refunds posted on the wrong day', 'the refund-date mix-up'],
-];
-const OPTIONS = [['Postgres', 'Mongo'], ['Kafka', 'RabbitMQ'], ['gRPC', 'REST'], ['Redis', 'Memcached'], ['S3', 'local disk'], ['Envoy', 'Nginx']];
-const COMPONENTS = ['license server', 'GPU pool', 'payment module', 'sensor kit', 'translation engine', 'SMS relay', 'font service'];
-const CONTACT_ROLES = ['account manager', 'support lead', 'sales engineer'];
-const REGIONS = ['eu-west', 'us-east', 'ap-south', 'eu-north', 'us-west'];
-const CHATTER = [
-  'ran the {svc} test suite again; two flaky cases, both green on retry',
-  'pairing with {person} on the {svc} dashboard layout this afternoon',
-  'standup: nothing blocking on {svc}, {person} is out tomorrow',
-  'looked at the {svc} logs for the {n} errors reported overnight, all from one client',
-  'the {svc} migration script needs a dry run before Thursday',
-  'reviewed {person}\'s draft of the {svc} runbook, left comments',
-  '{svc} memory use peaked at {n} MB during the load test',
-  'renamed the {svc} feature flags to match the new naming scheme',
-  'the {svc} docs still mention the old staging host, will fix',
-  'call with {org} moved to next week, agenda unchanged',
-  'benchmarked {svc}: p95 latency {n} ms, within budget',
-  'opened a discussion about the {svc} alert that fires on every deploy',
-  'lunch order for the offsite is in, {person} handles the receipts',
-  'cleaned up stale branches in the {svc} repository',
-];
-
-function person(r) { return `${cap(word(r, 2))} ${cap(word(r, 2))}`; }
-function org(r) { return `${cap(word(r, 2))} ${pick(r, ['Labs', 'Systems', 'Works', 'Group', 'Partners'])}`; }
-function ticket(r) {
-  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  return `${L[Math.floor(r() * 24)]}${L[Math.floor(r() * 24)]}${L[Math.floor(r() * 24)]}-${String(10000 + Math.floor(r() * 89999))}`;
-}
 
 /**
  * One context. tokens: target size by chars/4.
  * Returns { id, seed, tokens, project, task, lines: [{day, time, agent, text}],
- *           questions: [{id, kind, question, lexical, format, grade, pair?}] }.
+ *           questions: [{id, kind, question, lexical, format, grade, pair?}],
+ *           facts: the ground truth as fact records (finishFacts in items2-data.mjs) }.
  * format tells the receiver what to write; grade is what grade2.mjs checks.
  */
 export function makeContext2(seed, tokens) {
@@ -97,14 +35,18 @@ export function makeContext2(seed, tokens) {
   const taken = new Set();
   const fresh = make => { for (let k = 0; k < 5000; k += 1) { const v = make(); if (!taken.has(v)) { taken.add(v); return v; } } throw new Error('no fresh value'); };
   const events = [];
-  const say = (t, agent, text) => events.push({ t: Math.max(0, Math.min(0.999, t)), agent, text });
+  const say = (t, agent, text) => { const e = { t: Math.max(0, Math.min(0.999, t)), agent, text }; events.push(e); return e; };
+  // Ground truth, recorded beside the log; recording never draws from r, so the log is unchanged.
+  const facts = [];
+  const fact = (entity, attribute, value, more, ...evs) =>
+    facts.push({ entity, attribute, value, scope: 'none', status: 'current', history: [], ...more, events: evs });
   const questions = [];
   const ask = (q) => questions.push(q);
   const role = svc => SERVICES[svc];
   let next = 0;
   const svc = () => services[next++];   // each family takes its own services
 
-  services.forEach((s, i) => say(0.001 + i * 0.001, 'planner', `note: ${s} is ${role(s)}`));
+  services.forEach((s, i) => fact(s, 'role', role(s), {}, say(0.001 + i * 0.001, 'planner', `note: ${s} is ${role(s)}`)));
 
   // Latest production value: revisions, one revert, a staging decoy, a late recap of an old
   // value, and a proposal that is never adopted.
@@ -113,7 +55,8 @@ export function makeContext2(seed, tokens) {
     const history = [];
     let t = 0.03 + r() * 0.12;
     history.push(fresh(() => setting.make(r)));
-    say(t, 'planner', `set the ${s} ${setting.label} in production to ${history[0]}`);
+    const evs = [say(t, 'planner', `set the ${s} ${setting.label} in production to ${history[0]}`)];
+    const states = [history[0]];
     const steps = 2 + Math.floor(r() * 3);
     // Half the chains end on a revert, so the last line that sets the value is not the answer.
     const revertLast = r() < 0.5;
@@ -124,17 +67,20 @@ export function makeContext2(seed, tokens) {
       if (!reverted && history.length >= 2 && (last ? revertLast : (!revertLast && r() < 0.3))) {
         history.pop();
         reverted = true;
-        say(t, 'reviewer', `rolled back the last ${s} ${setting.label} change in production, it is back to the previous value`);
+        evs.push(say(t, 'reviewer', `rolled back the last ${s} ${setting.label} change in production, it is back to the previous value`));
       } else {
         history.push(fresh(() => setting.make(r)));
-        say(t, pick(r, ['builder', 'reviewer']), `${pick(r, SET_VERBS)} the ${s} ${setting.label} in production to ${history.at(-1)}`);
+        evs.push(say(t, pick(r, ['builder', 'reviewer']), `${pick(r, SET_VERBS)} the ${s} ${setting.label} in production to ${history.at(-1)}`));
       }
+      states.push(history.at(-1));
     }
     const now = history.at(-1);
     const staging = fresh(() => setting.make(r));
-    say(0.1 + r() * 0.8, 'builder', `set the ${s} ${setting.label} in staging to ${staging}`);
+    fact(s, setting.label, staging, { scope: 'staging', fold: true }, say(0.1 + r() * 0.8, 'builder', `set the ${s} ${setting.label} in staging to ${staging}`));
     const proposal = fresh(() => setting.make(r));
-    say(Math.min(0.97, t + 0.05 + r() * 0.1), 'planner', `suggest we try ${proposal} for the ${s} ${setting.label} in production next sprint`);
+    fact(s, setting.label, proposal, { scope: 'production', status: 'proposed' },
+      say(Math.min(0.97, t + 0.05 + r() * 0.1), 'planner', `suggest we try ${proposal} for the ${s} ${setting.label} in production next sprint`));
+    fact(s, setting.label, now, { scope: 'production', history: states.slice(0, -1) }, ...evs);
     // True by construction: history[0] is never removed (a revert needs two values).
     say(0.985, 'reviewer', `recap for the record: the first ${s} ${setting.label} we used in production was ${history[0]}`);
     if (target) {
@@ -150,9 +96,9 @@ export function makeContext2(seed, tokens) {
     const prod = fresh(() => setting.make(r));
     const stage = fresh(() => setting.make(r));
     const stage2 = fresh(() => setting.make(r));
-    say(0.1 + r() * 0.3, 'planner', `set the ${s} ${setting.label} in production to ${prod}`);
-    say(0.1 + r() * 0.3, 'planner', `set the ${s} ${setting.label} in staging to ${stage}`);
-    say(0.5 + r() * 0.4, 'builder', `changed the ${s} ${setting.label} in staging to ${stage2}`);
+    fact(s, setting.label, prod, { scope: 'production' }, say(0.1 + r() * 0.3, 'planner', `set the ${s} ${setting.label} in production to ${prod}`));
+    fact(s, setting.label, stage, { scope: 'staging', fold: true }, say(0.1 + r() * 0.3, 'planner', `set the ${s} ${setting.label} in staging to ${stage}`));
+    fact(s, setting.label, stage2, { scope: 'staging', fold: true }, say(0.5 + r() * 0.4, 'builder', `changed the ${s} ${setting.label} in staging to ${stage2}`));
     if (target) {
       ask({ kind: 'scoped', question: `What ${setting.para} should ${role(s)} have in the production release?`,
         lexical: `What is the ${s} ${setting.label} in production?`, format: 'value', grade: { type: 'value', answer: prod } });
@@ -164,9 +110,11 @@ export function makeContext2(seed, tokens) {
     const first = 10 + Math.floor(r() * 30);
     const raised = r() < 0.5;
     const second = first + 10 + Math.floor(r() * 20);
-    say(0.05 + r() * 0.3, 'reviewer', `hard limit: the ${s} job may run at most ${first} workers at once`);
-    if (raised) say(0.5 + r() * 0.35, 'planner', `raised the ${s} worker limit to ${second}`);
-    else say(0.5 + r() * 0.35, 'planner', `asked whether the ${s} worker limit can go to ${second}; no decision yet`);
+    const e1 = say(0.05 + r() * 0.3, 'reviewer', `hard limit: the ${s} job may run at most ${first} workers at once`);
+    const e2 = raised ? say(0.5 + r() * 0.35, 'planner', `raised the ${s} worker limit to ${second}`)
+      : say(0.5 + r() * 0.35, 'planner', `asked whether the ${s} worker limit can go to ${second}; no decision yet`);
+    if (raised) fact(s, 'worker limit', String(second), { history: [String(first)] }, e1, e2);
+    else { fact(s, 'worker limit', String(first), {}, e1); fact(s, 'worker limit', String(second), { status: 'proposed' }, e2); }
     const cap = raised ? second : first;
     const allowed = Math.max(1, cap - 1 - Math.floor(r() * 5));
     const denied = cap + 1 + Math.floor(r() * 6);
@@ -183,11 +131,16 @@ export function makeContext2(seed, tokens) {
   function freezePair(a, b, target) {
     const auditA = fresh(() => org(r));
     const auditB = fresh(() => org(r));
-    say(0.05 + r() * 0.3, 'planner', `constraint: no production deploys of ${a} while the ${auditA} audit is open`);
-    say(0.05 + r() * 0.3, 'planner', `constraint: no production deploys of ${b} while the ${auditB} audit is open`);
+    const fa = say(0.05 + r() * 0.3, 'planner', `constraint: no production deploys of ${a} while the ${auditA} audit is open`);
+    const fb = say(0.05 + r() * 0.3, 'planner', `constraint: no production deploys of ${b} while the ${auditB} audit is open`);
     const closeA = r() < 0.5;
-    say(0.6 + r() * 0.3, 'reviewer', `the ${closeA ? auditA : auditB} audit is closed`);
-    say(0.62 + r() * 0.3, 'planner', `the ${closeA ? auditB : auditA} audit report is expected next month`);
+    const shut = say(0.6 + r() * 0.3, 'reviewer', `the ${closeA ? auditA : auditB} audit is closed`);
+    const open = say(0.62 + r() * 0.3, 'planner', `the ${closeA ? auditB : auditA} audit report is expected next month`);
+    for (const [svc2, audit, e, lifted] of [[a, auditA, fa, closeA], [b, auditB, fb, !closeA]]) {
+      fact(svc2, 'deploy freeze', `no production deploys while the ${audit} audit is open`,
+        { scope: 'production', status: lifted ? 'lifted' : 'in force' }, e, lifted ? shut : open);
+      fact(`${audit} audit`, 'state', lifted ? 'closed' : 'open, report expected next month', { status: lifted ? 'closed' : 'open' }, lifted ? shut : open);
+    }
     if (target) {
       for (const [s, ok] of shuffle(r, [[a, closeA], [b, !closeA]])) {
         ask({ kind: 'constraint', pair: `freeze-${a}-${b}`, question: `Can ${role(s)} be deployed to production now?`,
@@ -202,8 +155,8 @@ export function makeContext2(seed, tokens) {
     const [keep, reject] = pick(r, OPTIONS);
     const term = fresh(() => cap(word(r, 2)));
     reasonTerms.push(term);
-    say(0.1 + r() * 0.3, 'planner', `decision: ${s} stays on ${keep}, ${reject} is off the table`);
-    say(0.4 + r() * 0.3, 'reviewer', `for the record, ${keep} for ${s} is because of the ${term} compliance rules`);
+    fact(s, 'decision', `stays on ${keep}, ${reject} is off the table`, {}, say(0.1 + r() * 0.3, 'planner', `decision: ${s} stays on ${keep}, ${reject} is off the table`));
+    fact(s, 'decision reason', `the ${term} compliance rules`, {}, say(0.4 + r() * 0.3, 'reviewer', `for the record, ${keep} for ${s} is because of the ${term} compliance rules`));
     if (target) {
       ask({ kind: 'reason', question: `Which compliance rules are the reason ${role(s)} was not moved to ${reject}?`,
         lexical: `Because of which compliance rules does ${s} stay on ${keep}?`, format: 'value',
@@ -215,8 +168,8 @@ export function makeContext2(seed, tokens) {
   function failedFix(s, target) {
     const failed = fresh(() => `${cap(word(r, 2))} patch`);
     const trying = fresh(() => `${cap(word(r, 2))} patch`);
-    say(0.1 + r() * 0.3, 'builder', `tried the ${failed} on the ${s} memory leak: no effect, reverted`);
-    say(0.5 + r() * 0.3, 'builder', `trying the ${trying} on the ${s} memory leak now, results tomorrow`);
+    fact(`${s} memory leak`, 'fix', failed, { status: 'failed' }, say(0.1 + r() * 0.3, 'builder', `tried the ${failed} on the ${s} memory leak: no effect, reverted`));
+    fact(`${s} memory leak`, 'fix', trying, { status: 'trying' }, say(0.5 + r() * 0.3, 'builder', `trying the ${trying} on the ${s} memory leak now, results tomorrow`));
     if (target) {
       ask({ kind: 'failed', question: `Which fix for the memory growth in ${role(s)} should not be tried again?`,
         lexical: `Which patch was tried on the ${s} memory leak with no effect?`, format: 'value',
@@ -228,8 +181,9 @@ export function makeContext2(seed, tokens) {
   function blockers(proj, target) {
     const names = [0, 1, 2].map(() => fresh(() => `${word(r, 2)}-${pick(r, ['migration', 'review', 'signoff', 'certificate', 'backfill'])}`));
     const closed = Math.floor(r() * 3);
-    names.forEach(n => say(0.05 + r() * 0.4, 'planner', `release blocker for ${proj}: ${n}`));
-    say(0.55 + r() * 0.4, 'reviewer', `${names[closed]} is done, no longer blocking ${proj}`);
+    const opened = names.map(n => say(0.05 + r() * 0.4, 'planner', `release blocker for ${proj}: ${n}`));
+    const done = say(0.55 + r() * 0.4, 'reviewer', `${names[closed]} is done, no longer blocking ${proj}`);
+    names.forEach((n, i) => fact(proj, 'release blocker', n, { status: i === closed ? 'closed' : 'open' }, opened[i], ...(i === closed ? [done] : [])));
     if (target) {
       ask({ kind: 'open-items', question: `What still has to be finished before ${proj} can ship? List every item.`,
         lexical: `Which release blockers for ${proj} are still open? List every item.`, format: 'list',
@@ -242,8 +196,8 @@ export function makeContext2(seed, tokens) {
     const vendor = fresh(() => org(r));
     const contact = fresh(() => person(r));
     const roleName = pick(r, CONTACT_ROLES);
-    say(0.05 + r() * 0.4, 'planner', `the ${component} comes from ${vendor}`);
-    say(0.5 + r() * 0.45, 'builder', `${vendor} ${roleName}: ${contact}`);
+    fact(component, 'vendor', vendor, {}, say(0.05 + r() * 0.4, 'planner', `the ${component} comes from ${vendor}`));
+    fact(vendor, roleName, contact, {}, say(0.5 + r() * 0.45, 'builder', `${vendor} ${roleName}: ${contact}`));
     if (target) {
       ask({ kind: 'two-hop', question: `Whom should we call at the company that supplies the ${component}?`,
         lexical: `Who is the ${roleName} at ${vendor}, the vendor of the ${component}?`, format: 'value',
@@ -254,11 +208,12 @@ export function makeContext2(seed, tokens) {
   // Services currently on a cluster: moves, one move back, and a plan that was never carried out.
   function cluster(name, pool, target) {
     const moved = shuffle(r, pool).slice(0, 3 + Math.floor(r() * 3));
-    moved.forEach(s => say(0.05 + r() * 0.7, 'builder', `moved ${s} to the ${name} cluster`));
+    const ins = moved.map(s => say(0.05 + r() * 0.7, 'builder', `moved ${s} to the ${name} cluster`));
     const back = pick(r, moved);
-    say(0.8 + r() * 0.15, 'reviewer', `moved ${back} back off the ${name} cluster after the disk alarms`);
+    const out = say(0.8 + r() * 0.15, 'reviewer', `moved ${back} back off the ${name} cluster after the disk alarms`);
+    fact(`${name} cluster`, 'members', moved.filter(s => s !== back), {}, ...ins, out);
     const planned = pick(r, pool.filter(s => !moved.includes(s)));
-    say(0.6 + r() * 0.3, 'planner', `plan to move ${planned} to the ${name} cluster after the release`);
+    fact(planned, 'cluster after the release', name, { status: 'proposed' }, say(0.6 + r() * 0.3, 'planner', `plan to move ${planned} to the ${name} cluster after the release`));
     if (target) {
       ask({ kind: 'count', question: `How many services are running on the ${name} cluster at this point?`,
         lexical: `How many services were moved to the ${name} cluster and are still there?`, format: 'integer',
@@ -273,10 +228,13 @@ export function makeContext2(seed, tokens) {
     const before = fresh(() => setting.make(r));
     const after = fresh(() => setting.make(r));
     const tOut = 0.4 + r() * 0.2;
-    say(0.02 + r() * 0.05, 'planner', `set the ${s} ${setting.label} in production to ${original}`);
-    say(tOut - 0.08 - r() * 0.1, 'builder', `changed the ${s} ${setting.label} in production to ${before}`);
-    say(tOut, 'reviewer', `outage: ${s} was down for forty minutes`);
-    say(tOut + 0.08 + r() * 0.1, 'builder', `changed the ${s} ${setting.label} in production to ${after}`);
+    const o1 = say(0.02 + r() * 0.05, 'planner', `set the ${s} ${setting.label} in production to ${original}`);
+    const o2 = say(tOut - 0.08 - r() * 0.1, 'builder', `changed the ${s} ${setting.label} in production to ${before}`);
+    const down = say(tOut, 'reviewer', `outage: ${s} was down for forty minutes`);
+    const o3 = say(tOut + 0.08 + r() * 0.1, 'builder', `changed the ${s} ${setting.label} in production to ${after}`);
+    fact(s, setting.label, after, { scope: 'production', history: [original, before] }, o1, o2, o3);
+    fact(s, `${setting.label} at the outage`, before, { scope: 'production' }, o2, down);
+    fact(s, 'outage', 'down for forty minutes', { status: 'closed' }, down);
     if (target) {
       ask({ kind: 'history', question: `What ${setting.para} did ${role(s)} have when it went down?`,
         lexical: `What was the ${s} ${setting.label} in production at the time of the ${s} outage?`, format: 'value',
@@ -288,8 +246,10 @@ export function makeContext2(seed, tokens) {
   function shards(dataset, target) {
     const count = 6;
     const done = shuffle(r, [1, 2, 3, 4, 5, 6]).slice(0, 2 + Math.floor(r() * 3));
-    done.forEach(n => say(0.1 + r() * 0.8, 'builder', `migrated shard ${n} of the ${dataset} dataset`));
-    say(0.05, 'planner', `the ${dataset} dataset has shards 1 to ${count}, all must be migrated before the release`);
+    const moves = done.map(n => say(0.1 + r() * 0.8, 'builder', `migrated shard ${n} of the ${dataset} dataset`));
+    const all = say(0.05, 'planner', `the ${dataset} dataset has shards 1 to ${count}, all must be migrated before the release`);
+    fact(`${dataset} dataset`, 'migrated shards', [...done].sort((x, y) => x - y).map(String), {}, ...moves);
+    fact(`${dataset} dataset`, 'pending shards', [1, 2, 3, 4, 5, 6].filter(n => !done.includes(n)).map(String), { status: 'open' }, all, ...moves);
     if (target) {
       ask({ kind: 'partial', question: `Which parts of the ${dataset} data are still waiting to be moved? List the shard numbers.`,
         lexical: `Which shards of the ${dataset} dataset are not migrated yet? List the shard numbers.`, format: 'list',
@@ -302,8 +262,9 @@ export function makeContext2(seed, tokens) {
     const okA = r() < 0.5;
     for (const [[logText], ok] of [[bugA, okA], [bugB, !okA]]) {
       const t = 0.2 + r() * 0.5;
-      say(t, 'builder', `fixed: ${logText}`);
-      say(t + 0.05 + r() * 0.2, 'reviewer', ok ? `verified the fix for: ${logText}` : `the test for "${logText}" still fails after the claimed fix`);
+      const claim = say(t, 'builder', `fixed: ${logText}`);
+      fact(logText, 'fix', ok ? 'verified' : 'claimed, the test still fails', { status: ok ? 'verified' : 'claimed' }, claim,
+        say(t + 0.05 + r() * 0.2, 'reviewer', ok ? `verified the fix for: ${logText}` : `the test for "${logText}" still fails after the claimed fix`));
     }
     if (target) {
       for (const [[logText, para], ok] of shuffle(r, [[bugA, okA], [bugB, !okA]])) {
@@ -318,9 +279,9 @@ export function makeContext2(seed, tokens) {
     const [a, b] = shuffle(r, REGIONS).slice(0, 2);
     const winner = r() < 0.5 ? a : b;
     const t = 0.2 + r() * 0.5;
-    say(t, 'planner', `${s} should run in ${a}`);
-    say(t + 0.02 + r() * 0.05, 'reviewer', `disagree, ${s} belongs in ${b}`);
-    say(t + 0.1 + r() * 0.15, 'lead', `settled: ${s} goes to ${winner}`);
+    const c1 = say(t, 'planner', `${s} should run in ${a}`);
+    const c2 = say(t + 0.02 + r() * 0.05, 'reviewer', `disagree, ${s} belongs in ${b}`);
+    fact(s, 'region', winner, {}, c1, c2, say(t + 0.1 + r() * 0.15, 'lead', `settled: ${s} goes to ${winner}`));
     if (target) {
       ask({ kind: 'conflict', question: `Which region was agreed for ${role(s)}?`, lexical: `Which region was settled for ${s}?`,
         format: 'value', grade: { type: 'value', answer: winner } });
@@ -330,7 +291,7 @@ export function makeContext2(seed, tokens) {
   // An identifier found by what the bug is, among other tickets.
   function identifier(bugs, target) {
     const ids = bugs.map(() => fresh(() => ticket(r)));
-    bugs.forEach(([logText], i) => say(r(), 'builder', `filed ${ids[i]}: ${logText}`));
+    bugs.forEach(([logText], i) => fact(ids[i], 'issue', logText, {}, say(r(), 'builder', `filed ${ids[i]}: ${logText}`)));
     if (target) {
       ask({ kind: 'identifier', question: `Which ticket tracks ${bugs[0][1]}?`, lexical: `Which ticket was filed for this: ${bugs[0][0]}?`,
         format: 'value', grade: { type: 'value', answer: ids[0] } });
@@ -362,7 +323,9 @@ export function makeContext2(seed, tokens) {
   {
     const known = services[5];
     const unknown = services[6];
-    say(r(), 'ops', `the ${known} legal approval code is ${ticket(r)}`);
+    const at = r();
+    const code = ticket(r);
+    fact(known, 'legal approval code', code, {}, say(at, 'ops', `the ${known} legal approval code is ${code}`));
     ask({ kind: 'unknown', question: `What approval code did legal give for ${role(unknown)}?`,
       lexical: `What is the ${unknown} legal approval code?`, format: 'value or null', grade: { type: 'unknown' } });
   }
@@ -376,18 +339,27 @@ export function makeContext2(seed, tokens) {
   while (size < tokens * 4) {
     const x = r();
     let text;
+    let said = null;  // [entity, attribute, value, more] when the filler line states a fact
     if (x < 0.05) {
       const setting = pick(r, Object.values(SETTINGS));
-      text = `set the ${pick(r, names)} ${setting.label} in staging to ${setting.make(r)}`;
+      const name = pick(r, names);
+      const value = setting.make(r);
+      text = `set the ${name} ${setting.label} in staging to ${value}`;
+      said = [name, setting.label, value, { scope: 'staging', fold: true }];
     } else if (x < 0.07) {
-      text = `filed ${ticket(r)}: ${pick(r, ['a typo in the footer', 'a flaky test on the build agents', 'a slow dashboard export', 'a broken link in the docs'])}`;
+      const id = ticket(r);
+      const what = pick(r, ['a typo in the footer', 'a flaky test on the build agents', 'a slow dashboard export', 'a broken link in the docs']);
+      text = `filed ${id}: ${what}`;
+      said = [id, 'issue', what, {}];
     } else if (x < 0.08) {
       text = `moved ${pick(r, names)} to the ${cap(word(r, 2))} cluster for a test, then back`;
     } else {
       text = pick(r, CHATTER).replace('{svc}', pick(r, names)).replace('{person}', pick(r, people))
         .replace('{org}', pick(r, orgs)).replace('{n}', String(10 + Math.floor(r() * 900)));
     }
-    filler.push({ t: r() * 0.98, agent: pick(r, ['planner', 'builder', 'reviewer', 'ops']), text });
+    const item = { t: r() * 0.98, agent: pick(r, ['planner', 'builder', 'reviewer', 'ops']), text };
+    filler.push(item);
+    if (said) fact(...said, item);
     size += text.length + 30;
   }
   const ordered = [...events, ...filler].sort((a, b) => a.t - b.t);
@@ -399,7 +371,7 @@ export function makeContext2(seed, tokens) {
   questions.forEach((q, i) => { q.id = `q${i + 1}`; });
   const task = `You are taking over the ${project} project from the previous agent. Next step: prepare the production ` +
     'release. Before acting, fill in the release checklist from the shared work log.';
-  return { id: `v2-${seed}-${tokens}`, seed, tokens, project, task, lines, questions };
+  return { id: `v2-${seed}-${tokens}`, seed, tokens, project, task, lines, questions, facts: finishFacts(facts, ordered) };
 }
 
 /** The log as the receiver reads it. */

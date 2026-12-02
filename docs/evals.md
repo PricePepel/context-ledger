@@ -7640,6 +7640,24 @@ Fable wrote each memory from the whole log, and Astra answered the checklist. Te
 
 **Regrading again.** The 148 saved v2 rows still give the same scores.
 
+### X1 v2: the generator's ground-truth facts (2026-12-01)
+
+Requested by the X1 deep analysis (PR #155). Reading values out of the log with patterns misses rollbacks, so real value scoring needs the generator's own facts.
+
+**What changed.**
+- `makeContext2` now also returns `facts`: the ground truth as records in the writers' shape (`entity`, `attribute`, `value`, `scope`, `status`, `history`, `source` line ids).
+  - It covers every fact family and its decoys, plus the filler lines that state facts (staging values and tickets).
+  - Staging values that filler lines set again are merged in log order.
+  - A latest value's `history` lists every value in force before it, so a rollback shows as the value undone followed by the restored one.
+- The word lists, tables and `finishFacts` moved to `evals/bridge/items2-data.mjs`, bringing `items2.mjs` from 417 to 389 lines.
+
+**No context changed.** Recording facts draws nothing from the random stream. A fingerprint of 140 contexts (log text and questions for the 10 development seeds and 60 test seeds, at 12k and 48k tokens) is the same before and after, so saved rows and memories still match their contexts.
+
+**Tests** (`tests/evals/bridge-facts.test.mjs`):
+- every fact cites real lines, and its numbers and identifiers appear in them;
+- each checklist answer is the matching fact, with one current production value per setting;
+- a rolled-back latest value keeps the undone value out of the current one (checked over 30 seeds).
+
 ### X1 exploratory: an open model keeping the memory (2026-11-30, not under the pass rule)
 
 **Question:** can a small open model hold the shared memory, in its KV cache or behind an L5 mapper, and answer for a closed model?
