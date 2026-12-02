@@ -8993,3 +8993,32 @@ Clarifications:
 
 - Q: Does A0 answer whether to pivot to a Hermes-like agent system? → A: No. Card E0 holds that question; A0 says what each answer means for the protocol choice (recommended answer taken, the owner being away).
 - Q: May outside pages be quoted at length? → A: No. One short sentence is quoted and the rest is paraphrased with its source (recommended answer taken).
+
+## A6 — Rooms follow the graph (defined 2026-12-01, before the code)
+
+A room's ID is a hash of its two graph snapshots (`src/rooms.mjs`). When a party publishes again, the room for the newer snapshots is a new room, and the people's choices stay in the old one; G11 only points at the newer graph. A6 carries a choice to the new room when it was made on the same content, as review decisions already survive a republish (P2c). Synthetic transcripts and parties only.
+
+### What is tested and the expected result
+
+- **Same link, same content.** A proposal is a link: the session and party of the graph that holds it, its type, and its two node IDs. When a room is opened for the first time, each of its proposals is looked up in the earlier rooms of the same two sessions and parties, most recently opened first (at most 32). For each party, the first earlier room in which that party has a local choice on the same link decides: if both end nodes have the same `nodeSha256` there as in the new room, the choice is copied and marked carried; if either hash differs, the party starts undecided and the proposal is marked reset, with the end that changed (`from`, `to` or `both`).
+- **Republish with one changed node.** Two version 3 graphs, two proposals, both parties' choices on both. One party republishes with one node's label changed, and the other republishes with its links naming the new snapshot. In the new room the proposal on unchanged nodes keeps both parties' choices and its state; the proposal on the changed node is `proposed` with both parties undecided. The old room is unchanged and still readable.
+- **A room in between.** A room opened for a snapshot pair that has no links yet (G11's "newer graph" button before the other party republished) does not break the chain: the room after it still carries from the room before it.
+- **The room says so.** The room's data (API, and so MCP `room_read`) adds `carry` on a proposal, per party: `{ outcome: "carried" | "reset", choice, fromRoomId, reason? }`, and `carry: { carried, reset }` counts on the room; both are absent when nothing was carried or reset. The browser shows "carried over" or "undecided again" beside the party's choice and the counts in the room's status line, set with `textContent`; a label holding markup stays text. A choice made in the new room removes that party's mark.
+- **Nothing is agreed that a person did not confirm.** Only a row of `room_choices` is carried, and those are written only by the browser's decision route. A choice pulled from another machine is never copied: with only a pulled confirm in the earlier room, the new room shows that party undecided. A crafted update for the new room still cannot speak for this machine's own party (R3). A proposal on a changed node is not agreed by carrying or pulling, whatever the earlier room held. Opening a room twice, or reading it, carries nothing again.
+- **A dispute is not carried away.** Where the earlier room held a pulled choice for a party that differs from the local one (R3's `disputed`), that party's choice is not carried: it starts undecided, marked reset with reason `disputed`.
+- **Through `room push` and `room pull`.** Two ledgers, each with its own party's confirm on a proposal, agreed after a sync. Both graphs are republished with the proposal's nodes unchanged, parcels are exchanged, and both open the new room. Before any sync each machine shows its own party's choice as carried and the other party undecided. After each pushes the new room and the other pulls, the proposal is agreed on both, the pulled choices are marked as synced, and the update is an ordinary version 1 update. `ledger reviews verify` is unaffected.
+- **Versions 1 and 2, and version 3 graphs stored before P2c.** No node hashes, so nothing is carried and nothing is marked: the new room starts empty, as today.
+- **Schema.** Schema version 10 adds one table, `room_carries`; a version 9 file is upgraded in place and a newer file is refused, as before.
+
+### Acceptance for the code
+
+- `node scripts/check.mjs`, `npm run -s test:graph`, `node scripts/run-tests.mjs all` and `npx playwright test` pass, with the cases above in `tests/store/room-carry.test.mjs` and `tests/e2e/room-carry.spec.mjs`.
+- New logic in `src/room-carry.mjs`; no file in `scripts/file-size-baseline.json` grows; no new dependency; the room update format stays version 1.
+- A Codex review, and Ruslan's own review before merge (data that syncs between machines).
+
+Clarifications:
+- Q: Is a choice carried when the new room is opened, or lazily on read? → A: When it is first opened, in the transaction that creates the room (recommended, taken while the owner is away). Reads stay reads (a read-only ledger can show a room), the copy happens once, and a later change in the old room does not follow.
+- Q: How does a carried choice meet R3's choice log and update chain? → A: It is written as a local choice, so the existing trigger appends it to `room_choice_log` and it travels in the new room's update like a made one (recommended). The update format is unchanged, so the mark "carried" stays on the machine that carried it. Pulled choices are never copied into the new room; they arrive when the other machine carries its own and pushes.
+- Q: What about version 1 and 2 graphs? → A: Unchanged (recommended): they have no node hashes, so there is nothing to prove the content is the same.
+- Q: Is a schema step needed? → A: Yes, version 10, one table for the marks; a mark cannot be told from the choices alone. The number is agreed with the coordinating session.
+- Q: An agent can open a room (`room_open`). May that carry choices? → A: Yes (recommended): opening copies only what people chose earlier on the same link with the same node hashes, so the agent decides nothing. This is the point Ruslan should look at.
