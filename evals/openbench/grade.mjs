@@ -61,13 +61,16 @@ export function tables(summary, comparisons) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    x1: { type: 'string' }, rows: { type: 'string', default: `${BENCH}/rows-torch.jsonl,${BENCH}/rows-vllm.jsonl` },
+    x1: { type: 'string' }, rows: { type: 'string' },
     inputs: { type: 'string', default: `${BENCH}/inputs.json` }, summary: { type: 'string' }, dev: { type: 'boolean', default: false },
   } });
   if (!values.x1) throw new Error('--x1 <X1 worktree> is required');
   const x1mod = await loadX1(values.x1);
   const inputs = JSON.parse(readFileSync(values.inputs, 'utf8'));
-  const rows = values.rows.split(',').filter(Boolean).flatMap(path => {
+  // run-wsl.sh writes rows-<backend>-<dev|test>.jsonl
+  const tag = values.dev ? 'dev' : 'test';
+  const paths = values.rows ?? `${BENCH}/rows-torch-${tag}.jsonl,${BENCH}/rows-vllm-${tag}.jsonl`;
+  const rows = paths.split(',').filter(Boolean).flatMap(path => {
     try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) {
       if (e.code === 'ENOENT') return [];
       throw e;

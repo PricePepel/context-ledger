@@ -9061,3 +9061,17 @@ Clarifications (Ruslan away; recommended answers taken, per the take-recommended
 - Q: Should text arms read a natural, unchunked memory? → A: No: the same L5 chunk documents in every arm, so the only difference is how the cache was made.
 - Q: Where does the wrong memory come from? → A: The next context written by the same writer, cyclically: same format and length, different facts.
 - Q: Run Qwen2.5-7B-AWQ in torch or vLLM? → A: vLLM, since the venv lacks torch AWQ kernels. It is reported apart from the torch arms.
+
+### O1 dev check (2026-12-01, before the test run)
+
+Torch arms on `astra-v2-61000`, commit 2b602e0. Accuracy was not looked at, as fixed above.
+
+- **Every arm ran.** Peak GPU memory was 11.83 GiB (bridge); the weights of the three models alone take 8.88 GiB. The memory is 18 chunks, 6,578 tokens on both tokenizers. The bridge alignment dropped 0 tokens.
+- **Parse rate** (replies that coerce to their type) was 1.00 for every arm except three:
+  - `team_sealed` 0.89: two replies began "Answer: false" and went on into a justification;
+  - `bridge` 0.95: one boolean answered "open";
+  - `bridge_zero` 0.68: degenerate "7777…" replies.
+
+  So the suffix is followed, and **no prompt or coercion rule changes**. The "Answer:" label is left unparsed: it shows up only in a control, and parsing it could only raise that control.
+- **Change 1, timing: an untimed warm-up of every arm** on a one-record memory before anything is measured. The first `bridge` build took 59.0 s, against 7.8 s for `bridge_wrong` right after it with the same mapper, a first-call cost that is not the arm's.
+- **Change 2, budget: 120 minutes for the torch arms, up from 90.** The dev context took about 9 minutes, so 11 test contexts take about 100. Most of it is the controls (`bridge_zero`, `team_sealed`) running their replies to the 48-token cap at 0.1 to 0.2 s per token, which is Hugging Face's step-by-step decoding with a growing cache. The arms, the token cap and the rules are unchanged.

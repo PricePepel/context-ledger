@@ -12,7 +12,7 @@ from transformers import AutoTokenizer, DynamicCache
 
 from latent_compare.models import MAPPERS
 from latent_team.team import LatentTeam
-from latent_transfer.data import end_ids
+from latent_transfer.data import doc_text, end_ids
 from latent_transfer.kv import build_cache, greedy_after_cache, prefill
 from latent_transfer.pair import TransferPair
 
@@ -40,6 +40,15 @@ class Bench:
                                tokenizer=AutoTokenizer.from_pretrained(SENDER))
         self.models = {"3b": (self.pair.sender, self.pair.sender_tok), "1.5b": (self.pair.receiver, self.pair.receiver_tok)}
         self.weights_gib = round(torch.cuda.memory_allocated() / 2**30, 2)
+        self.warm_up()
+
+    def warm_up(self):
+        """Run every arm once on a one-record memory, untimed: the dev check's first bridge build
+        took 59 s against 8 s later, a first-call cost that is not the arm's."""
+        docs = [doc_text("M1 warm | port | 1")]
+        for arm in ARMS:
+            self.run(arm, docs, [{"id": "w", "format": "value", "question": "What port?"}], wrong_docs=docs)
+        torch.cuda.empty_cache()
 
     def counters(self):
         return [lambda text, t=tok: len(t(text, add_special_tokens=False)["input_ids"])
