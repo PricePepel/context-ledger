@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { graphContext } from './context.mjs';
 import { ConflictError, InputError } from './errors.mjs';
 import { diffGraphs } from './diff.mjs';
+import { checkSince } from './since.mjs';
 import { graphPrefixLength, nodeLinkBundle } from './export.mjs';
 import { mountArtifacts } from './artifacts.mjs';
 import { mountReviews, nodeHashes } from './reviews.mjs';
@@ -179,6 +180,7 @@ function storeOn(database) {
     WHERE g.id = ?
   `);
   const graphProject = id => selectGraphProject.get(id)?.project ?? null;
+  const graphOrder = database.prepare('SELECT rowid AS n FROM graphs WHERE id = ?');
   const rooms = mountRooms(database, readGraph, graphProject);
   const artifacts = mountArtifacts(database, defaultProject);
   const reviews = mountReviews(database, readGraph);
@@ -664,10 +666,13 @@ function storeOn(database) {
       return nodeLinkBundle(graphs, graph => getSummary.get(graph.packet.sessionId));
     },
 
-    getGraphContext(id, { question, budget } = {}) {
+    /** Card A4: with since, an older graph of the same party, the briefing holds only what changed. */
+    getGraphContext(id, { question, budget, since } = {}) {
       const graph = readGraph(id);
       if (!graph) return;
-      return graphContext(graph, readDetail(graph.packet.sessionId), { lookupGraph: readGraph, question, budget });
+      const older = since === undefined ? undefined
+        : checkSince(graph, readGraph(since), { project: graphProject, order: graphId => graphOrder.get(graphId).n });
+      return graphContext(graph, readDetail(graph.packet.sessionId), { lookupGraph: readGraph, question, budget, since: older });
     },
   };
   return store;
