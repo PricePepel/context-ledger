@@ -2,10 +2,9 @@
 // The log holds fact-like lines the writer prompt never names (WRITER_SYSTEM lists the checklist's
 // families). For each line type, the share of lines whose key details appear in some memory record.
 // Named-and-graded families are the control.
-import { readFileSync, readdirSync } from 'node:fs';
-const root = 'file:///C:/Users/Asus/Desktop/context-ledger-x1/evals/bridge/';
+import { readFileSync } from 'node:fs';
+import { BRIDGE as root, MEMORY_DIR as DIR, memoryFiles } from './x1paths.mjs';
 const { makeContext2 } = await import(root + 'items2.mjs');
-const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks/memory';
 
 const TYPES = [
   // [label, named in WRITER_SYSTEM?, regex, which captured groups must appear in a record,
@@ -25,8 +24,7 @@ const TYPES = [
 
 const norm = s => String(s).toLowerCase();
 const out = {};
-for (const f of readdirSync(DIR).filter(f => f.endsWith('.json'))) {
-  const [writer, , seed, tokens] = f.replace('.json', '').split('-');
+for (const { file: f, writer, seed, tokens } of memoryFiles()) {
   const ctx = makeContext2(Number(seed), Number(tokens));
   const memory = JSON.parse(readFileSync(`${DIR}/${f}`, 'utf8'));
   const recs = memory.records.map(r => { const { source, ...rest } = r; return new Set(norm(JSON.stringify(rest)).match(/[\p{L}\p{N}]+/gu) ?? []); });

@@ -5,12 +5,11 @@
 //   count items: every memory record that names the cluster is retrieved.
 // Yes/no items are left out (no single evidence line). This measures retrieval, not answers.
 import { readFileSync } from 'node:fs';
-const root = 'file:///C:/Users/Asus/Desktop/context-ledger-x1/evals/bridge/';
+import { BENCH as DIR, BRIDGE as root } from './x1paths.mjs';
 const { makeContext2 } = await import(root + 'items2.mjs');
 const { loadMemory, renderRecord, searchMemory } = await import(root + 'memory.mjs');
 const { bm25 } = await import(root + 'select.mjs');
 const { canon } = await import(root + 'grade2.mjs');
-const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks';
 const rows = readFileSync(DIR + '/bridge2-test-rows.jsonl', 'utf8').trim().split('\n').map(JSON.parse)
   .filter(r => r.arm === 'memory' && r.sender && Array.isArray(r.queries));
 

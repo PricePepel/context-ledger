@@ -2,17 +2,15 @@
 // or a capitalised name are cited by no memory record (the records' `source` field)? Those lines would
 // go back to the writer for a second pass. Reports how many lines that is, and, using the generator's
 // own line types, how many of them are graded facts versus filler. Offline, no model call.
-import { readFileSync, readdirSync } from 'node:fs';
-const root = 'file:///C:/Users/Asus/Desktop/context-ledger-x1/evals/bridge/';
+import { readFileSync } from 'node:fs';
+import { BRIDGE as root, MEMORY_DIR as DIR, memoryFiles } from './x1paths.mjs';
 const { makeContext2 } = await import(root + 'items2.mjs');
-const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks/memory';
 const FACTY = /\d|[A-Z]{3}-\d{5}|\b[A-Z][a-z]+ (?:Labs|Systems|Works|Group|Partners)\b/;
 const FILLER = [/^benchmarked /, / memory use peaked at /, /errors reported overnight/, /^standup: /, /^call with /,
   /^ran the .* test suite/, /^pairing with/, /^reviewed /, /^renamed the /, /docs still mention/, /^opened a discussion/,
   /^lunch order/, /^cleaned up stale/, /migration script needs a dry run/, /for a test, then back$/, /^note: /];
 const rows = [];
-for (const f of readdirSync(DIR).filter(f => f.endsWith('.json'))) {
-  const [writer, , seed, tokens] = f.replace('.json', '').split('-');
+for (const { file: f, writer, seed, tokens } of memoryFiles()) {
   const ctx = makeContext2(Number(seed), Number(tokens));
   const memory = JSON.parse(readFileSync(`${DIR}/${f}`, 'utf8'));
   const cited = new Set(memory.records.flatMap(r => (Array.isArray(r.source) ? r.source : [r.source]).map(String)));

@@ -15,7 +15,11 @@ import zlib
 
 import torch
 
-GRAPHSYNC_DIR = "/mnt/c/Users/Asus/AppData/Local/Temp/claude/1f5c07d4d467b48c/85b694f9-7722-47c6-ab67-3948f9485b77/scratchpad/graphsync"
+# The X1 session's graph-sync folder: graphsync.py (the parent's matcher and perturbations), graphs.json
+# (the 11 memories as graphs), pair.json (the real two-writer pair) and sync-rows-hybrid.json. These hold
+# model-written records, so they are not in Git; without them the Python scripts here cannot run.
+GRAPHSYNC_DIR = os.environ.get("X1_GRAPHSYNC", "/mnt/c/Users/Asus/AppData/Local/Temp/claude/1f5c07d4d467b48c/"
+                               "85b694f9-7722-47c6-ab67-3948f9485b77/scratchpad/graphsync")
 sys.path.insert(0, GRAPHSYNC_DIR)
 import graphsync as G  # noqa: E402
 

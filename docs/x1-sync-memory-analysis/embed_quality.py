@@ -1,6 +1,7 @@
 """How well each cached embedding separates true attribute synonyms from look-alike settings.
 
-Positives: a synonym-table name and each of its variants (port ~ port number).
+Positives: every pair of names within one hand-picked family of the same setting, variant with variant too
+(port ~ port number); 24 pairs. The families are listed below and are separate from graphsync's synonym table.
 Negatives: names from two different setting families (cache size ~ port number), the confusions that
 caused the hybrid arm's wrong overwrites. Reports AUC and the share of positives scoring above the
 highest-scoring negative (a clean threshold exists only when that share is 1).

@@ -9,8 +9,8 @@ Most sources are 2025–26 preprints, vendor papers or blog benchmarks. I read t
 Keep the memory as an **append-only log of fact records**, where each record is one fact with its qualifiers (status, scope, time, source, writer) and a link to the record it replaces. That is a temporal graph of many-part facts, stored as rows. Send it to a reader as **entity blocks**: the entity name once, then one short line per fact.
 
 - This is the shape the memory already has, with three additions: a record id, a "replaces" link, and a "valid from" position in the log.
-- X1 already sends the reader compact rows, not JSON. Against those rows, entity blocks are 12% smaller (4,331 against 4,912 tokens per memory), and 36% smaller without the source citations.
-- A reader test on Fable and Astra (section 2a) found no loss of accuracy with entity blocks, with or without sources, at about 25% lower cost per hand-off without sources.
+- X1 already sends the reader compact rows, not JSON. Against those rows, entity blocks are 12% smaller (4,331 against 4,900 tokens per memory), and 36% smaller without the source citations.
+- A reader test on Fable and Astra (section 2a) found no loss of accuracy with entity blocks, with or without sources, at about 25% lower cost per hand-off without sources. The readers score at the ceiling, so only a large loss would have shown.
 - Published tests find that the text format changes token cost a lot and accuracy little, for strong models. Structured state beats a prose summary.
 - A graph database, RDF, a community hierarchy (GraphRAG), a hypergraph engine or a CRDT library would each add cost without evidence of a gain at this size (about 175 records).
 
@@ -21,7 +21,7 @@ The reader test covers 11 contexts at one log size, on the fact kinds the writer
 | Option | What it is | Evidence | Fit for us |
 | --- | --- | --- | --- |
 | Flat fact records (today) | Rows of entity, attribute, value, scope, status, history, source | Our X1 runs: read whole, 0.97–1.00 at about a tenth of the full log's cost | Good. Missing: record ids, replace links, one agreed shape for both writers |
-| Append-only event log | Facts are never edited; a new record points at the one it replaces | ESAA-Conversational uses a shared append-only log to hand work between Codex, Claude and Grok, but reports only a 570-event case study, no benchmark. Practitioner guides recommend it for provenance and to avoid read-modify-write conflicts | Best fit. Our own two-way test agrees: keep-everything with a newest-wins reader scored 0.97, above every overwrite arm |
+| Append-only event log | Facts are never edited; a new record points at the one it replaces | ESAA-Conversational uses a shared append-only log to hand work between Codex, Claude and Grok, but reports only a 570-event case study, no benchmark. Practitioner guides recommend it for provenance and to avoid read-modify-write conflicts | Best fit. Our own two-way test agrees: keep-everything with a reader that uses history scored 0.97. The only sync arm that matched it needs a value rule that fails on real data |
 | Temporal knowledge graph (Graphiti/Zep) | Edges with four timestamps; an LLM marks old edges invalid | Zep's own paper: 63.8–71.2% on LongMemEval at 1.6k tokens against 55.4–60.2% for 115k tokens of full context. Other vendors dispute the numbers. Each write costs several LLM calls | Borrow the idea (validity, invalidate instead of delete) as fields. Skip the engine at this size |
 | RDF triples, JSON-LD | Subject, predicate, object; qualifiers need extra triples | KG-LLM-Bench: RDF Turtle and JSON-LD cost 3.1× and 5.1× the tokens of a list of edges and score lower (0.35 and 0.34 against 0.41–0.42). Our memories: triples with qualifiers cost 105% of JSON lines | Poor. Every status, scope and source becomes its own triple |
 | Hypergraph, many-part facts | One fact links several things at once | HyperGraphRAG and HyperRAG argue two-part triples split facts and lengthen lookups. No head-to-head test for agent memory | Our records already are many-part facts. Keep that; no hypergraph engine needed |
@@ -38,7 +38,7 @@ Measured on the 12 X1 v2 memories (2,121 records, mean 177 per memory) with [for
 | JSON, one record per line | 41.3 | 7,292 | 100% |
 | YAML-style list | 48.6 | 8,592 | 118% |
 | Triples, qualifiers as extra triples | 43.5 | 7,692 | 105% |
-| X1 rows (what the reader gets today) | 27.8 | 4,912 | 67% |
+| X1 rows (what the reader gets today) | 27.7 | 4,900 | 67% |
 | Table, one header row | 26.8 | 4,729 | 65% |
 | **Entity blocks** | **24.5** | **4,331** | **59%** |
 | Entity blocks, no sources | 17.8 | 3,152 | 43% |
@@ -63,13 +63,13 @@ One reader call per context and arm, with X1's own task, checklist, system promp
 | Reader | Arm | Contexts | Accuracy | Net input tokens | Cost per hand-off | Mean time | Accuracy against rows (paired) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fable | rows (X1 memory-all) | 6 | 1.000 | 7,011 | $0.076 | 11.4 s | – |
-| Fable | entity blocks | 6 | 1.000 | 6,068 | $0.068 | 11.2 s | 0.000 [0.000, 0.000] |
-| Fable | entity blocks, no sources | 6 | 1.000 | 4,844 | $0.057 | 10.4 s | 0.000 [0.000, 0.000] |
+| Fable | entity blocks | 6 | 1.000 | 6,068 | $0.068 | 11.2 s | no difference in any context |
+| Fable | entity blocks, no sources | 6 | 1.000 | 4,844 | $0.057 | 10.4 s | no difference in any context |
 | Astra | rows (X1 memory-all) | 5 | 0.973 | 5,080 | $0.050 | 9.8 s | – |
 | Astra | entity blocks | 5 | 0.987 | 4,598 | $0.046 | 9.4 s | +0.013 [−0.024, +0.050] |
 | Astra | entity blocks, no sources | 5 | 0.987 | 3,545 | $0.037 | 9.2 s | +0.013 [−0.024, +0.050] |
 
-- **Accuracy did not drop** in either direction. The only miss in the new arms is the open-items question on 61004, which the rows arm also missed. The memory has both open blockers; Astra also listed the pending shard migrations as things to finish, which exact grading marks wrong (main report, 2c).
+- **Accuracy did not drop** in either direction, but both readers are at or near the top of the scale: the test would show a large loss and cannot show a small one. The rows arm was not run alongside the new arms. The only miss in the new arms is the open-items question on 61004, which the rows arm also missed. The memory has both open blockers; Astra also listed the pending shard migrations as things to finish, which exact grading marks wrong (main report, 2c).
 - **Without sources, the message is about 30% smaller** (net input, which includes the task and the checklist) and the hand-off costs about 25% less: 1.9 cents less for Fable, 1.3 cents less for Astra.
 - **With sources, the saving is 9–13% of the input.**
 - The test cost $1.16 at list price over 22 calls.

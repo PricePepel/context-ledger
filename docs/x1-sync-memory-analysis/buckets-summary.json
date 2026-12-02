@@ -1,0 +1,63 @@
+{
+ "0.7": {
+  "reproduction_diff_nonzero_runs": 0,
+  "reproduction_total_diff": [
+   0,
+   0
+  ],
+  "counts": {
+   "duplicate | entity link missing": 92,
+   "wrong overwrite | attribute false positive": 27,
+   "duplicate | partner taken by a wrong match": 27
+  },
+  "by_writer": {
+   "duplicate | entity link missing | astra": 40,
+   "duplicate | entity link missing | fable": 52,
+   "duplicate | partner taken by a wrong match | astra": 16,
+   "duplicate | partner taken by a wrong match | fable": 11,
+   "wrong overwrite | attribute false positive | astra": 16,
+   "wrong overwrite | attribute false positive | fable": 11
+  },
+  "pairs": {
+   "wrong overwrite | cache size ~ port number": 19,
+   "wrong overwrite | rate limit ~ port number": 3,
+   "wrong overwrite | maximum concurrent workers ~ code name": 1,
+   "wrong overwrite | legal approval code ~ code name": 1,
+   "wrong overwrite | maximum concurrent workers ~ hosting cluster": 1,
+   "wrong overwrite | messaging decision ~ code name": 1,
+   "wrong overwrite | datastore decision ~ code name": 1
+  }
+ },
+ "0.8": {
+  "reproduction_diff_nonzero_runs": 0,
+  "reproduction_total_diff": [
+   0,
+   0
+  ],
+  "counts": {
+   "duplicate | attribute similarity below threshold": 134,
+   "duplicate | entity link missing": 92,
+   "wrong overwrite | attribute false positive": 27,
+   "duplicate | partner taken by a wrong match": 27
+  },
+  "by_writer": {
+   "duplicate | attribute similarity below threshold | fable": 134,
+   "duplicate | entity link missing | astra": 40,
+   "duplicate | entity link missing | fable": 52,
+   "duplicate | partner taken by a wrong match | astra": 16,
+   "duplicate | partner taken by a wrong match | fable": 11,
+   "wrong overwrite | attribute false positive | astra": 16,
+   "wrong overwrite | attribute false positive | fable": 11
+  },
+  "pairs": {
+   "duplicate | ticket ~ issue id": 134,
+   "wrong overwrite | cache size ~ port number": 19,
+   "wrong overwrite | rate limit ~ port number": 3,
+   "wrong overwrite | maximum concurrent workers ~ code name": 1,
+   "wrong overwrite | legal approval code ~ code name": 1,
+   "wrong overwrite | maximum concurrent workers ~ hosting cluster": 1,
+   "wrong overwrite | messaging decision ~ code name": 1,
+   "wrong overwrite | datastore decision ~ code name": 1
+  }
+ }
+}

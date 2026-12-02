@@ -2,8 +2,9 @@
 // Prints characters per record. For real token counts, pass a folder: every format of every memory is
 // written there as text, and formats_tokens.py counts them with a model tokenizer.
 // Usage: node formats.mjs [dump folder]   (reads the X1 checkout's memories)
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks/memory';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { BRIDGE, MEMORY_DIR as DIR, memoryFiles } from './x1paths.mjs';
+const { renderRecord } = await import(BRIDGE + 'memory.mjs');
 
 const val = v => (typeof v === 'string' ? v : JSON.stringify(v));
 const cell = v => val(v).replace(/\|/g, '/').replace(/\n/g, ' ');
@@ -16,9 +17,8 @@ const FORMATS = {
   'JSON, one record per line': rs => rs.map(r => JSON.stringify(r)).join('\n'),
   'YAML-style list': rs => rs.map(r => Object.entries(r).map(([k, v], i) =>
     `${i ? '  ' : '- '}${k}: ${Array.isArray(v) ? `[${v.map(val).join(', ')}]` : val(v)}`).join('\n')).join('\n'),
-  // What X1's memory-all arm sends to the reader today (memory.mjs renderRecord).
-  'X1 rows (sent to the reader today)': rs => rs.map((r, i) => `M${i + 1} ${r.entity} | ${r.attribute} | ${cell(r.value)} | ${r.scope ?? 'none'} | ${r.status ?? 'current'}` +
-    `${hist(r) ? ` | earlier: ${(r.history ?? []).map(val).join(' -> ')}` : ''}${src(r) ? ` | ${(r.source ?? []).join(',')}` : ''}`).join('\n'),
+  // What X1's memory-all arm sends to the reader today: X1's own renderRecord.
+  'X1 rows (sent to the reader today)': rs => rs.map((r, i) => renderRecord(r, i)).join('\n'),
   // One header, then one row per record (what TOON and CSV do for uniform arrays).
   'Table, one header row': rs => ['entity | attribute | value | scope | status | history | source',
     ...rs.map(r => [r.entity, r.attribute, cell(r.value), r.scope, r.status, hist(r), src(r)].join(' | '))].join('\n'),
@@ -55,7 +55,7 @@ const FORMATS = {
   }).join('\n'),
 };
 
-const files = readdirSync(DIR).filter(n => n.endsWith('.json')).sort();
+const files = memoryFiles().map(m => m.file);
 const dump = process.argv[2];
 if (dump) mkdirSync(dump, { recursive: true });
 const names = Object.keys(FORMATS);

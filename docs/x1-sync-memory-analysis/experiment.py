@@ -1,7 +1,21 @@
 """Parts 1b and 1c: append-all baseline, a reader-side metric, cheap fixes, and a fairer split.
 
-Usage: python experiment.py [--llm] [--models]
-Writes results.json. Everything is offline on CPU, on the 11 synthetic X1 memories.
+Usage: python experiment.py [--objective reader|oneway] [--llm] [--models]
+Writes results.json next to this file. Everything is offline on CPU, on the 11 synthetic X1 memories that
+existed on 2026-11-30 (6 written by Astra, 5 by Fable).
+
+--objective says what the fair split tunes tau for:
+  reader (default)  what a reader gets right (strict) in the two-way test with the history policy, on a
+                    two-way dev set, tau from 0.5 to 0.95
+  oneway            one-way right answers minus twice the wrong overwrites, on a one-way dev set, tau from
+                    0.6 to 0.95
+
+The two committed result files:
+  results-first-run.json     `--objective oneway`, run before the arms all_rules and all_rules+value_link
+                             and the value_link option existed, so it has 6 arms
+  results-verifier-run.json  `--llm --models` (objective reader)
+The oneway branch was written back in from the session's record of the change between the two runs. It
+has not been run again since: torch stopped being available on the machine (see the report's Limits).
 """
 import collections
 import json
@@ -184,12 +198,19 @@ def evaluate(cases, vec, arm, tau, opts, policy="sender", verifier=None):
     }
 
 
-def tune(cases, vec, opts, taus, verifier=None, key="score"):
-    """Pick tau on dev cases (two-way): maximise what a reader gets right (strict), history policy."""
+def objective_score(cases, vec, opts, tau, objective, verifier=None):
+    """What tau is tuned for (see the module docstring)."""
+    if objective == "oneway":
+        r = evaluate(cases, vec, "m", tau, opts, verifier=verifier)
+        return r["right"] - 2 * r["wrong_overwrite"]
+    return evaluate(cases, vec, "m", tau, opts, "history", verifier=verifier)["reader_strict"]
+
+
+def tune(cases, vec, opts, taus, objective="reader", verifier=None):
+    """Pick tau on dev cases. A tie goes to the lowest tau, so a flat curve reports the bottom of the grid."""
     best = None
     for tau in taus:
-        r = evaluate(cases, vec, "m", tau, opts, "history", verifier=verifier)
-        score = r["reader_strict"]
+        score = objective_score(cases, vec, opts, tau, objective, verifier)
         if best is None or score > best[0]:
             best = (score, tau)
     return best[1]
@@ -219,7 +240,11 @@ def main():
     seed_of = lambda g, s: zlib.crc32(f"{g['name']}:{s}".encode())
     one_all = [(g["name"],) + one_way_case(g, services, seed_of(g, s)) for g in graphs for s in range(3)]
     two_all = [(g["name"],) + two_way(g["records"], services, seed_of(g, s)) for g in graphs for s in range(3)]
-    taus = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
+    objective = sys.argv[sys.argv.index("--objective") + 1] if "--objective" in sys.argv else "reader"
+    if objective not in ("reader", "oneway"):
+        raise SystemExit("--objective must be reader or oneway")
+    taus = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95] if objective == "reader" else \
+        [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
 
     # 1b. Append-all baseline and reader metric, one-way and two-way.
     base = []
@@ -246,7 +271,8 @@ def main():
     split = []
     for dev_w, test_w, dev_syn, test_syn, tag in (("astra", "fable", SYN_A, SYN_B, "A->F"),
                                                   ("fable", "astra", SYN_B, SYN_A, "F->A")):
-        dev = [(g["name"],) + two_way(g["records"], services, seed_of(g, s), dev_syn)
+        dev = [(g["name"],) + (two_way(g["records"], services, seed_of(g, s), dev_syn) if objective == "reader"
+                               else one_way_case(g, services, seed_of(g, s), dev_syn))
                for g in graphs if g["name"].startswith(dev_w) for s in range(3)]
         test = [(g["name"],) + one_way_case(g, services, seed_of(g, s), test_syn)
                 for g in graphs if g["name"].startswith(test_w) for s in range(3)]
@@ -256,8 +282,9 @@ def main():
             for arm, opts in ARMS.items():
                 if (mname, pooling) != models[0] and arm not in ("hybrid", "all_rules+value_link"):
                     continue
-                tau = tune(dev, v, opts, taus)
-                insample_best = max(taus, key=lambda t: evaluate(test2, v, "m", t, opts, "history")["reader_strict"])
+                tau = tune(dev, v, opts, taus, objective)
+                insample_best = max(taus, key=lambda t: objective_score(test2 if objective == "reader" else test,
+                                                                        v, opts, t, objective))
                 r = evaluate(test, v, arm, tau, opts)
                 r2 = evaluate(test2, v, arm, tau, opts, "history")
                 split.append(dict(r, split=tag, model=f"{mname.split('/')[-1]}:{pooling}", tuned_tau=tau,

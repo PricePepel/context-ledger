@@ -52,10 +52,13 @@ def main():
                             e["pair"] = f'{s["attribute"]} ~ {rs["attribute"]}'
                         else:
                             i2 = taken_by.get(where[i])
-                            s2 = sender[i2]
-                            same_key = canon(s2["entity"]) == canon(s["entity"]) and canon(s2["attribute"]) == canon(s["attribute"])
-                            e["bucket"] = "partner taken by a same-key record" if same_key else "partner taken by a wrong match"
-                            e["taken_by"] = G.render(s2)
+                            if i2 is None:  # free partner, similar enough: scope or status kept them apart
+                                e["bucket"] = "partner free, scope or status differs"
+                            else:
+                                s2 = sender[i2]
+                                same_key = canon(s2["entity"]) == canon(s["entity"]) and canon(s2["attribute"]) == canon(s["attribute"])
+                                e["bucket"] = "partner taken by a same-key record" if same_key else "partner taken by a wrong match"
+                                e["taken_by"] = G.render(s2)
                         errors.append(e)
                     elif j is not None and receiver[j]["origin"] != i:
                         r = receiver[j]

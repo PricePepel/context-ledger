@@ -10,8 +10,11 @@
 //                  (for example "timeout at the outage": the reader can still find it)
 //      stale       the linked records hold an older value of the fact as their value, not the latest
 //      other value linked records exist, but none holds the value
-//      missing     no record cites any of the fact's lines, and none names its entity with its value
+//      missing     no record cites any of the fact's lines
+//    A fact is never matched to a record by name alone: without a shared cited line it is missing.
 //    A proposal mix-up is a kept fact whose holders all disagree on proposed against not proposed.
+//    "Kept, older value also live" counts kept facts where another linked record, not marked superseded
+//    or proposed, holds an older value of the fact as its own value: a possible conflicting duplicate.
 //    A value counts as held when the record has all of its names and numbers (words with a digit, or
 //    with a capital and three or more letters); a value with none needs every word if it has one or two
 //    content words, else 60% of them.
@@ -22,17 +25,19 @@
 //    generator lists one unnamed fact per log line, so the same statement repeats; they are counted
 //    once per distinct entity, attribute and value.
 //
-// Controls (the scorer must be able to fail): `--control rotate` gives each fact the value of the next fact
-// of the same attribute, scope and status in its context; `--control wrong-context` scores each memory
-// against the facts of the same writer's next context. Both should score near zero.
+// Controls (the scorer must be able to fail):
+//   --control rotate         each fact gets the value of the next fact of the same attribute, scope and
+//                            status in its context (tests the value check); kept should be near zero
+//   --control wrong-context  each memory is scored against the facts of the same writer's next context
+//                            (tests the line linking); kept should be near zero
+//   --control stale          in each memory, the records holding a fact's latest value get its previous
+//                            value instead; only facts with a history are scored, and all should be stale
 //
-// X1_ROOT: a folder holding X1's evals/bridge code at a commit that has the fact list. Use a snapshot
-// (git archive), not a checkout another session is editing.
-// Usage: X1_ROOT=<snapshot> node writestage.mjs [--misses] [--control rotate|wrong-context]
-import { readFileSync, readdirSync } from 'node:fs';
-const root = `file:///${(process.env.X1_ROOT ?? 'C:/Users/Asus/Desktop/context-ledger-x1').split(String.fromCodePoint(92)).join('/')}/evals/bridge/`;
+// X1_ROOT must point at X1 code that has the fact list (commit cd40b70 or later); see x1paths.mjs.
+// Usage: X1_ROOT=<snapshot> node writestage.mjs [--misses] [--control rotate|wrong-context|stale]
+import { readFileSync } from 'node:fs';
+import { BRIDGE as root, MEMORY_DIR as DIR, memoryFiles } from './x1paths.mjs';
 const { makeContext2 } = await import(root + 'items2.mjs');
-const DIR = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks/memory';
 
 const STOP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'and', 'while', 'at', 'by', 'it', 'that', 'with']);
 const words = s => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -123,23 +128,21 @@ function scoreFact(f, records) {
     const older = (f.history ?? []).filter(h => text(h) !== text(f.value));
     if (live.some(r => says(bagOf(r)) && holds(bagOf(r), f.value))) return { result: 'kept' };
     if (live.some(r => says(bagOf(r)) && older.some(h => holds(new Set(words(text(r.value))), h)))) return { result: 'stale' };
-    const elsewhere = records.filter(r => r.status !== 'superseded').map(bagOf)
-      .some(bag => says(bag) && words(f.entity).filter(w => !STOP.has(w)).every(w => bag.has(w)) && holds(bag, f.value));
-    return { result: elsewhere ? 'kept' : live.some(r => says(bagOf(r))) ? 'other value' : 'missing' };
+    return { result: live.some(r => says(bagOf(r))) ? 'other value' : 'missing' };
   }
   if (live.length && holds(union, f.value) && idOk(union)) {
     const holders = live.filter(r => holds(bagOf(r), f.value));
     const mix = holders.length > 0 && ['proposed', 'current'].includes(f.status) &&
       holders.every(r => (r.status === 'proposed') !== (f.status === 'proposed'));
-    return { result: 'kept', mix };
+    const was = (f.history ?? []).filter(h => text(h) !== text(f.value));
+    const conflict = live.some(r => r.status !== 'proposed' && !holds(bagOf(r), f.value) &&
+      was.some(h => holds(new Set(words(text(r.value))), h)));
+    return { result: 'kept', mix, conflict };
   }
   const older = (f.history ?? []).filter(h => text(h) !== text(f.value));
   if (older.length && live.some(r => r.status !== 'proposed' && older.some(h => holds(new Set(words(text(r.value))), h)))) return { result: 'stale' };
   if (!older.length && linked.some(r => (r.history ?? []).some(h => holds(new Set(words(text(h))), f.value)))) return { result: 'history' };
-  if (linked.length) return { result: 'other value' };
-  // No shared citation: the fact still counts as kept when a record names its entity and holds its value.
-  const named = records.filter(r => r.status !== 'superseded').map(bagOf).some(bag => words(f.entity).filter(w => !STOP.has(w)).every(w => bag.has(w)) && holds(bag, f.value));
-  return { result: named ? 'kept' : 'missing' };
+  return { result: linked.length ? 'other value' : 'missing' };
 }
 
 const control = process.argv.includes('--control') ? process.argv[process.argv.indexOf('--control') + 1] : null;
@@ -156,19 +159,28 @@ const rotate = facts => {
 const rows = [];
 const byGroup = {};
 const misses = [];
-const files = readdirSync(DIR).filter(n => n.endsWith('.json')).sort();
-for (const file of files) {
-  const [writer, , seed, tokens] = file.replace('.json', '').split('-');
-  const ctx = makeContext2(Number(seed), Number(tokens));
+const memories = memoryFiles();
+for (const { file, writer, seed, tokens } of memories) {
+  const ctx = makeContext2(seed, tokens);
   if (!Array.isArray(ctx.facts)) throw new Error('This X1 code has no fact list; set X1_ROOT to commit 06da08f or later.');
   ctx.facts = distinct(ctx.facts);
   if (control === 'rotate') ctx.facts = rotate(ctx.facts);
   if (control === 'wrong-context') {
-    const mine = files.filter(n => n.startsWith(writer));
-    const other = mine[(mine.indexOf(file) + 1) % mine.length].replace('.json', '').split('-');
-    ctx.facts = distinct(makeContext2(Number(other[2]), Number(other[3])).facts);
+    const mine = memories.filter(m => m.writer === writer);
+    const other = mine[(mine.findIndex(m => m.file === file) + 1) % mine.length];
+    ctx.facts = distinct(makeContext2(other.seed, other.tokens).facts);
   }
   const { records } = JSON.parse(readFileSync(`${DIR}/${file}`, 'utf8'));
+  if (control === 'stale') {
+    ctx.facts = ctx.facts.filter(f => !f.unnamed && (f.history ?? []).some(h => text(h) !== text(f.value)));
+    for (const f of ctx.facts) {
+      const cites = new Set(f.source);
+      const previous = [...f.history].reverse().find(h => text(h) !== text(f.value));
+      for (const r of records) {
+        if ((r.source ?? []).some(x => cites.has(x)) && holds(new Set(words(text(r.value))), f.value)) { r.value = previous; r.history = []; }
+      }
+    }
+  }
 
   const keyCount = new Map();
   for (const r of records) {
@@ -176,7 +188,7 @@ for (const file of files) {
     keyCount.set(k, (keyCount.get(k) ?? 0) + 1);
   }
   const lineCount = ctx.lines.length;
-  const blank = () => ({ facts: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0 });
+  const blank = () => ({ facts: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0, conflict: 0 });
   const tally = { named: blank(), unnamed: blank() };
   for (const f of ctx.facts) {
     const s = scoreFact(f, records);
@@ -184,6 +196,7 @@ for (const file of files) {
     t.facts += 1;
     t[s.result] += 1;
     if (s.mix) t.mix += 1;
+    if (s.conflict) { t.conflict += 1; misses.push(`${file.replace('.json', '')} kept, older value also live: ${f.entity} | ${f.attribute} | ${text(f.value).slice(0, 50)} | ${f.scope} | ${f.status}`); }
     const g = ((byGroup[group(f)] ??= {})[writer] ??= { n: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, memories: new Set() });
     g.n += 1;
     g[s.result] += 1;
@@ -207,14 +220,14 @@ const WRITERS = ['astra', 'fable'];
 const sumOf = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
 
 console.log(control ? `Control: ${control}` : 'Values, by writer:');
-console.log('| Writer | Facts | Memories | Count | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups |');
-console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+console.log('| Writer | Facts | Memories | Count | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups | Kept, older value also live |');
+console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const kind of ['named', 'unnamed']) {
   for (const w of WRITERS) {
     const rs = rows.filter(r => r.writer === w).map(r => r.tally[kind]);
     const n = sumOf(rs, 'facts');
     if (!n) continue;
-    console.log(`| ${w} | ${kind} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} |`);
+    console.log(`| ${w} | ${kind} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} | ${sumOf(rs, 'conflict')} |`);
   }
 }
 console.log('\nValues, by kind of fact (kept, with not-kept counts in brackets: history / stale / other value / missing; then the memories with at least one kept):');

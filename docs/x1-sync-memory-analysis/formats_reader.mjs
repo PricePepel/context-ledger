@@ -3,16 +3,15 @@
 // It spends Fable and Astra subscription limits: run it only with Ruslan's yes.
 //
 //   node formats_reader.mjs <rows file> --dry-run              payload sizes only, no model call
-//   node formats_reader.mjs <rows file> [--only fable|astra] [--limit N] [--arms blocks,blocks-nosrc]
+//   node formats_reader.mjs <rows file> --run [--only fable|astra] [--limit N] [--arms blocks,blocks-nosrc]
+//                                                              paid reader calls; nothing is called without --run
+//   node formats_reader.mjs <rows file> --verify               regrade X1's stored replies with this X1 code
 //   node formats_reader.mjs <rows file> --report               aggregate table, with X1's memory-all as "rows"
 //
 // The rows file holds replies, so it stays outside Git (use the scratchpad). The "rows" arm is X1's
 // memory-all (memory.mjs renderRecord); its results are read from X1's own bridge2-test-rows.jsonl.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-// X1_ROOT: a folder holding X1's evals/bridge code. Point it at a snapshot of a commit (git archive), not at
-// a checkout another session is editing: a changed generator would no longer match the saved memories.
-const root = `file:///${(process.env.X1_ROOT ?? 'C:/Users/Asus/Desktop/context-ledger-x1').split(String.fromCodePoint(92)).join('/')}/evals/bridge/`;
-const BENCH = 'C:/Users/Asus/Desktop/context-ledger-x1/.context-ledger/benchmarks';
+import { BENCH, BRIDGE as root } from './x1paths.mjs';
 const { call, isLimit, LIMIT_REPLY } = await import(root + 'cli.mjs');
 const { gradeReply2 } = await import(root + 'grade2.mjs');
 const { makeContext2 } = await import(root + 'items2.mjs');
@@ -67,7 +66,8 @@ if (args.includes('--report')) {
       const base = new Map(rows.filter(r => r.receiver === receiver && r.arm === 'rows').map(r => [r.context, r]));
       const diffs = rs.filter(r => base.has(r.context)).map(r => r.accuracy - base.get(r.context).accuracy);
       const iv = arm === 'rows' || diffs.length < 2 ? null : pairedInterval(diffs);
-      const pair = iv ? `${iv.mean.toFixed(3)} [${iv.low.toFixed(3)}, ${iv.high.toFixed(3)}]` : '–';
+      // Every context the same is no variance at all, not a tight interval: say so instead of printing [0, 0].
+      const pair = !iv ? '–' : diffs.every(d => d === 0) ? 'no difference in any context' : `${iv.mean.toFixed(3)} [${iv.low.toFixed(3)}, ${iv.high.toFixed(3)}]`;
       console.log(`| ${receiver} | ${arm} | ${rs.length} | ${mean(rs.map(r => r.accuracy)).toFixed(3)} | ${mean(rs.map(r => r.netInput)).toFixed(0)} | $${mean(rs.map(r => r.cost)).toFixed(3)} | ${(mean(rs.map(r => r.ms)) / 1000).toFixed(1)} s | ${pair} |`);
     }
   }
@@ -83,6 +83,7 @@ if (args.includes('--report')) {
   }
   console.log(`regraded ${n} stored memory-all replies, ${same} match their stored accuracy`);
 } else {
+  if (!args.includes('--run') && !args.includes('--dry-run')) throw new Error('Nothing run. Add --run to make the paid reader calls, or use --dry-run, --report or --verify.');
   const base = JSON.parse(readFileSync(`${BENCH}/bridge-baseline.json`, 'utf8'));
   const arms = (flag('--arms') ?? 'blocks,blocks-nosrc').split(',');
   const only = flag('--only');
