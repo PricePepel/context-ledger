@@ -15,6 +15,9 @@
 //    A value counts as held when the record has all of its names and numbers (words with a capital or a
 //    digit); a value with none needs every word if it has one or two content words, else 60% of them.
 //    So a reworded value still counts, and the score cannot tell "chose A over B" from "chose B over A".
+//    Facts the generator marks `unnamed` (line types the writer prompt does not name; X1 PR #160) are
+//    scored apart and more strictly: one record must hold the value and a word that says what it is
+//    (MUST below), so a cluster record that only names the cluster is not a kept "test move".
 //
 // Controls (the scorer must be able to fail): `--control rotate` gives each fact the value of the next fact
 // of the same attribute, scope and status in its context; `--control wrong-context` scores each memory
@@ -34,8 +37,20 @@ const text = v => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
 const isEmpty = v => v == null || ['', 'none', 'null', 'unknown', 'n/a'].includes(String(v).trim().toLowerCase());
 const SETTINGS = new Set(['port', 'timeout', 'cache size', 'batch size', 'rate limit']);
 
+/** For unnamed facts: the record must also hold one of these words. */
+const MUST = {
+  'migration script dry run': ['dry'],
+  date: ['call', 'meeting'],
+  availability: ['out', 'away', 'absent', 'leave', 'unavailable'],
+  'overnight errors': ['error', 'errors'],
+  'p95 latency (ms)': ['latency', 'p95'],
+  'cluster test move': ['test', 'back', 'temporary', 'temporarily'],
+  'memory peak in the load test (MB)': ['memory', 'peak'],
+};
+
 /** The report group of a fact. */
 function group(f) {
+  if (f.unnamed) return `not named: ${f.attribute}`;
   if (f.attribute === 'role') return 'service roles';
   if (SETTINGS.has(f.attribute)) return f.scope === 'staging' ? 'staging settings' : f.status === 'proposed' ? 'production settings, proposed' : 'production settings, latest';
   if (f.attribute === 'worker limit') return 'worker limits';
@@ -75,6 +90,16 @@ function scoreFact(f, records) {
   // A ticket's fact names the ticket in its entity: the record must hold the id as well as the description.
   const idOk = bag => f.attribute !== 'issue' || words(f.entity).every(w => bag.has(w));
   const union = new Set(live.flatMap(r => [...bagOf(r)]));
+  if (f.unnamed) {
+    const must = MUST[f.attribute] ?? [];
+    const says = bag => !must.length || must.some(w => bag.has(w));
+    const older = (f.history ?? []).filter(h => text(h) !== text(f.value));
+    if (live.some(r => says(bagOf(r)) && holds(bagOf(r), f.value))) return { result: 'kept' };
+    if (live.some(r => says(bagOf(r)) && older.some(h => holds(new Set(words(text(r.value))), h)))) return { result: 'stale' };
+    const elsewhere = records.filter(r => r.status !== 'superseded').map(bagOf)
+      .some(bag => says(bag) && words(f.entity).filter(w => !STOP.has(w)).every(w => bag.has(w)) && holds(bag, f.value));
+    return { result: elsewhere ? 'kept' : live.some(r => says(bagOf(r))) ? 'other value' : 'missing' };
+  }
   if (live.length && holds(union, f.value) && idOk(union)) {
     const holders = live.filter(r => holds(bagOf(r), f.value));
     const mix = holders.length > 0 && ['proposed', 'current'].includes(f.status) &&
@@ -123,18 +148,22 @@ for (const file of files) {
     keyCount.set(k, (keyCount.get(k) ?? 0) + 1);
   }
   const lineCount = ctx.lines.length;
-  const tally = { kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0 };
+  const blank = () => ({ facts: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, mix: 0 });
+  const tally = { named: blank(), unnamed: blank() };
   for (const f of ctx.facts) {
     const s = scoreFact(f, records);
-    tally[s.result] += 1;
-    if (s.mix) tally.mix += 1;
-    const g = ((byGroup[group(f)] ??= {})[writer] ??= { n: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0 });
+    const t = tally[f.unnamed ? 'unnamed' : 'named'];
+    t.facts += 1;
+    t[s.result] += 1;
+    if (s.mix) t.mix += 1;
+    const g = ((byGroup[group(f)] ??= {})[writer] ??= { n: 0, kept: 0, history: 0, stale: 0, 'other value': 0, missing: 0, memories: new Set() });
     g.n += 1;
     g[s.result] += 1;
+    if (s.result === 'kept') g.memories.add(file);
     if (s.result !== 'kept') misses.push(`${file.replace('.json', '')} ${s.result}: ${f.entity} | ${f.attribute} | ${text(f.value).slice(0, 50)} | ${f.scope} | ${f.status}`);
   }
   rows.push({
-    memory: file.replace('.json', ''), writer, records: records.length, facts: ctx.facts.length, ...tally,
+    memory: file.replace('.json', ''), writer, records: records.length, tally,
     duplicate_key_records: [...keyCount.values()].filter(n => n > 1).reduce((a, n) => a + n, 0),
     empty_values: records.filter(r => isEmpty(r.value)).length,
     no_source: records.filter(r => !(r.source ?? []).length).length,
@@ -150,19 +179,22 @@ const WRITERS = ['astra', 'fable'];
 const sumOf = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
 
 console.log(control ? `Control: ${control}` : 'Values, by writer:');
-console.log('| Writer | Memories | Facts | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups |');
-console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-for (const w of WRITERS) {
-  const rs = rows.filter(r => r.writer === w);
-  const n = sumOf(rs, 'facts');
-  console.log(`| ${w} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} |`);
+console.log('| Writer | Facts | Memories | Count | Kept | In history only | Stale | Other value | Missing | Proposal mix-ups |');
+console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+for (const kind of ['named', 'unnamed']) {
+  for (const w of WRITERS) {
+    const rs = rows.filter(r => r.writer === w).map(r => r.tally[kind]);
+    const n = sumOf(rs, 'facts');
+    if (!n) continue;
+    console.log(`| ${w} | ${kind} | ${rs.length} | ${n} | ${pct(sumOf(rs, 'kept'), n)} | ${pct(sumOf(rs, 'history'), n)} | ${pct(sumOf(rs, 'stale'), n)} | ${pct(sumOf(rs, 'other value'), n)} | ${pct(sumOf(rs, 'missing'), n)} | ${sumOf(rs, 'mix')} |`);
+  }
 }
-console.log('\nValues, by kind of fact (kept, with not-kept counts in brackets: history / stale / other value / missing):');
+console.log('\nValues, by kind of fact (kept, with not-kept counts in brackets: history / stale / other value / missing; then the memories with at least one kept):');
 console.log('| Kind of fact | Astra facts | Astra kept | Fable facts | Fable kept |');
 console.log('| --- | --- | --- | --- | --- |');
 for (const [name, g] of Object.entries(byGroup)) {
-  const cell = x => (x ? [`${x.n}`, `${pct(x.kept, x.n)} (${x.history} / ${x.stale} / ${x['other value']} / ${x.missing})`] : ['-', '-']);
-  console.log(`| ${name} | ${cell(g.astra).join(' | ')} | ${cell(g.fable).join(' | ')} |`);
+  const cell = (x, w) => (x ? [`${x.n}`, `${pct(x.kept, x.n)} (${x.history} / ${x.stale} / ${x['other value']} / ${x.missing}), ${x.memories.size} of ${rows.filter(r => r.writer === w).length}`] : ['-', '-']);
+  console.log(`| ${name} | ${cell(g.astra, 'astra').join(' | ')} | ${cell(g.fable, 'fable').join(' | ')} |`);
 }
 console.log('\nStructure:');
 console.log('| Writer | Records | Duplicate-key records | Empty values | No source | Source outside the log |');
