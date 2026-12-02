@@ -7649,7 +7649,11 @@ Requested by the X1 deep analysis (PR #155). Reading values out of the log with 
   - It covers every fact family and its decoys, plus the filler lines that state facts (staging values and tickets).
   - Staging values that filler lines set again are merged in log order.
   - A latest value's `history` lists every value in force before it, so a rollback shows as the value undone followed by the restored one.
-- The line types `WRITER_SYSTEM` does not name are listed too, marked `unnamed: true`, so the analysis can measure the prompt leak: availability ("out tomorrow"), overnight error counts, migration dry runs, memory peaks, moved calls, p95 latencies and temporary cluster test moves. A value repeated unchanged adds a source line, not a history entry.
+- The line types `WRITER_SYSTEM` does not name are listed too, marked `unnamed: true`, so the analysis can measure the prompt leak (PR #160).
+  - Every proposition of all 14 chatter templates is a fact, for example "nothing blocking" and "out tomorrow" from one stand-up line.
+  - Temporary cluster test moves are included too. They are marked `related: 'cluster membership'`, because the prompt names membership and a test move leaves it unchanged.
+  - Each line is its own observation, and only staging values are folded. In a fold, a value repeated unchanged adds a source line, not a history entry.
+  - **Codex review of PR #160:** no high findings, and the draw order is confirmed unchanged. It raised three medium findings (dropped templates, independent observations folded together, tests that did not pin the output) and one low (weak fold assertions). All are fixed. The tests pin a context fingerprint taken on main, check each template's exact facts, and check exact fold history and sources.
 - The word lists, tables and `finishFacts` moved to `evals/bridge/items2-data.mjs`, bringing `items2.mjs` from 417 to 395 lines.
 
 **No context changed.** Recording facts draws nothing from the random stream. A fingerprint of 140 contexts (log text and questions for the 10 development seeds and 60 test seeds, at 12k and 48k tokens) is the same before and after, so saved rows and memories still match their contexts.

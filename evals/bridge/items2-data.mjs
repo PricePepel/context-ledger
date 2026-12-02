@@ -63,20 +63,29 @@ export const CHATTER = [
 ];
 
 /**
- * What a chatter line states, for the fact list: [entity, attribute, value, more] or null. These are
- * the line types WRITER_SYSTEM does not name, marked `unnamed` so a scorer can tell them apart.
+ * Every proposition a chatter line states, for the fact list: [[entity, attribute, value, more], ...].
+ * WRITER_SYSTEM names none of these kinds, so each is marked `unnamed`. Each line is its own
+ * observation (a later report is a new fact, not an update), so none is folded.
  */
-export function chatterFact(template, { svc, person: who, org: company, n }) {
-  const more = { unnamed: true, fold: true };
-  switch (CHATTER.indexOf(template)) {
-    case 2: return [who, 'availability', 'out tomorrow', more];
-    case 3: return [svc, 'overnight errors', n, more];
-    case 4: return [svc, 'migration script dry run', 'before Thursday', { ...more, status: 'open' }];
-    case 6: return [svc, 'memory peak in the load test (MB)', n, more];
-    case 9: return [`call with ${company}`, 'date', 'moved to next week', more];
-    case 10: return [svc, 'p95 latency (ms)', n, more];
-    default: return null;
-  }
+export function chatterFacts(template, { svc, person: who, org: company, n }) {
+  const u = { unnamed: true };
+  const open = { unnamed: true, status: 'open' };
+  return [
+    [[svc, 'test suite', 'two flaky cases, both green on retry', u]],
+    [[svc, 'dashboard layout', `pairing with ${who} this afternoon`, u]],
+    [[svc, 'blockers', 'nothing blocking', u], [who, 'availability', 'out tomorrow', u]],
+    [[svc, 'overnight errors', `${n}, all from one client`, u]],
+    [[svc, 'migration script dry run', 'needed before Thursday', open]],
+    [[svc, 'runbook', `draft by ${who}, reviewed with comments`, u]],
+    [[svc, 'memory peak in the load test', `${n} MB`, u]],
+    [[svc, 'feature flags', 'renamed to match the new naming scheme', u]],
+    [[svc, 'docs', 'still mention the old staging host, fix pending', open]],
+    [[`call with ${company}`, 'date', 'moved to next week, agenda unchanged', u]],
+    [[svc, 'p95 latency', `${n} ms, within budget`, u]],
+    [[svc, 'deploy alert', 'fires on every deploy, discussion opened', open]],
+    [['offsite lunch', 'receipts', `handled by ${who}`, u]],
+    [[svc, 'repository', 'stale branches cleaned up', u]],
+  ][CHATTER.indexOf(template)];
 }
 
 export function person(r) { return `${cap(word(r, 2))} ${cap(word(r, 2))}`; }
