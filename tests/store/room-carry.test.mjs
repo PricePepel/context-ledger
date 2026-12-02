@@ -142,6 +142,92 @@ test('A6: the latest room a person chose in decides, even when an older one has 
   assert.deepEqual(of(third, 'conflicts').carry.ana, { outcome: 'reset', choice: 'reject', fromRoomId: second.id, reason: 'to' });
 });
 
+test('A6: a later reject in an older room wins over an earlier confirm carried into a newer room', t => {
+  // Review round 2: the choice made last decides, not the room opened last.
+  const fixture = solo(t);
+  const { store, ana, ben, decide, room } = fixture;
+  decide(room.id, 'matches', 'ana', 'confirm');
+  decide(room.id, 'matches', 'ben', 'confirm');
+  const ga2 = ana([...anaNodes, extra(1)]);
+  const second = store.openRoom({ graphIds: [ga2.id, ben(benNodes, ga2.id).id] });
+  assert.equal(of(second, 'matches').state, 'agreed');
+  // Ana goes back to the first room and rejects the same content: her last word.
+  decide(room.id, 'matches', 'ana', 'reject');
+  const ga3 = ana([...anaNodes, extra(2)]);
+  const third = store.openRoom({ graphIds: [ga3.id, ben(benNodes, ga3.id).id] });
+  assert.deepEqual(of(third, 'matches').choices, { ana: 'reject', ben: 'confirm' });
+  assert.equal(of(third, 'matches').state, 'rejected');
+  assert.equal(of(third, 'matches').carry.ana.fromRoomId, room.id);
+  assert.deepEqual(third.agreedProposalIds, []);
+});
+
+test('A6: an older pair opened late takes the choices made last, whatever room they are in', t => {
+  const fixture = solo(t);
+  const { store, ana, ben, decide, room, ga, gb } = fixture;
+  decide(room.id, 'matches', 'ana', 'confirm');
+  const ga2 = ana([...anaNodes, extra(1)]);
+  const gb2 = ben(benNodes, ga2.id);
+  const second = store.openRoom({ graphIds: [ga2.id, gb2.id] });
+  decide(second.id, 'matches', 'ana', 'reject');
+  // A third pair of snapshots of the same sessions, opened after both: the reject is the last word.
+  const ga3 = ana([...anaNodes, extra(2)]);
+  const third = store.openRoom({ graphIds: [ga3.id, ben(benNodes, ga3.id).id] });
+  assert.equal(of(third, 'matches').choices.ana, 'reject');
+  void ga; void gb;
+});
+
+test('A6: an earlier room of the same parties in another session, or a renamed node, carries nothing', t => {
+  // Review round 2: the session guard and the node IDs are what make a link the same.
+  const fixture = solo(t);
+  const { store, ana, decide, room, ga } = fixture;
+  decide(room.id, 'matches', 'ana', 'confirm');
+  decide(room.id, 'matches', 'ben', 'confirm');
+  // Ben's party name in another transcript, with the same nodes and link content.
+  const other = store.importTranscript({ provider: 'claude', source: 'ben-2.jsonl', transcript: claude([['user', 'Ben: client calls 4317.'], ['assistant', 'Uses 4317.']], 'c') });
+  const elsewhere = store.publishGraph({ version: 3, sessionId: other.id, party: 'ben', edges: [],
+    nodes: benNodes.map((node, index) => ({ ...node, evidence: cite(index + 1, 'c') })), links: benLinks(ga.id) });
+  const foreign = store.openRoom({ graphIds: [ga.id, elsewhere.id] });
+  assert.deepEqual(of(foreign, 'matches').choices, { ana: null, ben: null });
+  assert.equal(foreign.carry, undefined);
+  // Ana renames the node the match points at, with the same content.
+  const ga2 = ana(anaNodes.map(node => (node.id === 'ship' ? { ...node, id: 'ship-friday' } : node)));
+  const gb2 = store.publishGraph({ ...store.getGraph(fixture.gb.id).packet, links: [{ from: 'client', graph: ga2.id, to: 'ship-friday', type: 'matches' }] });
+  const renamed = store.openRoom({ graphIds: [ga2.id, gb2.id] });
+  assert.deepEqual(of(renamed, 'matches').choices, { ana: null, ben: null });
+  assert.equal(renamed.carry, undefined);
+});
+
+test('A6: a failure while carrying leaves no room, and a failed decision leaves its mark and choice as they were', t => {
+  // Review round 2: the room insert and the carry, and a choice and its mark, are one write.
+  const fixture = solo(t);
+  const { ana, ben, decide, room } = fixture;
+  chooseAll(fixture);
+  const ga2 = ana(relabel(anaNodes, 'port', 'Port 4318'));
+  const gb2 = ben(benNodes, ga2.id);
+  let store = restore(fixture, `CREATE TRIGGER fail_carry BEFORE INSERT ON room_carries BEGIN SELECT RAISE(ABORT, 'test failure'); END;`);
+  try {
+    assert.throws(() => store.openRoom({ graphIds: [ga2.id, gb2.id] }), /test failure/u);
+    assert.equal(store.listRooms({ limit: 10 }).rooms.length, 1, 'only the first room exists');
+  } finally {
+    store.close();
+  }
+  store = restore({ path: fixture.path, store: { close() {} } }, 'DROP TRIGGER fail_carry;');
+  try {
+    const next = store.openRoom({ graphIds: [ga2.id, gb2.id] });
+    assert.deepEqual(next.carry, { carried: 2, reset: 2 }, 'the room is made and filled once the failure is gone');
+    const conflict = of(next, 'conflicts').id;
+    store.close();
+    store = restore({ path: fixture.path, store: { close() {} } }, `CREATE TRIGGER fail_clear BEFORE DELETE ON room_carries BEGIN SELECT RAISE(ABORT, 'test failure'); END;`);
+    assert.throws(() => store.decide(next.id, { proposalId: conflict, party: 'ana', choice: 'reject' }), /test failure/u);
+    const after = of(store.getRoom(next.id), 'conflicts');
+    assert.equal(after.choices.ana, null, 'the choice was not stored without its mark going');
+    assert.equal(after.carry.ana.outcome, 'reset');
+  } finally {
+    store.close();
+  }
+  void decide; void room;
+});
+
 test('A6: version 2 graphs have no node hashes, so a new room starts empty as before', t => {
   const fixture = solo(t, 2);
   const { store, ana, ben, path } = fixture;

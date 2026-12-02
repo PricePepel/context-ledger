@@ -33,6 +33,8 @@ export const roomCarrySchema = `
     PRIMARY KEY (room_id, proposal_id, party),
     CHECK ((outcome = 'carried') = (reason IS NULL))
   ) STRICT;
+  -- When each local choice of a room was last made, found by index when a room is opened.
+  CREATE INDEX IF NOT EXISTS room_choice_log_latest ON room_choice_log (room_id, proposal_id, party, seq);
 `;
 
 /** A version 3 graph's node hashes by node ID; empty for versions 1 and 2 and graphs stored before P2c. */
@@ -80,11 +82,13 @@ export function mountRoomCarry(database, readGraph) {
   return {
     /**
      * Fills a room that was just created, inside the caller's transaction. `graphs` are its
-     * two graphs. For each proposal and party, the most recently opened earlier room in
-     * which that party has a local choice on the same link decides: same node hashes and
-     * no dispute there, and the choice is copied; otherwise the party starts undecided and
-     * the mark says why (a dispute before a changed node). Without node hashes on both
-     * graphs, of this room or of that earlier one, nothing is carried and nothing is marked.
+     * two graphs. For each proposal and party, among the 32 most recently opened earlier
+     * rooms, the local choice on the same link that was made last (by its place in
+     * room_choice_log, so a person's later word in an older room wins; review round 2)
+     * decides: same node hashes and no dispute there, and the choice is copied; otherwise
+     * the party starts undecided and the mark says why (a dispute before a changed node).
+     * Without node hashes on both graphs, of this room or of that earlier one, nothing is
+     * carried and nothing is marked.
      */
     carryInto(roomId, graphs) {
       if (!graphs.every(graph => hashesOf(graph).size > 0)) return;
@@ -96,12 +100,32 @@ export function mountRoomCarry(database, readGraph) {
         WHERE r.id <> $room AND ((ga.session_id = $sx AND ga.party = $px AND gb.session_id = $sy AND gb.party = $py)
           OR (ga.session_id = $sy AND ga.party = $py AND gb.session_id = $sx AND gb.party = $px))
         ORDER BY r.rowid DESC LIMIT $n`).all({ $room: roomId, $sx: x.sessionId, $px: x.party, $sy: y.sessionId, $py: y.party, $n: maxEarlierRooms });
-      const settled = new Set();
-      const total = wanted.size * 2;
+      // Each local choice of those rooms on a wanted link, with when it was made.
+      const latestMade = statement(`SELECT c.proposal_id AS proposalId, c.party, c.choice, (SELECT max(l.seq) FROM room_choice_log l
+        WHERE l.room_id = c.room_id AND l.proposal_id = c.proposal_id AND l.party = c.party) AS made FROM room_choices c WHERE c.room_id = ?`);
+      const candidates = [];
       for (const row of earlier) {
-        if (settled.size === total) break;
-        const local = byProposal(statement('SELECT proposal_id AS proposalId, party, choice FROM room_choices WHERE room_id = ?').all(row.id));
-        if (local.size === 0) continue;
+        const made = latestMade.all(row.id);
+        if (made.length === 0) continue;
+        const keyOf = new Map([...linksBetween([readGraph(row.a), readGraph(row.b)])].map(([key, link]) => [link.id, key]));
+        for (const entry of made) {
+          const key = keyOf.get(entry.proposalId);
+          if (key !== undefined && wanted.has(key)) candidates.push({ ...entry, key, row });
+        }
+      }
+      // The latest first; a choice with no log entry (impossible after version 9) counts as oldest.
+      candidates.sort((p, q) => (q.made ?? 0) - (p.made ?? 0));
+      const settled = new Set();
+      const decided = new Map();
+      for (const candidate of candidates) {
+        const mark = `${candidate.key}\0${candidate.party}`;
+        if (settled.has(mark)) continue;
+        settled.add(mark);
+        if (!decided.has(candidate.row.id)) decided.set(candidate.row.id, { row: candidate.row, entries: [] });
+        decided.get(candidate.row.id).entries.push(candidate);
+      }
+      for (const { row, entries } of decided.values()) {
+        const local = byProposal(entries);
         const olderGraphs = [readGraph(row.a), readGraph(row.b)];
         const hashed = olderGraphs.every(graph => hashesOf(graph).size > 0);
         const before = linksBetween(olderGraphs);
@@ -116,10 +140,8 @@ export function mountRoomCarry(database, readGraph) {
           const old = before.get(key);
           if (!old) continue;
           for (const party of [x.party, y.party]) {
-            const mark = `${key}\0${party}`;
             const choice = [...local.get(old.id)?.get(party) ?? []][0];
-            if (settled.has(mark) || choice === undefined) continue;
-            settled.add(mark);
+            if (choice === undefined) continue;
             // That party's last word was on content without hashes: it cannot be compared, so
             // nothing is carried and nothing is claimed about it.
             if (!hashed) continue;

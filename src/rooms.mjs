@@ -200,7 +200,9 @@ export function mountRooms(database, readGraph, graphProject = () => null) {
       // in the same transaction; a room that exists is left as it is.
       database.exec('BEGIN IMMEDIATE');
       try {
-        if (Number(insertRoom.run(id, first, second).changes) > 0) carry.carryInto(id, graphs);
+        // The graphs are read again under the lock: a graph stored before P2c may have gained
+        // its node hashes from a republish since (review round 2).
+        if (Number(insertRoom.run(id, first, second).changes) > 0) carry.carryInto(id, graphIds.map(readGraph));
         database.exec('COMMIT');
       } catch (error) {
         database.exec('ROLLBACK');
