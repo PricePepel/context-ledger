@@ -8993,3 +8993,39 @@ Clarifications:
 
 - Q: Does A0 answer whether to pivot to a Hermes-like agent system? → A: No. Card E0 holds that question; A0 says what each answer means for the protocol choice (recommended answer taken, the owner being away).
 - Q: May outside pages be quoted at length? → A: No. One short sentence is quoted and the rest is paraphrased with its source (recommended answer taken).
+
+## A4 — Briefing of what changed (defined 2026-12-01, before the code)
+
+Today a hand-off is a whole snapshot: an agent that read a party's earlier graph gets the full briefing again when the party publishes a new one. `context_for` (the MCP tool and `GET /api/graphs/:id/context`) takes an optional `since: <graph ID>`, an older snapshot of the same party that the reader already has. The briefing then holds only what differs, computed with the G11 diff (`src/diff.mjs`), and names the current decisions and constraints it did not repeat, as G9c does.
+
+What a `since` briefing holds, in the briefing's usual sections and order:
+
+- **Nodes:** the nodes of the newer graph that were added or changed (kind, label, status or addressee, or its citations when both graphs cite the same session), and the nodes whose derived state changed: a decision newly superseded, a question newly answered or opened, an action that became or stopped being ready.
+- **Edges and links:** only the added ones, also when one end is a node that is not repeated.
+- **State:** the usual lists, which name shown nodes and count the rest (G9b); one `left out: <kind> <id>: <label>` line for each current decision and constraint that is not shown (G9c); one `removed: <kind> <id>: <label>` line for each node of the older graph that is gone; `removed edge:` and `removed link:` lines for edges and links that are gone while their nodes stayed; and a last line that starts with `since:`. It names the older graph, counts each kind of change, says how many of the graph's nodes are shown and how to read the whole graph.
+
+| Eval | Expected |
+| --- | --- |
+| Unchanged without `since` | Every briefing and meter without `since` is byte for byte what it was: the golden test of G9 still passes, and a new test compares unscoped and scoped briefings of the fixture before and after. |
+| Changed only | For two snapshots that add, change, supersede, answer and remove: each added and changed node has its node line; the superseded decision and the answered question have theirs; no unchanged node has a node line; each added edge and link appears once; each removed node, edge and link has its `removed` line. |
+| Left out | Each current decision and constraint without a node line has one `left out:` line; a shown one has none. |
+| Nothing changed | `since` equal to the graph, or a snapshot with the same content, gives a briefing with no node line, no `left out:` line and the last line `since: nothing changed since graph <ID>`. |
+| With a question | The question picks among the changed nodes only. The scope line counts changed nodes and says how to read every change; the `since:` line stays last. |
+| With a budget | A budget still needs a question. The `removed` and `since:` lines count toward it; the result fits it or is refused with the existing message. |
+| Refused | Fixed messages that echo nothing: a malformed or repeated `since`; a `since` that is no graph on this ledger; a version 1 graph on either side; another party's graph; a graph of another session outside the project; a `since` published after the graph. Over MCP a malformed `since` reaches no ledger. |
+| Escaped | A control, format or bidi character in the label of a removed node prints as an escape and cannot add a line. |
+| Meter | With `since` the meter adds `since: { graphId, fullGraphTokens, share }`: the estimate of the full briefing of the same graph and this briefing's share of it. Without `since` the meter has no such key. |
+| Paging | Over MCP the reassembled pages of a `since` briefing equal the HTTP briefing byte for byte. Each continuation note names `since` with its ID, so the next call reads the same briefing; a `since` briefing and the full one are cached apart. |
+| Measured | On the D4 roaster chat (`demo/roaster.mjs`, synthetic): a graph of the client's first word, published from the first part of the chat, and a graph of the final word, published from the whole chat. The test records the estimated tokens of the `since` briefing against the full one and checks that every changed fact (terracotta, 15:00, closed on Tuesdays, oat latte $5.25, no wholesale section, no online ordering, never say gluten-free, the Bean Club, phone and email) is in the `since` briefing with its node line, and that each replaced value is named as removed or superseded. |
+
+Not measured here: whether a model answers as well from the `since` briefing as from the full one. That needs paid model runs (the D4 runner) and Ruslan's yes to spend; the check above is that the changed facts are present, which is what such an answer depends on.
+
+Synthetic data only: the G11 orbit fixture (`tests/graph/diff.test.mjs`) and the roaster chat.
+
+Clarifications:
+
+- Q: How does `since` combine with `question`? → A: `since` chooses the candidates, the question then picks among them: a changed node that matches, and changed nodes one edge away. An unchanged node is never shown with `since`. Recommended answer taken; the owner was away.
+- Q: Does `budget` work with `since` alone? → A: No. A budget drops nodes in the order the question ranks them, and without a question there is no order, so "budget needs a question" stays. Recommended answer taken.
+- Q: What is said when nothing changed? → A: A short briefing: the header, the state lists (which count what is not repeated) and `since: nothing changed since graph <ID>`. It has no `left out:` lines, because the reader's copy is current and naming every decision again is the cost this card removes. Recommended answer taken.
+- Q: What may be given as `since`? → A: A version 2 or 3 graph of the same party, published no later than the graph, in the same session or in a session of the same project (the rule rooms use for a newer graph, G11 and P2a). Party names are self-asserted, so the project is the boundary. A newer graph as `since` is refused rather than read backwards: `graph_diff` already answers that. Recommended answer taken.
+- Q: An appended transcript is a new session, and the diff compares citations with their session, so every node would count as changed. Is that wanted? → A: No. When the two graphs cite different sessions a node whose only difference is its citations is not a change, and the `since:` line says citations were not compared. Within one session a changed citation is a change, as in G11. Recommended answer taken; without it the common flow (import again, publish again) would return the whole graph.
