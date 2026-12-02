@@ -8,6 +8,22 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: R3 room sync between two machines (2026-12-01)
+
+PR #131 (`claude/r3-room-sync-99ba60`). It adds `ledger room push <room-id> --out <file> | --relay <url> [--full]` and `ledger room pull <file> | --from <code> [--as <party>]`, with `room status`, `room forget` and `room renew-origin` (`src/room-sync.mjs`, `src/room-update.mjs`, `src/cli/commands/room.mjs`). They move one room's choices and review events between the two machines whose parties made its graphs. Schema version 9 adds:
+
+- a choice log, filled by triggers;
+- an origin ID for each ledger;
+- tables that hold pulled data apart from the local review chain.
+
+Decisions are ADR-24 in `docs/architecture.md` §17. User docs are the "Keep a room in step" section of `docs/user/how-to/share-a-graph.md` (H23 moved it from `docs/parcels.md`). A pulled choice counts only for the other party, never for this machine's own, so no update can agree a proposal. Updates are linked in a chain per room, and a history that changed is refused; a restored machine renews its origin and the other forgets the old one.
+
+It touches sharing between machines, so Ruslan reviews and merges it himself.
+
+Next owner:
+- R3b (Backlog) prunes pulled data.
+- Signing parcels and updates with the P4a key is still a later card.
+
 ## Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
 
 Branch `claude/g9c-scoped-briefing-a6be6d`. A `context_for` briefing scoped to a question now ends its state section with one `left out: <kind> <id>: <label>` line per current decision and constraint it did not show, so an agent that asked a narrow question sees which requirements it missed (D4 round 1). Labels pass through `inlineText`. The lines count toward the budget. Because they can make a briefing with fewer nodes longer, `scopedText` tries every node count from the most down and refuses with the smallest size seen. Unscoped briefings are unchanged byte for byte. The eval, results and three review rounds (Sonnet, since Codex was rate-limited) are in the G9c section of [the eval log](evals.md).
