@@ -8975,3 +8975,24 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 ### R3 human review and merge (2026-12-01)
 
 Ruslan approved the change, including ADR-24's restore design (a restored machine runs `room renew-origin`, the other runs `room forget`; no in-place replace), with the words "approve everything that's green", relayed by the coordinating session. PR #131 was merged as f5affbd, with all 16 CI checks passing on a3506fd. Card R3b holds the non-blocking findings.
+
+## E1 — First five minutes (defined 2026-12-01, before the code)
+
+Why: E0's walk through a fresh install ([experience-analysis.md](experience-analysis.md), section 3) found that a new user is told to run a command that does not exist on an installed copy, is not told that `localhost` is the wrong address, meets two empty pages with no next step, and must type 64-character graph IDs by hand. Ruslan said yes to building E1 on 2026-12-01.
+
+Change: message text and browser code only. No route, host check or session check changes.
+
+Clarifications:
+- Q: Should a page opened at `localhost` redirect to `127.0.0.1`? → A: No. A redirect touches the server's host handling and is Ruslan's open decision (analysis, section 6). The page says which address to open and links it.
+- Q: The sign-in page's own fallback sentence is written in the browser, which cannot know how the server was started. → A: That one sentence names both commands. The sentences the server writes name the command of the copy that is running.
+- Q: Which pages get the `localhost` note? → A: The library, where the walk met the problem. The console and the swarm page share `session.js`, which is sign-in code and stays untouched.
+- Q: Pickers or suggestions for graph IDs? → A: Suggestions on the existing inputs (a `datalist` filled from `GET /api/graphs`), so a typed or pasted ID works exactly as before and no control is replaced.
+
+Acceptance (synthetic data only):
+- E1.1. A request without credentials to a checkout server gets 401 with the sentence it had before, byte for byte (`npm run ledger -- login`). The same request to a server started through `bin/context-ledger.mjs` gets the sentence with `context-ledger login`. A spent sign-in code is answered the same two ways.
+- E1.2. The sign-in page opened without a code shows a sentence that names both `context-ledger login` and `npm run ledger -- login`.
+- E1.3. The library opened at `http://localhost:<port>/` shows a note that sign-in works only at `127.0.0.1`, with a link to `http://127.0.0.1:<port>/`. Opened at `127.0.0.1` the note is hidden.
+- E1.4. An empty archive says where Claude Code and Codex keep their session files. With one transcript the status is the count, as before; a search with no match still says "No matching transcripts."
+- E1.5. The console's empty graph links `/console/?demo` in live mode. In demo mode it has no such link.
+- E1.6. The Room and Review graph inputs suggest the ledger's newest graphs, each labelled with its party, session title and date; choosing one fills the graph's ID, and the form then opens the room or the review as a typed ID does. A party name or title that holds markup is shown as text. With no graphs, or signed out, there are no suggestions and no new error message.
+- E1.7. `node scripts/check.mjs` passes, and every existing test passes with at most the sentence of E1.2 changed in its expectation.
