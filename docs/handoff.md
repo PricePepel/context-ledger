@@ -8,6 +8,20 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint — A0 agent-to-agent communication analysis (2026-12-01)
+
+Branch `claude/a2a-communication-research-a2b864`, docs only. [a2a-communication.md](a2a-communication.md) surveys how agents exchange context today, from sources opened on 2026-12-01: A2A 1.0, MCP 2026-07-28, ACP (archived, merged into A2A), AGNTCY, ANP, and the hand-offs in Claude Code, Codex, the OpenAI Agents SDK, LangGraph, AutoGen with Microsoft Agent Framework, and CrewAI. It then sets the ledger against them and proposes cards A1 to A9.
+
+- **Finding.** No protocol covers shared memory or says where a statement came from, so nothing replaces the cited graph. Every one of them has what the ledger lacks: change notices, a record of who read what, and (in AGNTCY and ANP) keys for identity.
+- **A fact to act on.** `src/mcp.mjs` speaks MCP revisions up to 2025-06-18 with the `initialize` handshake. The current revision, 2026-07-28, is stateless and says a modern client that meets such a server fails. Whether Claude Code and Codex already send modern requests was not verified.
+- **Recommendation.** Keep the graph as the one memory behind MCP. Treat the warm and mapped caches as a transport choice under one hand-off, not as lanes beside the graph, and keep the latent team as research. No A2A server now.
+- **Measured.** `tools/list` is 14 tools and 11,606 characters; the three latent tools are 4,020 of them.
+
+Next owner:
+- A1 (current MCP revision), A2 (inbox) and A3 (read receipts) need no GPU, no spend and no decision. Start with A1.
+- A7 (keys) waits for Ruslan's yes, A8 for a spend decision, A9 for the pivot decision that card E0 holds.
+- The outside pages change. Open them again before building on a detail; the document lists what was not verified.
+
 ## Current checkpoint: R3 room sync between two machines (2026-12-01)
 
 PR #131 (`claude/r3-room-sync-99ba60`). It adds `ledger room push <room-id> --out <file> | --relay <url> [--full]` and `ledger room pull <file> | --from <code> [--as <party>]`, with `room status`, `room forget` and `room renew-origin` (`src/room-sync.mjs`, `src/room-update.mjs`, `src/cli/commands/room.mjs`). They move one room's choices and review events between the two machines whose parties made its graphs. Schema version 9 adds:

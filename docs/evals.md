@@ -8975,3 +8975,21 @@ From round 10 on, only these block the merge: a high finding; or a medium that t
 ### R3 human review and merge (2026-12-01)
 
 Ruslan approved the change, including ADR-24's restore design (a restored machine runs `room renew-origin`, the other runs `room forget`; no in-place replace), with the words "approve everything that's green", relayed by the coordinating session. PR #131 was merged as f5affbd, with all 16 CI checks passing on a3506fd. Card R3b holds the non-blocking findings.
+
+## A0 — Agent-to-agent communication analysis (defined 2026-12-01, before the document)
+
+Card A0, docs only. What is checked: `docs/a2a-communication.md` answers five questions (what exists, where the ledger stands, what is weak today, whether the structure is right, how to improve it). It passes when:
+
+1. every outside claim names a source that was opened on 2026-12-01, and the source list gives each URL;
+2. every claim about the ledger names the file or eval that shows it, and a reader who opens that file finds it;
+3. what was read, what was measured and what is inferred are told apart;
+4. each recommended change is a Backlog card with what it needs and the eval that would show it worked;
+5. the negative results on record are respected (C13, C14, C15, C17, L4, X1);
+6. `node scripts/check.mjs` and `node scripts/doc-links.mjs` pass.
+
+Synthetic data: none is needed; no transcript is read. The one measurement is the size of `tools/list` from `node src/mcp.mjs`.
+
+Clarifications:
+
+- Q: Does A0 answer whether to pivot to a Hermes-like agent system? → A: No. Card E0 holds that question; A0 says what each answer means for the protocol choice (recommended answer taken, the owner being away).
+- Q: May outside pages be quoted at length? → A: No. One short sentence is quoted and the rest is paraphrased with its source (recommended answer taken).
