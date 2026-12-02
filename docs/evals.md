@@ -9009,11 +9009,13 @@ Clarifications:
 | 1 | c1b2307 | 0 | 9 | 7 |
 | 2 | d822179 | 0 | 6 | 5 |
 | 3 | bb91826 | 0 | 7 | 10 |
+| 4 | 4ba091c | 0 | 7 | 8 |
 
-Every finding of rounds 1 to 3 was fixed in the text. A document has no code to test, so the fixes carry no regression tests; the checks above were run again after each round. What the rounds changed, by kind:
+Every finding of rounds 1 to 4 was fixed in the text. A document has no code to test, so the fixes carry no regression tests; the checks above were run again after each round. What the rounds changed, by kind:
 
 - **Claims wider than their evidence.** The first draft said every surveyed system had push, read records and verified identity, that latent hand-offs "carry no facts", and that L4 proved every route needs a mapper or the hub. Each now names the systems, cards and numbers that support it.
 - **The ledger described wrongly.** G9b was cited as a missed pull; it was a misleading scoped reply. D4's 12 requests were 12 tool requests, 9 of them pages. Parcels, relay payloads, room updates and signed folders were described as one protection; each is now described apart. A third MCP client can publish against an imported session and cite artifacts.
 - **Proposals read as facts.** The three-level model, the common receipt (E5, on another branch) and hiding `latent_team` are now marked as proposed.
 - **Card evals that could pass without showing anything.** A1 names the error a modern client must get. A2's notices need a resource to subscribe to. A3 records what was served, not what a model read. A5 has three cases. A8 stores a processed-through position, since the last cited line is not one. A2, A4, A6, A7, A8 and A9 have pass conditions.
 - **Sources.** Direct URLs for every entry, keys on table cells, and the scope of each "not found".
+- **Round 4.** Two claims about the ledger were wrong and are corrected: a user with a trained checkpoint can load a direct mapper (`LATENT_MAPPER`), and `latent_read` also cites file lines. The other five medium findings were holes in the proposed evals of A2, A3, A4, A7 and A9 (a pass with no gain over the baseline, receipts that mix two views, removed nodes, a stripped signature, paging that A2A does not define); each is closed in the card text.
