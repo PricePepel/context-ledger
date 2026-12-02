@@ -65,6 +65,14 @@ test('card H28: with accepted bodies, a stale part passes and an edited one fail
   }
 });
 
+test('card H28: a push that creates a branch (base all zeros) is checked against origin/main', () => {
+  // CI passes github.event.before, which is all zeros for a new branch; this repository's
+  // generated parts match origin/main's or the fresh build, so the check passes.
+  const out = execFileSync(process.execPath, ['scripts/docs-index.mjs', '--check', '--base', '0'.repeat(40)], { cwd: repo, encoding: 'utf8' });
+  assert.doesNotMatch(out, /cannot read/u);
+  assert.match(out, /docs-index: (?:card files are fine|up to date)/u);
+});
+
 test('card H28: the three files use the driver, and CI checks against the base branch', () => {
   const attributes = readFileSync(join(repo, '.gitattributes'), 'utf8');
   for (const path of ['docs/delivery-board.md', 'docs/evals.md', 'docs/handoff.md']) {

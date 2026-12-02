@@ -218,7 +218,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const check = process.argv.includes('--check');
   const baseAt = process.argv.indexOf('--base');
-  const base = baseAt > 0 ? process.argv[baseAt + 1] : null;
+  // A push that creates a branch has no commit before it (all zeros): compare with main.
+  const given = baseAt > 0 ? process.argv[baseAt + 1] : null;
+  const base = given && /^0+$/u.test(given) ? 'origin/main' : given;
   const accepted = base ? acceptedAt(root, base) : null;
   if (base && !accepted) console.log(`docs-index: cannot read ${terminalLabel(base)}; checking freshness only`);
   const { problems, stale, edited } = run(root, { check, accepted });
