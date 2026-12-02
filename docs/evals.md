@@ -11454,14 +11454,14 @@ A 26th Codex round, of PR #71 at 3871c43, did not run: the provider refused the 
 
 ### W2 resumed without the GPU: main merged, P4d and P4e kept (2026-11-30 to 2026-12-01)
 
-Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merged in three times, bringing W1, P4d, P4e and the H series through H22.
+Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merged in four times (5ade796, 74b1712, dcb4c8d, abc691e), bringing W1, P4d, P4e, the H series through H23, G9c, D4b, K2 and T1d.
 
 - **`src/secrets.mjs` kept both sides.**
   - From W2: the shared rule table (`rules/secret-rules.json`), the free-text candidates that read every lead on a line, the values each span identified, and the canonical forms.
   - From `main`: P4d's scanner name and version, the quote P4d keeps on each free-text candidate, and P4d's and P4e's copy search with its budgets.
 - **One interaction, fixed.** P4d's copy search builds entries from every raw candidate before they merge. Because W2 reads every lead, a line of N assignments gave N tails, each running to the line end, so a long line could pass P4e's entry budget and the session would be refused. The copy search again keeps one free-text tail per rule per line, as on `main`.
 - **Review W2-26.** The independent review below found that the first version of this fix kept one tail per line across both rules, so a `Bearer` value more than 64 Ki characters after a `password=` value lost its copies. It now keeps one tail per rule per line.
-- **Regression tests.** `tests/secret-merge.test.mjs` holds the other side's rules on the merged scanner:
+- **Regression tests.** `tests/security/secret-merge.test.mjs` holds the other side's rules on the merged scanner:
   - the quote on a free-text candidate;
   - copies of two values on one line;
   - 4,000 assignments on one line, redacted rather than refused;
@@ -11476,7 +11476,12 @@ Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merge
   - `redactSession` to `src/redact-session.mjs` (89 lines), which re-exports `findSecrets` and `scannerName`.
 
   `src/secrets.mjs` is now 663 lines, and the imports run one way.
-- **H22's layout.** W2's tests `test_gateway.py`, `test_gateway_squad.py` and `test_secret_rules.py` moved to `runtime/tests/latent_team/`, with their size-list keys renamed.
+
+  The fourth merge grew `src/latent.mjs` to 836 lines against its 826, since `main` had grown it and W2's output gate sits on top. The answer's print helpers (`hiddenOrBreaking`, `oneLine`) and W2's output gate (`redactionMarker`, `redactedAnswer`) moved unchanged into `src/latent-answer.mjs` (61 lines), and `src/latent.mjs` is 778. The budget entries are left as they are: W3, stacked on W2, still adds to `src/latent.mjs`, and they can be lowered once W3 is merged (review W2-27, Optional).
+- **H22's and H19's layouts.**
+  - W2's Python tests `test_gateway.py`, `test_gateway_squad.py` and `test_secret_rules.py` moved to `runtime/tests/latent_team/`, with their size-list keys renamed.
+  - W2's Node tests `secret-rules.test.mjs` and `secret-merge.test.mjs` moved to `tests/security/`.
+  - Three tests H19 moved (`tests/security/secrets.test.mjs`, `tests/security/sign.test.mjs`, `tests/store/import-agent-messages.test.mjs`) take `main`'s deeper paths with W2's modules, at the same number of lines.
 - **Not rerun, pending.** Evals 7 to 10 run the guarded squad on a tiny CPU model, and the torch checks run in WSL. Neither was rerun for this merge, since Ruslan asked for no model runs. The suites below run without torch.
 
 **Review W2-26 (2026-12-01, of the merge).** Codex hit its usage limit partway through. Before stopping, it confirmed that the moved copy search matches the original apart from `export` keywords, and that without the one-tail rule the 4,000-assignment session is refused. A fresh Claude reviewer on another model (Fable 5.2, read-only) then reviewed the whole merge. It found one medium, the cross-rule tail above, now fixed with its test, and three lows:
@@ -11485,5 +11490,12 @@ Ruslan asked to resume W2 and W3 without GPU or CPU model runs. `main` was merge
 - importers on `main` of `redactSession` from `secrets.mjs` should be checked after the next merge. There were none.
 
 It found no import cycle and nothing else lost from either side.
+
+**Review W2-27 (2026-12-01, a fresh Claude reviewer on Sonnet, read-only, of 986cbb5, the final diff).** No high or medium finding. It found the one-way import graph, the moves (both verbatim), the one-tail-per-rule filter and the parallel long flag sound. Three lows, all fixed in the next commit:
+1. This entry counted three merges, and did not mention the `src/latent.mjs` split or the Node test moves.
+2. Two docs named `tests/secret-merge.test.mjs` at its old path.
+3. Comments, and the `about` text of the generated case files, named old test paths. The generator was fixed and the files regenerated, with the cases unchanged.
+
+One Optional, not taken now: lower the size budgets of `src/secrets.mjs` and `src/latent.mjs` to their new lengths. W3 still adds to `src/latent.mjs`, so this waits until W3 is merged. During its run, P4d's 40,000-line timing test failed once while two Node runs shared the machine, and passed three times alone.
 
 **Repeated findings (AGENTS.md section 4, step 5).** The medium is not a repeat: no earlier review in this log reported the copy search dropping a second rule's tail. It comes from combining two cards' changes, not from a rule broken before.

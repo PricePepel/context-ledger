@@ -2,7 +2,7 @@
 
 rules/secret-rules.json holds the rule data both languages read, and
 rules/secret-conformance.json the cases this file and the node suite
-(tests/secret-rules.test.mjs) both run, so a rule changed in one language only fails one
+(tests/security/secret-rules.test.mjs) both run, so a rule changed in one language only fails one
 of the two suites (the H4 pattern of rules/latent-rules.json).
 """
 import json
@@ -36,7 +36,7 @@ with open(REPO / "rules" / "canonical-cases.json", encoding="utf-8") as handle:
 
 class CanonicalCasesTest(unittest.TestCase):
     """Review W2-9 finding 3: the gateway's canonical forms decide the shared cases exactly as
-    the ledger's (tests/secret-rules.test.mjs runs the same file)."""
+    the ledger's (tests/security/secret-rules.test.mjs runs the same file)."""
 
     def test_every_shared_canonical_case(self):
         from latent_team.gateway import canon_ranges

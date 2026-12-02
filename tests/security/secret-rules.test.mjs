@@ -1,6 +1,6 @@
 // Card W2: the ledger's secret scanner decides the shared cases exactly as the latent
 // runtime's gateway does. rules/secret-rules.json holds the rule data both read, and
-// rules/secret-conformance.json the cases this file and runtime/tests/test_secret_rules.py
+// rules/secret-conformance.json the cases this file and runtime/tests/latent_team/test_secret_rules.py
 // both run, so a rule changed in one language only fails one suite (the H4 pattern).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

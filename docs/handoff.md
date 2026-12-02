@@ -1067,8 +1067,8 @@ Branch `claude/w2-data-gateway`, draft PR #71. W1 (PR #73) merged on 2026-11-29,
 - **Measured.** The scanner finds 100% of the known formats on the synthetic set, with 0% false alarms when look-alikes end their line and 12–14% when prose follows on the line; a canary in no known format is found 0% of the time, which is why declarations matter.
 - **Updated 2026-12-01, without the GPU** (eval log, "W2 resumed without the GPU"). `main` is merged in, through H22.
   - `src/secrets.mjs` keeps W2's shared rules beside P4d's and P4e's copy search. The copy search moved to `src/secret-copies.mjs` and `redactSession` to `src/redact-session.mjs`, to stay within H18's budget.
-  - The copy search keeps one free-text tail per rule per line, as `main` does. Review W2-26 found the cross-rule version, and `tests/secret-merge.test.mjs` covers it.
-  - W2's Python tests are in `runtime/tests/latent_team/`.
+  - The copy search keeps one free-text tail per rule per line, as `main` does. Review W2-26 found the cross-rule version, and `tests/security/secret-merge.test.mjs` covers it.
+  - W2's Python tests are in `runtime/tests/latent_team/`, its Node secret tests in `tests/security/`. The answer's print helpers and W2's output gate moved to `src/latent-answer.mjs` (H18). Review W2-27, of the final diff, found no high or medium.
   - Evals 7 to 10 and the torch checks are not rerun; they need a model run.
 
 Next steps:
