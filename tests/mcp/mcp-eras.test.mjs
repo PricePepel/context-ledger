@@ -145,7 +145,7 @@ test('5: a version the adapter does not speak is answered with error -32022 and 
   }
 });
 
-test('5: the version sent back is cut to 64 code points and has no raw control or bidi character', async t => {
+test('5: the version sent back is the client\'s text cut to 64 code points, written without raw control or bidi characters', async t => {
   const client = mcp(t);
   const hostile = String.fromCodePoint(0x202e) + 'x' + String.fromCodePoint(0x1b) + '[2J' + String.fromCodePoint(0x85) + 'y'.repeat(200);
   client.send({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: modern({}, hostile) });
@@ -153,8 +153,13 @@ test('5: the version sent back is cut to 64 code points and has no raw control o
   const [line] = client.lines();
   assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
   const { requested } = JSON.parse(line).error.data;
-  // 64 code points are kept: the seven before the run of y, then 57 of the 200.
-  assert.equal(requested, '\\u202ex\\u001b[2J\\u0085' + 'y'.repeat(57));
+  // It decodes to the client's own first 64 code points: the seven before the run of y,
+  // then 57 of the 200 (escaped once, on the wire, since review round 2).
+  assert.equal(requested, [...hostile].slice(0, 64).join(''));
+  assert.equal([...requested].length, 64);
+  const astral = String.fromCodePoint(0x1f600).repeat(70);
+  const cutAstral = await client.request(4, 'server/discover', modern({}, astral));
+  assert.equal(cutAstral.error.data.requested, String.fromCodePoint(0x1f600).repeat(64));
 
   const exact = await client.request(2, 'server/discover', modern({}, 'x'.repeat(64)));
   assert.equal(exact.error.data.requested, 'x'.repeat(64));
@@ -228,6 +233,13 @@ test('7: a modern request id is a string or an integer, and is written without r
   client.send({ jsonrpc: '2.0', id: 1.5, method: 'tools/list', params: modern() });
   const refused = await client.waitFor(message => message.id === null);
   assert.deepEqual(refused.error, { code: -32600, message: 'Request id must be a string or an integer.' });
+  // An id that is no string or number gets the rule of the request's own era (round 2).
+  client.send({ jsonrpc: '2.0', id: true, method: 'tools/list', params: modern() });
+  const refusedTrue = await client.waitFor(message => message.id === null);
+  assert.deepEqual(refusedTrue.error, { code: -32600, message: 'Request id must be a string or an integer.' });
+  client.send({ jsonrpc: '2.0', id: true, method: 'tools/list' });
+  const refusedOld = await client.waitFor(message => message.id === null);
+  assert.deepEqual(refusedOld.error, { code: -32600, message: 'Request id must be a string or a number.' });
   // The handshake path keeps accepting any finite number, as before.
   assert.deepEqual((await client.request(2.5, 'ping')).result, {});
 
@@ -238,9 +250,9 @@ test('7: a modern request id is a string or an integer, and is written without r
   assert.equal(refusedVersion.error.code, -32022);
   const unknown = await client.request(hostileId + '3', 'nope', modern());
   assert.equal(unknown.error.code, -32601);
-  // Lines 0 and 1 answer ids null and 2.5; the three after them are modern answers.
-  assert.equal(client.lines().length, 5);
-  for (const line of client.lines().slice(2)) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  // Lines 0 to 3 answer ids null, null, null and 2.5; the three after them are modern.
+  assert.equal(client.lines().length, 7);
+  for (const line of client.lines().slice(4)) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
 });
 
 test('9: a cancelled modern request gets no response, and the next request is answered', async t => {
@@ -267,6 +279,23 @@ test('9: a cancelled modern request gets no response, and the next request is an
   assert.equal(await client.close(), 0);
   assert.deepEqual(client.messages().map(message => message.id).sort(),
     ['bad-envelope', 'bad-params', 'bad-reason', 'kept', 'never-sent']);
+});
+
+test('9: a cancelled request never answers a later request that reuses its id (review round 2)', async t => {
+  const client = mcp(t, await slowLedger(t, 1500));
+  client.send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: modern({ name: 'graph_read', arguments: { graphId } }) });
+  client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } });
+  // The reused id is answered with its own result while the cancelled call still runs.
+  const reused = await client.request(1, 'tools/list', modern());
+  assert.equal(reused.result.tools.length, 14);
+  // After the cancelled call has ended, id 1 is still answered: nothing stays silenced.
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  const later = await client.request(1, 'tools/list', modern());
+  assert.equal(later.result.tools.length, 14);
+  assert.equal(await client.close(), 0);
+  const answers = client.messages();
+  assert.equal(answers.length, 2, 'the cancelled graph_read is never answered');
+  for (const answer of answers) assert.equal(answer.result.tools.length, 14);
 });
 
 test('9: a cancelled handshake request is still answered, as before', async t => {

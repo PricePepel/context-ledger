@@ -3,7 +3,6 @@
 // answered on its own, with nothing remembered from earlier requests. The handshake era
 // (initialize, then bare requests) stays in src/mcp.mjs; one process answers both, and
 // select() below decides which era a request belongs to.
-import { terminalLabel } from '../text.mjs';
 import { RpcError, isObject } from './common.mjs';
 
 /** The versions this adapter accepts in a request's _meta, newest first. */
@@ -22,9 +21,19 @@ const unsupportedProtocolVersion = -32022;
 // hold nothing about the caller. Five minutes is the hint the specification's examples use.
 const cacheHints = { ttlMs: 300_000, cacheScope: 'public' };
 
-// The version a client sent goes back to it in an error. It is the client's own text, so
-// it is cut to 64 code points and its control, format and bidi characters are escaped.
-const shownVersion = version => terminalLabel([...version].slice(0, 64).join(''));
+// The version a client sent goes back to it in an error, cut to its first 64 code points.
+// The string is walked only that far, since a line may hold 16 MiB (review round 2). Its
+// control, format and bidi characters are escaped when the whole answer is written
+// (send() in protocol.mjs), so it decodes to the client's own text.
+function shownVersion(version) {
+  let shown = '';
+  let count = 0;
+  for (const character of version) {
+    if (count++ === 64) break;
+    shown += character;
+  }
+  return shown;
+}
 
 // Throws the error the revision names for a request it cannot serve. Both required fields
 // are checked first (-32602: the request is malformed whatever its version), and only a
@@ -42,6 +51,12 @@ function checkRequestMeta(params) {
     throw new RpcError(unsupportedProtocolVersion, 'Unsupported protocol version',
       { supported: modernVersions, requested: shownVersion(version) });
   }
+}
+
+/** True when params carry any of the request fields of the current revision in _meta. */
+export function selectsModern(params) {
+  const meta = isObject(params) && isObject(params._meta) ? params._meta : undefined;
+  return meta !== undefined && requestKeys.some(key => Object.hasOwn(meta, key));
 }
 
 /**
@@ -68,10 +83,7 @@ export function modernEra({ serverInfo, instructions, toolList, callTool }) {
   return function select(method, params) {
     // An initialize request always selects the handshake era, whatever else it carries.
     if (method === 'initialize') return undefined;
-    const meta = isObject(params) && isObject(params._meta) ? params._meta : undefined;
-    const modern = method === 'server/discover' ||
-      (meta !== undefined && requestKeys.some(key => Object.hasOwn(meta, key)));
-    if (!modern) return undefined;
+    if (method !== 'server/discover' && !selectsModern(params)) return undefined;
     checkRequestMeta(params);
     if (!Object.hasOwn(methods, method)) throw new RpcError(-32601, 'Method not found.');
     return methods[method];

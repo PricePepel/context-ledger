@@ -2,6 +2,7 @@
 // stdout carries protocol messages only; diagnostics go to stderr.
 import { terminalLabel } from '../text.mjs';
 import { RpcError, isObject } from './common.mjs';
+import { selectsModern } from './modern.mjs';
 
 const maxLineBytes = 16 * 1024 * 1024;
 
@@ -10,10 +11,11 @@ let methods = {};
 // Chooses the handler for a request of the current, handshake-free revision (card A1);
 // undefined means the request belongs to the handshake era. Set once by serve().
 let selectModern = () => undefined;
-// Modern requests still being answered, and those among them the client has cancelled.
-// The current revision forbids any further message for a cancelled request.
+// Modern requests still being answered, one entry per request: { id, cancelled }. The
+// current revision forbids any further message for a cancelled request. An entry, not the
+// bare id, is marked, so a cancelled request cannot silence a later request that reuses
+// its id, nor be answered under that id (review round 2).
 const inFlight = new Set();
-const cancelled = new Set();
 let outputClosed = false;
 
 // A modern answer is written with every control, format and bidi character as a JSON
@@ -36,7 +38,7 @@ const sendError = (id, code, message, data, modern) => send({
 function notified({ jsonrpc, method, params }) {
   if (jsonrpc !== '2.0' || method !== 'notifications/cancelled' || !isObject(params)) return;
   if (params.reason !== undefined && typeof params.reason !== 'string') return;
-  if (inFlight.has(params.requestId)) cancelled.add(params.requestId);
+  for (const entry of inFlight) if (entry.id === params.requestId) entry.cancelled = true;
 }
 
 async function dispatch(message) {
@@ -54,7 +56,12 @@ async function dispatch(message) {
     return sendError(validId ? id : null, -32600, 'Invalid JSON-RPC 2.0 request.');
   }
   if (!hasId) return; // Notification: never answered.
-  if (!validId) return sendError(null, -32600, 'Request id must be a string or a number.');
+  if (!validId) {
+    // A modern request is told the rule of its own revision; the handshake wording stays.
+    const modernShape = method === 'server/discover' || (method !== 'initialize' && selectsModern(params));
+    return sendError(null, -32600, modernShape ? 'Request id must be a string or an integer.' :
+      'Request id must be a string or a number.', undefined, modernShape);
+  }
 
   // selectModern returns a handler or throws for a modern request, so both mean modern.
   let handler;
@@ -76,17 +83,15 @@ async function dispatch(message) {
     if (params !== undefined && !isObject(params)) return sendError(id, -32602, 'params must be an object.');
     handler = methods[method];
   }
-  if (modern) inFlight.add(id);
+  const entry = { id, cancelled: false };
+  if (modern) inFlight.add(entry);
   try {
     const result = await handler(params ?? {});
-    if (!(modern && cancelled.has(id))) send({ id, result }, modern);
+    if (!entry.cancelled) send({ id, result }, modern);
   } catch (error) {
-    if (!(modern && cancelled.has(id))) sendFailure(id, method, error, modern);
+    if (!entry.cancelled) sendFailure(id, method, error, modern);
   } finally {
-    if (modern) {
-      inFlight.delete(id);
-      cancelled.delete(id);
-    }
+    inFlight.delete(entry);
   }
 }
 
