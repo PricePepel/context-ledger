@@ -1,6 +1,6 @@
 ## Current checkpoint — P1d delete a session (2026-11-17)
 
-Branch `ruslan/p1d-session-delete`, from `main` 3a17536. This is the first part of card P1d (Delete and retention, defined in PR #37's board). Results and both Codex review rounds are under "P1d — Delete a session" in [the eval log](../evals.md).
+Branch `ruslan/p1d-session-delete`, from `main` 3a17536. This is the first part of card P1d (Delete and retention, defined in PR #37's board). Results and both Codex review rounds are under "P1d — Delete a session" in [the eval log](../evals/P1d.md).
 
 What changed:
 

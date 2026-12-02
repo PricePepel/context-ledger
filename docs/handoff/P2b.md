@@ -1,6 +1,6 @@
 ## Current checkpoint — P2b message-key and artifact citations (2026-11-21)
 
-PR #59, branch `claude/p2b-citations`. Read the P2b section of [the eval log](../evals.md) and ADR-7b in [the architecture](../architecture.md) §12.
+PR #59, branch `claude/p2b-citations`. Read the P2b section of [the eval log](../evals/P2b.md) and ADR-7b in [the architecture](../architecture.md) §12.
 
 - Packet version 3 cites `{ message: <P1c key> }` or `{ artifact: <id> }`; versions 1 and 2 are unchanged. The stored graph adds `citations` (lines and artifact rows per node), which every reader uses.
 - Artifacts (commit, pull request, file) are registered per project with `ledger artifact add|list` or `/api/artifacts`; schema version 4.

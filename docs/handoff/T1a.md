@@ -1,6 +1,6 @@
 ## Current checkpoint — mapper hub designed, nothing trained (T1a, 2026-11-27)
 
-Branch `claude/t1-mapper-hub-a864f6`. [mapper-hub.md](../mapper-hub.md) is the design: every model gets an encoder into a shared space and a decoder out of it, so a library of N models needs 2N parts where direct mappers need N × (N − 1). The eval and its pass rule are in [evals.md](../evals.md) under T1a, fixed before any run. No GPU was used and no model was downloaded.
+Branch `claude/t1-mapper-hub-a864f6`. [mapper-hub.md](../mapper-hub.md) is the design: every model gets an encoder into a shared space and a decoder out of it, so a library of N models needs 2N parts where direct mappers need N × (N − 1). The eval and its pass rule are in [evals.md](../evals/T1a.md) under T1a, fixed before any run. No GPU was used and no model was downloaded.
 
 - **Proven on CPU:** a direct mapper cut at its own seam (each block's `mem_norm` and `mem` against everything else) gives bit-identical output, so a split hub loses nothing by being split. Whether shared parts keep direct quality is not known and is what the eval measures.
 - **`runtime/latent_hub/`:** `hub.py` (the split, and two mappers chained through a pivot model's cache), `library.py` (manifest, build keys, checksums, route choice, refusals by name, verified download; standard library only), `plan.py` (part counts and sizes). 39 tests in `runtime/tests/test_latent_hub.py`; 10 need torch. Nothing is wired into the runtime or the MCP tool.

@@ -2,14 +2,15 @@
 //   node scripts/docs-index.mjs          rebuild the generated parts
 //   node scripts/docs-index.mjs --check  exit 1 if a generated part is stale or a card file is wrong
 // docs/cards/<ID>.md holds a card's board row; docs/evals/<ID>.md its eval and review
-// rounds; docs/handoff/<ID>.md its checkpoints, newest first. Only the text between the
-// BEGIN and END GENERATED markers in docs/delivery-board.md, docs/evals.md and
+// rounds; docs/handoff/<ID>.md its checkpoints, new ones at the top. Only the text between
+// the BEGIN and END GENERATED markers in docs/delivery-board.md, docs/evals.md and
 // docs/handoff.md is written. A conflict there is fixed by running this again, never by
 // hand. Node built-ins and src/text.mjs only; not part of the package.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
+import { sectionHeadings } from './check-structure.mjs';
 
 export const states = ['In progress', 'In review', 'Ready', 'Backlog', 'Done'];
 const cardId = /^[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/u;
@@ -101,9 +102,10 @@ export function build(root) {
     .map(file => `- [${file.id}](evals/${file.name}): ${linkText(firstHeading(file.text))}`);
   // A card's newest checkpoint is its level-2 heading with the latest date, wherever it is
   // in the file (H17 round 1: two old files were not newest first); with no dated heading,
-  // the first one.
+  // the first one. Headings are read by the fence-aware scan, so an example in a code
+  // fence is never taken for a checkpoint (H17 round 3).
   const newestCheckpoint = text => {
-    const headings = text.split('\n').filter(line => /^## /u.test(line)).map(line => line.slice(3).trim());
+    const headings = sectionHeadings(text).map(found => found.heading.slice(3).trim());
     const dated = headings.map(heading => ({ heading, date: newestDate(heading) })).filter(entry => entry.date);
     return dated.sort((a, b) => b.date.localeCompare(a.date))[0] ?? { heading: headings[0] ?? firstHeading(text), date: '' };
   };
@@ -135,8 +137,9 @@ export function withPart(text, name, body) {
   const isEnd = line => new RegExp(`^<!-- END GENERATED: ${name} -->\\r?\\n?$`, 'u').test(line);
   const begins = lines.flatMap((line, index) => (isBegin(line) ? [index] : []));
   const ends = lines.flatMap((line, index) => (isEnd(line) ? [index] : []));
-  // Every mention counts, two on one line included.
-  const mentions = (text.match(new RegExp(`GENERATED: ${name}\\b`, 'gu')) ?? []).length;
+  // Every marker comment counts, two on one line included; prose that names the part does
+  // not (H17 round 3).
+  const mentions = (text.match(new RegExp(`<!-- (?:BEGIN|END) GENERATED: ${name}\\b`, 'gu')) ?? []).length;
   if (begins.length !== 1 || ends.length !== 1 || mentions !== 2 || ends[0] < begins[0]) return null;
   const generated = body ? `${body.split('\n').join(eol)}${eol}` : '';
   return lines.slice(0, begins[0] + 1).join('') + generated + lines.slice(ends[0]).join('');

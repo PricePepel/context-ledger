@@ -8,12 +8,12 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
-Since H17 each card's checkpoints are in `docs/handoff/<ID>.md`, newest first; `docs/handoff/history.md` holds the checkpoints from before H17 that name no card. The list below is the newest checkpoint of each card. A branch cut before H17 that edited the old shared files: see [H17's checkpoint](handoff/H17.md) for where each change now goes.
+Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at the top; a few old files keep their original order); `docs/handoff/history.md` holds the checkpoints from before H17 that name no card. The list below is each card's newest dated checkpoint, newest first. A branch cut before H17 that edited the old shared files: see [H17's checkpoint](handoff/H17.md) for where each change now goes.
 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
-- 2026-12-01 [H17](handoff/H17.md): Current checkpoint — H17 one file per card (2026-12-01)
+- 2026-12-01 [H17](handoff/H17.md): Current checkpoint вЂ” H17 one file per card (2026-12-01)
 - 2026-12-01 [H19](handoff/H19.md): Current checkpoint — H19 tests in folders (2026-12-01)
 - 2026-12-01 [H21](handoff/H21.md): Current checkpoint — H21 re-exports removed (2026-12-01)
 - 2026-12-01 [R3](handoff/R3.md): Current checkpoint: R3 room sync between two machines (2026-12-01)

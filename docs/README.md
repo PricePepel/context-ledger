@@ -53,7 +53,7 @@ Playwright uses synthetic records and a separate test database. See [the handoff
 - [Semantic graph delivery board](graph-delivery.md): the board of the 2026-11 semantic graph wave.
 - [G6 product and eval review](reviews/g6-2026-11-17.md).
 
-Card H17 moves the board, the eval log and the handoff into one folder per card; card H23's second half then moves the process files into `docs/contributing/`.
+Since card H17 each card has three files: its board row in `cards/<ID>.md`, its eval in `evals/<ID>.md` and its checkpoints in `handoff/<ID>.md`; the board, the eval log and the handoff above are built from them. Card H23's second half then moves the process files into `docs/contributing/`.
 
 ### Architecture and contracts
 

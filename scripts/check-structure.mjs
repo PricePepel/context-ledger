@@ -64,11 +64,12 @@ export function sectionHeadings(text) {
     const bare = (index === 0 && line.startsWith(byteOrderMark) ? line.slice(1) : line).replace(/\r$/u, '');
     const indent = bare.length - bare.trimStart().length;
     const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+/u.exec(bare)?.[0];
+    // A non-blank line indented less than the item's content leaves the item and its fence,
+    // and is read as ordinary text. This comes first, so a sibling item that ends the fence
+    // starts an item of its own (H17 round 3).
+    if (fence?.list && bare.trim() && indent < fence.indent) fence = null;
     if (!fence && !comment && listMarker) item = listMarker.length;
     else if (bare.trim() && item !== null && indent < item) item = null;
-    // A non-blank line indented less than the item's content leaves the item and its fence,
-    // and is read as ordinary text.
-    if (fence?.list && bare.trim() && indent < fence.indent) fence = null;
     // Inside an item, an opener may sit up to three spaces past the item's content.
     const inner = item !== null && !listMarker && indent >= item ? bare.slice(item) : null;
     const marker = (inner !== null ? fenceRun.exec(inner) : fenceRun.exec(bare))?.[1];

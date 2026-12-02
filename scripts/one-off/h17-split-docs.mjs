@@ -132,6 +132,25 @@ for (const [name, cardOf, title] of [['evals', evalCard, '# Evals history'], ['h
   out.set(`__preamble_${name}`, preamble.replace(/\n+$/u, ''));
 }
 report.board = { rows: rows.length };
+
+// A card's handoff that sent readers to "the eval log" meant that card's section, which now
+// has its own file, and the other way round; such links point at the card's file. A link
+// in a history file, or for a card without its own file, still points at the index
+// (H17 round 3).
+let retargeted = 0;
+for (const [from, to] of [['handoff', 'evals'], ['evals', 'handoff']]) {
+  for (const [path, text] of out) {
+    const card = path.match(new RegExp(`^docs/${from}/(.+)\\.md$`, 'u'))?.[1];
+    if (!card || card === 'history' || !out.has(`docs/${to}/${card}.md`)) continue;
+    // Not inside inline code: only links the relinking already rewrote begin with "../".
+    const next = text.replace(new RegExp(`\\]\\(\\.\\./${to}\\.md(?:#[^)]*)?\\)`, 'gu'), () => {
+      retargeted += 1;
+      return `](../${to}/${card}.md)`;
+    });
+    out.set(path, next);
+  }
+}
+report.retargeted = retargeted;
 console.log(JSON.stringify(report, null, 2));
 
 if (write) {
@@ -143,5 +162,5 @@ if (write) {
   const marker = (name, body) => `<!-- BEGIN GENERATED: ${name} (node scripts/docs-index.mjs; do not edit by hand) -->\n${body}\n<!-- END GENERATED: ${name} -->\n`;
   writeFileSync(`${root}/docs/delivery-board.md`, `${boardIntro}\n\nEach card is one file in \`docs/cards/<ID>.md\` holding its table row. Edit that file, then run \`node scripts/docs-index.mjs\` to rebuild the table below.\n\n${marker('board', '')}\n${boardOutro}\n`);
   writeFileSync(`${root}/docs/evals.md`, `${out.get('__preamble_evals')}\n\nSince H17 each card's acceptance eval and review rounds are in \`docs/evals/<ID>.md\`; \`docs/evals/history.md\` holds the sections from before H17 that name no card.\n\n${marker('evals', '')}`);
-  writeFileSync(`${root}/docs/handoff.md`, `${out.get('__preamble_handoff')}\n\nSince H17 each card's checkpoints are in \`docs/handoff/<ID>.md\`, newest first; \`docs/handoff/history.md\` holds the checkpoints from before H17 that name no card. The list below is the newest checkpoint of each card.\n\n${marker('handoff', '')}`);
+  writeFileSync(`${root}/docs/handoff.md`, `${out.get('__preamble_handoff')}\n\nSince H17 each card's checkpoints are in \`docs/handoff/<ID>.md\` (new ones go at the top; a few old files keep their original order); \`docs/handoff/history.md\` holds the checkpoints from before H17 that name no card. The list below is each card's newest dated checkpoint, newest first.\n\n${marker('handoff', '')}`);
 }

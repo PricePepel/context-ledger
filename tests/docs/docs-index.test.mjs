@@ -134,9 +134,11 @@ test('card H17 round 1: line endings are kept, a second marker pair is refused, 
   assert.equal(withPart(`x <!-- BEGIN GENERATED: board -->\n${marker('board')}`, 'board', 'y'), null, 'a marker inside a line counts as a mention');
   // H17 round 2: BEGIN and END on one line, plus a real END later, is refused.
   assert.equal(withPart('<!-- BEGIN GENERATED: board --> <!-- END GENERATED: board -->\nx\n<!-- END GENERATED: board -->\n', 'board', 'y'), null);
+  // H17 round 3: prose that names the part is not a marker.
+  assert.equal(withPart(`${marker('board')}See GENERATED: board.\n`, 'board', 'y'), `<!-- BEGIN GENERATED: board (node scripts/docs-index.mjs; do not edit by hand) -->\ny\n<!-- END GENERATED: board -->\nSee GENERATED: board.\n`);
   const root = tree({
     'docs/cards/P3.md': '| P3 Review | A | - | S | Done |\n',
-    'docs/handoff/P3.md': '## Checkpoint — P3 (2026-11-18)\n\nOld.\n\n## Checkpoint — P3 review (2026-11-21)\n\nNewer, but second.\n',
+    'docs/handoff/P3.md': '## Checkpoint — P3 (2026-11-18)\n\nOld.\n\n## Checkpoint — P3 review (2026-11-21)\n\nNewer, but second.\n\n```md\n## Example (2026-12-31)\n```\n',
   });
   try {
     run(root);
