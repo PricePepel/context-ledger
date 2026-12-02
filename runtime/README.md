@@ -40,7 +40,7 @@ WSL2 forwards localhost by default, so a ledger running on Windows reaches the p
 | `LATENT_PORT` | `4320` | Port, bound on 127.0.0.1 only. |
 | `LATENT_STRICT_CITATIONS` | `0` | `1` limits quotes to real file lines and asks for constants' literal values (cycle 9). Measured best with `LATENT_MODEL=Qwen/Qwen2.5-14B-Instruct-AWQ` and `VLLM_MAX_MODEL_LEN=8192`, at about 2.8× the 7B model's time per question. |
 
-`serve-vllm.sh` also reads `VLLM_VENV`, `VLLM_PORT`, `VLLM_MAX_MODEL_LEN` and `VLLM_GPU_UTIL`. Extra arguments are passed to `vllm serve`. Two opt-in speed settings, measured in cycle 11 of [the eval log](../docs/evals.md): `VLLM_NGRAM=1` turns on n-gram speculative decoding (7B reads 29% faster at p50, same accuracy), and `VLLM_KV_FP8=1` stores the KV cache in FP8 on the Triton attention backend (fine with the 14B AWQ model, but it breaks the 7B AWQ model, whose checkpoint has no KV scales). Both are off by default until Ali approves a default change.
+`serve-vllm.sh` also reads `VLLM_VENV`, `VLLM_PORT`, `VLLM_MAX_MODEL_LEN` and `VLLM_GPU_UTIL`. Extra arguments are passed to `vllm serve`. Two opt-in speed settings, measured in cycle 11 of [the eval log](../docs/evals/C11.md): `VLLM_NGRAM=1` turns on n-gram speculative decoding (7B reads 29% faster at p50, same accuracy), and `VLLM_KV_FP8=1` stores the KV cache in FP8 on the Triton attention backend (fine with the 14B AWQ model, but it breaks the 7B AWQ model, whose checkpoint has no KV scales). Both are off by default until Ali approves a default change.
 
 ## Endpoints
 
@@ -90,7 +90,7 @@ The tests run against a fake vLLM (`tests/helpers.py`) that answers per role, re
 
 ## Not verified yet
 
-- These checks need the live model (`docs/evals.md`, cycle 5): warm-cache numbers against real vLLM (`cachedTokens` of at least 90% of the prefix after the reader), answer quality, and whether a 64-token budget is enough for a structured slice. A small budget can cut the synthesizer off, which returns 502.
+- These checks need the live model (`docs/evals/history.md`, cycle 5): warm-cache numbers against real vLLM (`cachedTokens` of at least 90% of the prefix after the reader), answer quality, and whether a 64-token budget is enough for a structured slice. A small budget can cut the synthesizer off, which returns 502.
 - The guard against a symlink swapped in between the check and the read assumes a single local user.
 
 ## Cross-model comparison harness (L2)
@@ -102,7 +102,7 @@ cd runtime
 ~/venvs/latent/bin/python -m latent_compare.run all --out ~/l2-compare/run1
 ```
 
-That one command builds the item sets, runs every model in `latent_compare/models.py` one at a time, runs the mapper pair, and writes `summary.json` and `report.md` (the tables in [the eval log](../docs/evals.md) under L2). Each phase saves a file under `--out` and is skipped when the file exists, so a stopped run resumes; `--models qwen1.5,phi3.5` runs a subset, and `report --out <dir>` rebuilds the tables without a GPU. To add a model, add it to `MODELS`; to add a mapper, add its pair and checkpoint to `MAPPERS`, and that cell stops reading "no mapper yet".
+That one command builds the item sets, runs every model in `latent_compare/models.py` one at a time, runs the mapper pair, and writes `summary.json` and `report.md` (the tables in [the eval log](../docs/evals/L2.md) under L2). Each phase saves a file under `--out` and is skipped when the file exists, so a stopped run resumes; `--models qwen1.5,phi3.5` runs a subset, and `report --out <dir>` rebuilds the tables without a GPU. To add a model, add it to `MODELS`; to add a mapper, add its pair and checkpoint to `MAPPERS`, and that cell stops reading "no mapper yet".
 
 The pure parts (prompts, item sets, scoring, the report, the phases with a fake engine, and the vLLM client against a fake server) are covered by `tests/latent_compare/test_latent_compare.py`, which needs no torch. A model or pair whose last attempt failed is listed in `failures.json` under `--out`, left out of the report, and run again from the start by the next `all`.
 
@@ -116,6 +116,6 @@ cd runtime
 ~/venvs/latent/bin/python -m latent_pairs.report --root ~/l5-mappers --compare ~/l5-mappers/compare --repro ~/l5-mappers/compare-repro --out ~/l5-mappers/report
 ```
 
-The first command can be run again after any interruption: a measured or failed pair is left alone, a pair cut off in stage 2 starts stage 2 again from its stage 1 checkpoint, and no new pair starts once the batch has used its budget (`--budget-hours`, 24 by default). `--pairs phi3.5:qwen1.5,qwen3:qwen1.5` narrows a run. The batch, the recipe and the pairs that cannot be trained on a 16 GB card are in `latent_pairs/plan.py`; the rule a pair passes by is in [the eval log](../docs/evals.md) under L5. The report needs no GPU. Take the GPU lock first (`CLAUDE.local.md`), and do not run the Node or browser suites beside a training run: the training step is bound by one CPU core.
+The first command can be run again after any interruption: a measured or failed pair is left alone, a pair cut off in stage 2 starts stage 2 again from its stage 1 checkpoint, and no new pair starts once the batch has used its budget (`--budget-hours`, 24 by default). `--pairs phi3.5:qwen1.5,qwen3:qwen1.5` narrows a run. The batch, the recipe and the pairs that cannot be trained on a 16 GB card are in `latent_pairs/plan.py`; the rule a pair passes by is in [the eval log](../docs/evals/L5.md) under L5. The report needs no GPU. Take the GPU lock first (`CLAUDE.local.md`), and do not run the Node or browser suites beside a training run: the training step is bound by one CPU core.
 
 `tests/latent_pairs/test_latent_pairs.py` covers the plan, the runner (with a stand-in for the training and measuring processes) and the report without torch.

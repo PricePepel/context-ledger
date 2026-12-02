@@ -13,7 +13,7 @@
 # (--kv-offloading-backend native --kv-offloading-size N, a CPU buffer in GiB), VLLM_KV_DTYPE
 # (--kv-cache-dtype, with --attention-backend TRITON_ATTN for the fp8 and per-token-head types).
 #
-# Opt-in speed settings measured in cycle 11 (docs/evals.md), both off by default:
+# Opt-in speed settings measured in cycle 11 (docs/evals/C11.md), both off by default:
 # - VLLM_NGRAM=1: n-gram (prompt lookup) speculative decoding, 4 draft tokens.
 #   7B: reads 29% faster at p50, same accuracy.
 # - VLLM_KV_FP8=1: FP8 KV cache on the Triton attention backend (FLASH_ATTN on

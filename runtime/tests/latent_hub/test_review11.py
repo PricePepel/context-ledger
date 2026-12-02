@@ -1,4 +1,4 @@
-"""T1d: regression tests for the findings of the Codex reviews, rounds 11 and 14 (docs/evals.md).
+"""T1d: regression tests for the findings of the Codex reviews, rounds 11 and 14 (docs/evals/T1d.md).
 
 Round 11 found a race at open and a hard-link alias on the direct LATENT_MAPPER path; round 14
 found a bind-mount alias. Since round 14, LATENT_MAPPER and LATENT_HUB set together are refused
