@@ -55,7 +55,7 @@ function assertModernResult(result) {
 }
 
 function assertCacheHints(result) {
-  assert.ok(Number.isInteger(result.ttlMs) && result.ttlMs >= 0, 'ttlMs is a non-negative integer');
+  assert.equal(result.ttlMs, 300_000);
   assert.equal(result.cacheScope, 'public');
 }
 
@@ -90,9 +90,10 @@ test('1: a handshake client gets the answers of its own era, with nothing of the
 
 test('2: server/discover names the version, the capabilities and the server', async t => {
   const client = mcp(t);
-  const handshake = await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  // The probe is the first message of a fresh process: nothing may depend on a handshake.
   const { result, error } = await client.request('discover-1', 'server/discover', modern());
   assert.equal(error, undefined);
+  const handshake = await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
   assertModernResult(result);
   assertCacheHints(result);
   assert.deepEqual(result.supportedVersions, ['2026-07-28']);
@@ -142,10 +143,6 @@ test('5: a version the adapter does not speak is answered with error -32022 and 
       }, `${method} with ${version}`);
     }
   }
-  // The version is checked before clientCapabilities, so a client of a later revision
-  // whose other fields differ still learns which version to retry with.
-  const bare = await client.request(++id, 'tools/list', { _meta: { [versionKey]: '2027-01-01' } });
-  assert.equal(bare.error.code, -32022);
 });
 
 test('5: the version sent back is cut to 64 code points and has no raw control or bidi character', async t => {
@@ -156,8 +153,13 @@ test('5: the version sent back is cut to 64 code points and has no raw control o
   const [line] = client.lines();
   assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
   const { requested } = JSON.parse(line).error.data;
-  assert.ok(requested.startsWith('\\u202ex\\u001b[2J\\u0085yyy'), requested);
-  assert.ok(requested.length < 100, 'the echoed version is bounded');
+  // 64 code points are kept: the seven before the run of y, then 57 of the 200.
+  assert.equal(requested, '\\u202ex\\u001b[2J\\u0085' + 'y'.repeat(57));
+
+  const exact = await client.request(2, 'server/discover', modern({}, 'x'.repeat(64)));
+  assert.equal(exact.error.data.requested, 'x'.repeat(64));
+  const cut = await client.request(3, 'server/discover', modern({}, 'x'.repeat(65)));
+  assert.equal(cut.error.data.requested, 'x'.repeat(64));
 });
 
 test('6: a modern request without its required fields is error -32602', async t => {
@@ -178,6 +180,14 @@ test('6: a modern request without its required fields is error -32602', async t 
     ['tools/list', { _meta: { [capabilitiesKey]: {} } }],
     ['tools/call', { name: 'graph_schema', _meta: { [capabilitiesKey]: {} } }],
     ['nope', { _meta: { [versionKey]: '2026-07-28' } }],
+    // A missing required field is reported before the version is judged (review round 1).
+    ['tools/list', { _meta: { [versionKey]: '2027-01-01' } }],
+    ['server/discover', { _meta: { [versionKey]: '1900-01-01', [capabilitiesKey]: 'x' } }],
+    // The two optional modern fields mark a request as modern too, so it is refused and
+    // never run under handshake rules (review round 1).
+    ['tools/call', { name: 'graph_schema', arguments: { version: 1 }, _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' } } }],
+    ['tools/list', { _meta: { 'io.modelcontextprotocol/logLevel': 'debug' } }],
+    ['ping', { _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' } } }],
   ];
   for (const [index, [method, params]] of cases.entries()) {
     const response = await client.request(index + 1, method, params);
@@ -213,22 +223,50 @@ test('8: both eras are answered in one process, each request in its own era', as
   assertModernResult(call.result);
 });
 
+test('7: a modern request id is a string or an integer, and is written without raw bidi characters', async t => {
+  const client = mcp(t);
+  client.send({ jsonrpc: '2.0', id: 1.5, method: 'tools/list', params: modern() });
+  const refused = await client.waitFor(message => message.id === null);
+  assert.deepEqual(refused.error, { code: -32600, message: 'Request id must be a string or an integer.' });
+  // The handshake path keeps accepting any finite number, as before.
+  assert.deepEqual((await client.request(2.5, 'ping')).result, {});
+
+  const hostileId = String.fromCodePoint(0x202e) + 'id' + String.fromCodePoint(0x9b) + String.fromCodePoint(0x2028);
+  const answered = await client.request(hostileId, 'tools/list', modern());
+  assert.equal(answered.result.tools.length, 14);
+  const refusedVersion = await client.request(hostileId + '2', 'tools/list', modern({}, 'nope'));
+  assert.equal(refusedVersion.error.code, -32022);
+  const unknown = await client.request(hostileId + '3', 'nope', modern());
+  assert.equal(unknown.error.code, -32601);
+  // Lines 0 and 1 answer ids null and 2.5; the three after them are modern answers.
+  assert.equal(client.lines().length, 5);
+  for (const line of client.lines().slice(2)) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+});
+
 test('9: a cancelled modern request gets no response, and the next request is answered', async t => {
   const client = mcp(t, await slowLedger(t, 500));
-  client.send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: modern({ name: 'graph_read', arguments: { graphId } }) });
-  client.send({ jsonrpc: '2.0', id: 'kept', method: 'tools/call', params: modern({ name: 'graph_read', arguments: { graphId } }) });
+  const read = id => client.send({ jsonrpc: '2.0', id, method: 'tools/call', params: modern({ name: 'graph_read', arguments: { graphId } }) });
+  for (const id of [1, 'kept', 'bad-envelope', 'bad-reason', 'bad-params']) read(id);
   client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1, reason: 'test' } });
-  // Cancelling an id that is not in flight, or with no params, changes nothing.
-  client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'never-sent' } });
+  // A cancellation that is not well formed is ignored, even when it names a live request.
+  client.send({ jsonrpc: '1.0', method: 'notifications/cancelled', params: { requestId: 'bad-envelope' } });
+  client.send({ method: 'notifications/cancelled', params: { requestId: 'bad-envelope' } });
+  client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'bad-reason', reason: 7 } });
+  client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: ['bad-params'] });
   client.send({ jsonrpc: '2.0', method: 'notifications/cancelled' });
-  const kept = await client.waitFor(message => message.id === 'kept');
-  assert.deepEqual(JSON.parse(kept.result.content[0].text), { graph: { id: graphId } });
-  // The same id may be used again once the cancelled request has ended.
-  const again = await client.request(1, 'tools/list', modern());
-  assert.equal(again.result.tools.length, 14);
+  // Cancelling an id that is not in flight changes nothing, now or for a later request.
+  client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'never-sent' } });
+  client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: '1' } });
+  for (const id of ['kept', 'bad-envelope', 'bad-reason', 'bad-params']) {
+    const response = await client.waitFor(message => message.id === id);
+    assert.deepEqual(JSON.parse(response.result.content[0].text), { graph: { id: graphId } }, id);
+  }
+  const later = await client.request('never-sent', 'tools/list', modern());
+  assert.equal(later.result.tools.length, 14);
+  // Closing stdin lets every request in flight finish, the cancelled one included.
   assert.equal(await client.close(), 0);
-  assert.deepEqual(client.messages().map(message => message.id), ['kept', 1]);
-  assert.equal(client.messages()[1].result.tools.length, 14, 'the only answer to id 1 is the later tools/list');
+  assert.deepEqual(client.messages().map(message => message.id).sort(),
+    ['bad-envelope', 'bad-params', 'bad-reason', 'kept', 'never-sent']);
 });
 
 test('9: a cancelled handshake request is still answered, as before', async t => {
