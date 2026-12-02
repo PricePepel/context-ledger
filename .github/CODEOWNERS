@@ -1,0 +1,11 @@
+# Card H26: changes to these paths request the maintainer's review. The main ruleset
+# still needs no approvals, so this asks for a look; it does not block a merge.
+# Keep each path real: tests/scripts/repo-hygiene.test.mjs fails on one that is gone.
+
+/src/sign.mjs @PricePepel
+/src/export.mjs @PricePepel
+/src/secrets.mjs @PricePepel
+/src/token.mjs @PricePepel
+/tests/security/ @PricePepel
+/.github/ @PricePepel
+/AGENTS.md @PricePepel

@@ -11,6 +11,7 @@ Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overvie
 Since H17 each card's checkpoints are in `docs/handoff/<ID>.md` (new ones go at the top; a few old files keep their original order); `docs/handoff/history.md` holds the checkpoints from before H17 that name no card. The list below is each card's newest dated checkpoint, newest first. A branch cut before H17 that edited the old shared files: see [H17's checkpoint](handoff/H17.md) for where each change now goes.
 
 <!-- BEGIN GENERATED: handoff (node scripts/docs-index.mjs; do not edit by hand) -->
+- 2026-12-02 [H26](handoff/H26.md): H26 repository hygiene files (2026-12-02)
 - 2026-12-01 [D4b](handoff/D4b.md): Current checkpoint — D4b scorer edge cases (2026-12-01)
 - 2026-12-01 [G9c](handoff/G9c.md): Current checkpoint — G9c scoped briefing names what it left out (2026-12-01)
 - 2026-12-01 [H17](handoff/H17.md): Current checkpoint — H17 one file per card (2026-12-01)

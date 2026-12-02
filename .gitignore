@@ -10,3 +10,7 @@ __pycache__/
 *.pyc
 *.pt
 signing-key.pem*
+# Card H26: keys, certificates and local databases never belong in the repository.
+*.pem
+*.key
+*.db

@@ -42,6 +42,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [H22](evals/H22.md): H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
 - [H23](evals/H23.md): H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
 - [H24](evals/H24.md): H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+- [H26](evals/H26.md): H26 — Repository hygiene files (defined 2026-12-02)
 - [I1](evals/I1.md): I1 — Large-file import from a file path (defined 2026-11-17, before implementation)
 - [I2](evals/I2.md): I2 — Tolerant JSONL parsing (defined 2026-11-17, before implementation)
 - [I3](evals/I3.md): I3 — Codex agent-to-agent messages (defined 2026-11-17, before implementation)

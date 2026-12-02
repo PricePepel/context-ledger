@@ -1,6 +1,10 @@
 name: Browser and API evals
 on: [push, pull_request]
 
+# Card H26: read-only, as clean-install.yml and runtime.yml are; no step pushes or comments.
+permissions:
+  contents: read
+
 jobs:
   playwright:
     # Card P5a: the Node suites and browser evals run on the three systems the product
@@ -16,6 +20,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
