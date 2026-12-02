@@ -7741,6 +7741,42 @@ Astra wrote its own memory of v2-61000-48000 (199 records, one Codex call). Fabl
   - a check of whether two values mean the same thing;
   - one shared fact schema, so both writers split facts the same way.
 
+## X1 v3 — Held-out questions for the shared memory (defined 2026-12-01, before the code and any run)
+
+**Why.** Scored against the generator's facts (PR #155), both writers keep 99.5% of the fact kinds `WRITER_SYSTEM` names, and almost none of the 16 kinds it does not name: each writer keeps one. So X1's 1.00 holds only for questions the writer was told to expect. This card asks whether a broader writer brief fixes that without losing the named facts.
+
+**Items.** The checklist of v2, unchanged, plus three held-out questions per context. Each held-out question asks about a fact kind the brief does not name, picked so its answer is unique in the log. For each kind, the question uses the first service in the context's service order whose fact of that kind appears exactly once.
+- **Latency:** "What p95 latency did the benchmark of <the service, named by role> show?" A value: the number of milliseconds.
+- **Memory peak:** "How high did the memory use of <the service> peak in the load test?" A value: the number of MB.
+- **Runbook author:** "Whose draft of the runbook for <the service> was reviewed?" A value: the person.
+
+A context where a kind has no such service drops that question, and the report says so.
+
+**Arms.** Fable writes the memory from the whole 48k log, and Astra reads all of it (`memory-all`) and answers the checklist and the held-out questions in one reply.
+- `named`: today's `WRITER_SYSTEM`. The memories already written for v2 are reused, so no new writer call is needed.
+- `broad`: a brief that names no checklist category. It asks for every fact the log states that a successor could need, measurements and people included, in the same record format.
+
+**Contexts.** The test seeds 61000, 61001 and 61002 at 48k tokens: three contexts, kept small on purpose.
+
+**Measures.**
+- Checklist accuracy, as in v2.
+- Held-out accuracy, the share of held-out questions right.
+- Memory size in records and tokens.
+- Writer output tokens and cost.
+- Reader input cost.
+
+**Pass rule, fixed now.** `broad` passes if two things hold:
+1. Its held-out accuracy is higher than `named`'s on at least 2 of the 3 contexts.
+2. Its checklist accuracy is within 0.05 of `named`'s on each context.
+
+With 3 contexts this is a direction, not a measurement, and the report says so.
+
+**Spend.** 3 Fable writer calls (the `broad` memories) and 6 Astra reader calls. Estimated before running and approved by Ruslan before the first call.
+
+**Not in this card.** More contexts, 120k logs, Fable as reader, and a memory updated as the work happens.
+
+Clarifications: none.
+
 ## L5 — Mappers for more model pairs (defined 2026-11-27, before any run)
 
 L2 measured eight models and found a trained mapper for one ordered pair of 56 (Phi-3.5-mini to Qwen2.5-1.5B, M2b-S). L4 showed that a closed-form alignment does not replace the mapper (0 of 28 checks). So the other pairs need a trained mapper each. This card trains them where the laptop GPU allows and measures each one the way M2b-S was measured. Some pairs are expected to fail: a published audit (arXiv 2603.18908) reports that transfer quality follows tokenizer overlap and that receivers under 2B tend to fail. A failed pair is a result and is reported as one.
