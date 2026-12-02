@@ -8,6 +8,16 @@ Project context lives here and in [the eval log](evals.md). Git commits are the 
 
 Research: [Nessie integrations](https://nessielabs.com/docs/integrations-overview) and [Nessie session handoffs](https://nessielabs.com/docs/resume-agent-session). The project implements its own interfaces using public behavior as a reference.
 
+## Current checkpoint: E0 experience analysis (2026-12-01)
+
+Branch `claude/x2-experience-analysis`. [experience-analysis.md](experience-analysis.md) is a read of the whole product from a new user's side, with one walk through a fresh install on an empty database. Docs only: no product code changed and no GPU was used.
+
+- **Finding.** The product has three ways to share context (cited graph, warm cache, mapped cache) and a text fallback, but a new user meets a "transcript library" and cannot reach the model features without a dozen environment variables. The mapped-cache lane and its hub cannot be used by anyone yet: no manifest ships and a verified route answers 501.
+- **Three first-run defects** seen in the walk: the sign-in messages name `npm run ledger -- login` on an installed copy (`signInHelp` in `src/server.mjs`, `linkFailure` in `public/login.js`); a page opened at `localhost` says "Sign in first" without saying the address is the cause; the empty library and console give no next step.
+- **Cards E1 to E9** are on the board as Backlog. E1 (first five minutes), E2 (find my sessions) and E3 (`doctor`) need no GPU and no decision, and are the recommended first three. E6 (`models add`) waits for T1b, T1c or T1e and two decisions of Ruslan's.
+
+Next owner: get a Codex review of the analysis, then claim E1. Section 6 of the analysis lists four decisions that are Ruslan's (the one-sentence description, publishing to npm, the Qwen2.5-3B licence and manifest signing, a `localhost` redirect).
+
 ## Current checkpoint: R3 room sync between two machines (2026-12-01)
 
 PR #131 (`claude/r3-room-sync-99ba60`). It adds `ledger room push <room-id> --out <file> | --relay <url> [--full]` and `ledger room pull <file> | --from <code> [--as <party>]`, with `room status`, `room forget` and `room renew-origin` (`src/room-sync.mjs`, `src/room-update.mjs`, `src/cli/commands/room.mjs`). They move one room's choices and review events between the two machines whose parties made its graphs. Schema version 9 adds:

@@ -1,0 +1,118 @@
+# Experience analysis: one memory, three lanes (E0)
+
+*Written 2026-12-01 for Ruslan, from `main` at 232fb8b. It reads the board, the handoff notes, the mapper hub design and the user docs, and it includes one walk through a fresh install on an empty database (section 3). No GPU was used and no product code changed. The proposed work is cards E1 to E9 on [the delivery board](delivery-board.md).*
+
+## Short answers
+
+1. **The product a new user meets is not the product we describe.** The README's first line and the home page both say "transcript library". Nothing in the first five minutes mentions models, the swarm, latent hand-offs or the hub. The parts exist, but a user has to find three pages, about twenty commands and a dozen environment variables to reach them.
+2. **Of the three ways agents can share context, one is ready for users, one works on this laptop only, and one cannot be used by anyone yet.**
+   - The cited graph works today for Claude Code and Codex.
+   - The warm cache (`latent_read`, the swarm page) works live, but only after a manual WSL and vLLM setup.
+   - The mapped cache between different models has five measured pairs and a designed hub, and no path from a user's command to a hand-off: the library ships no manifest, and a verified hub route answers 501.
+3. **The hub idea (2N parts instead of N × (N − 1) mappers) is right, and is still unproven.** T1a proved the split costs nothing by itself. Nobody has measured whether shared parts keep direct quality. T1b, T1c and T1e are the cards that decide it, and all three wait for the GPU.
+4. **Closed models cannot take a latent lane.** No hosted API hands out a KV cache or accepts one. For Claude, GPT and every other closed model the graph is the bridge, which makes the graph the centre of the product and the latent lanes an accelerator between open models.
+5. **The latent team should stay research.** C13, C14, C15 and C17 all found that latent thoughts between agents carry no facts and never beat one model alone. Showing it to users as "swarm telepathy" would promise what four cards failed to measure.
+6. **The cheapest large gain is the first five minutes.** Three defects found in one walk (section 3) and one missing command (find my sessions) decide whether a new user ever sees the rest.
+
+## 1. What the product is, in one picture
+
+One memory, three lanes, and an honest fallback.
+
+| Lane | What moves | Who can use it | State on `main` |
+| --- | --- | --- | --- |
+| **Graph** | A cited graph of goals, decisions, offers and questions; another agent reads a briefing instead of the transcript | Any agent that speaks MCP, closed or open | Shipped. Import, publish, `context_for`, rooms, review events, parcels, relay, room sync |
+| **Warm cache** | One open model's reading of a set of files, kept warm and shared by many calls | Copies of one open model on a local GPU | Works live: `latent_read` (M2a), the swarm of up to 200 agents (S1). Setup is manual |
+| **Mapped cache** | One open model's cache, translated into another model's cache by a trained mapper | Two different open models with a trained route | Five pairs measured and passing (L5), all with a Qwen2.5 receiver. Checkpoints sit on the GPU machine. Not reachable by a user |
+| **Text** | The document itself | Everyone | Always the fallback, and every refusal names its reason |
+
+The hub belongs to the third lane. With direct mappers, 8 models need 56 trained files; with a hub they need 16, and a ninth model adds 2 instead of 16.
+
+What Ruslan described on 2026-12-01 maps onto this as follows:
+
+| In his words | In the product |
+| --- | --- |
+| Swarm telepathy with pre-harnessed mappers and tokenizers | The mapped-cache lane: mapper parts keyed by exact model build (T1d), aligned by L3's rule 2 |
+| The bridge, so N cases and not N squared | The mapper hub (T1a to T1f) |
+| Interconnect closed-weight and open-weight models | The graph lane for everyone, with the latent lanes between open models |
+| A self-harness for each model in the context memory layer | Per-agent setup: where its transcripts are, its instruction file, its MCP registration (today only for Claude Code and Codex) |
+| One centralized system | One place that shows who is connected and which lane each pair uses (does not exist yet) |
+
+## 2. What the evidence supports
+
+Each line cites the card whose eval holds the numbers in [the eval log](evals.md).
+
+**Safe to tell a user**
+
+- A graph hand-off from a long session was about 3 times faster and used about 5 times fewer input tokens than the raw transcript at the same accuracy (cycle 7, six facts). The G6 review asks to hold this claim until G10's live runs, so present it as a small early test.
+- On a nine-page chat with requirements spread through it, builders given the ledger briefing met 14 to 15 of 15 requirements, against 7 of 15 for builders reading the chat (D4 round 3). It cost more: $0.97 against $0.24.
+- 100 local agents finish in 3.6 to 4.1 s on a warm 7B model, about 21 times faster than one after another, 100 of 100 verified (S1b, U7).
+- A mapped cache beats the sender's text summary by 0.30 to 0.39 F1 at about a tenth of the time, on five pairs (L5). Against the receiver reading the passage itself the result is mixed, so the claim is "better than a summary", not "as good as reading".
+
+**Not safe to tell a user**
+
+- That a latent team thinks better together. It equals one agent at 3 agents and falls behind at 31 and 101 (C15); trained hand-offs tie random vectors (C13, C14, C17).
+- That adding a model is cheap. One mapper costs 3.6 to 5.4 GPU hours on the laptop (L5), and the hub's saving is a design until T1c.
+- That a training-free alignment replaces the mapper. 0 of 28 checks passed (L4).
+- That shared memory between two closed models syncs cleanly. X1's analysis (PR #155) found plain sync scores below "append everything" for a reader, and that the 1.00 result came from a prompt that named the graded facts.
+
+## 3. The first five minutes, walked on a clean database
+
+Done on 2026-12-01 with `main` at 232fb8b, a new database and the browser preview.
+
+| Step | What happened | Problem |
+| --- | --- | --- |
+| Install | `npm install --global github:PricePepel/context-ledger` | The package is not on npm, so the one-line `npx` try needs a 60-character prefix on every command |
+| Open the address the terminal prints | The page loads at `localhost`, and the archive says "Search failed. Sign in first: run npm run ledger -- login" | Two defects. The command is wrong for an installed copy (`signInHelp` in `src/server.mjs` and `linkFailure` in `public/login.js` both hard-code the checkout form; `src/welcome.mjs` already picks the right one). And at `localhost` a session is refused by design (P1f), but the page does not say the address is the cause |
+| Sign in | The one-time link works at `127.0.0.1` | The link lasts 60 seconds, which is short for a first run |
+| Library, empty | "The archive is empty. Add a transcript to get started." | The user must know that Claude Code keeps sessions under `~/.claude/projects/<folder>/<uuid>.jsonl`, then pick one of hundreds of files by UUID. This is where a new user stops |
+| Same page, lower | "Negotiation room" and "Review" ask for 64-character graph IDs typed by hand | `GET /api/graphs` already lists them; a picker needs no new route |
+| Console, empty | "Nothing published yet." | No next step. The 34-second demo exists (`/console/?demo`) and is not linked from the empty state |
+| Swarm page | Runs a labelled simulation; says how live runs are turned off | Good: it says why it is simulated. It does not say how to start a model server |
+| Models | No page, no command | Connecting a model means `LATENT_ROOT`, `LATENT_URL`, `LATENT_MODEL`, `SWARM_URLS`, `LATENT_HUB`, `LATENT_HUB_MODELS` and the `VLLM_*` settings, spread over four documents. `runtime/README.md` gives paths on one person's machine |
+
+Other gaps a user meets later:
+
+- **No single status.** Nothing answers "what is connected right now": the server, each agent's registration, the runtime, the model server and its models, the hub library.
+- **Only two agents are first-class.** The console draws 16 kinds of agent, and `import` and `install` accept `claude` and `codex` only.
+- **A hand-off does not say which lane it took.** `latent_transfer` has a receipt, `context_for` has a savings meter, the text fallback has a sentence. They are three formats.
+- **User docs are written for a checkout.** Most pages under `docs/user/` open with a note that `npm run ledger` stands in for the installed command. There is no tutorial that starts from an installed copy and the user's own sessions.
+
+## 4. What to build, in order
+
+Each is a Backlog card with its eval still to be written. Order is by how many users reach the result, then cost.
+
+| Card | What the user gets | Needs |
+| --- | --- | --- |
+| **E1 First five minutes** | Sign-in messages name the command of the copy that is running. A page opened at `localhost` says to use `127.0.0.1`. Empty states give the next step: the library names the import command, the console links its demo. Graph pickers replace typed IDs in Room and Review | No GPU. Small. Touches `src/server.mjs` message text only, not the checks |
+| **E2 Find my sessions** | `context-ledger import --list` shows the Claude Code and Codex sessions in their usual folders (date, size, project folder), and `import --pick <n>` or `--latest` imports the one chosen. Nothing is read beyond file names and sizes until the user picks | No GPU. An ADR line: this is a listing the user asks for, not background collection |
+| **E3 `context-ledger doctor`** | One screen: server, sign-in, each agent's registration, the runtime, the model server and its model IDs, live or simulated swarm, the hub library. Each failing line ends with the command that fixes it. The same data at `GET /api/status` | No GPU |
+| **E4 Routes page** | A browser page listing who is connected (agents and open models) and, for each ordered pair, the lane a hand-off would take and why: mapped cache with its measured F1 and card, warm cache, graph, or text with the refusal sentence. This is where the hub becomes visible: a model with two verified parts lights its whole row and column | E3's status data. Reads `/latent/mappers` and the hub manifest |
+| **E5 One receipt for every hand-off** | Every hand-off result carries the same small record: lane, reason when it fell back, tokens or bytes moved, time, verified or not. The console's activity feed shows the lane | Changes MCP result shapes additively; paging budget test |
+| **E6 `context-ledger models add`** | One command that checks the model build, pulls its two hub parts and reports the routes gained. A wrapper over `python -m latent_hub pull` | Blocked on T1b, T1c, T1e, a published manifest, and two decisions of Ruslan's: the Qwen2.5-3B licence and manifest signing |
+| **E7 Runtime in one command** | `runtime/start.sh` (and a Windows wrapper that calls WSL) starts vLLM and the pool, waits until both answer, and prints the two settings the ledger needs. `runtime/README.md` loses its machine paths | Runtime defaults are Ali's to approve |
+| **E8 Agent profiles** | A table per agent: where its transcripts are and their format, its instruction file, how its MCP server is registered. `install` and `import` read the table, so a third agent is a table row and a parser, not a new code path | A third provider needs a schema step (noted in D3's handoff) |
+| **E9 Tutorial for an installed copy** | "Your first hand-off in ten minutes": install, find a session, connect both agents, publish, read the briefing in the other agent. User pages use `context-ledger` commands | Fits H23's second half; agree with its owner |
+
+**Recommended first PRs:** E1, then E2, then E3. They need no GPU and no decision, they do not depend on each other, and together they take a new user from install to a first hand-off without reading a document.
+
+**The hub's own order is unchanged** and already on the board: T1b (chain test, about 1.5 GPU hours) tells us whether L5's files can ship as a pivot hub with no more training. If it passes, E6 can ship on those files. If it fails, T1c (about 14 GPU hours of training, plus evals) comes first.
+
+## 5. What not to build now
+
+- **A latent team as a product feature**, until a sealed hand-off beats its floor (C15's condition, repeated by C17).
+- **More direct mappers beyond L5's two unfinished pairs.** Each costs 4 to 6 GPU hours and the hub decides whether they are needed.
+- **Layer streaming in the runtime** (T4's verdict).
+- **Latent hand-offs to closed models.** Ruslan's long-term goal of Fable and Astra exchanging latents needs something the vendors do not offer. What can be built today is the X1 graph bridge between them, and its sync needs the fixes in PR #155 first.
+
+## 6. Decisions that are Ruslan's
+
+1. **The one sentence.** Proposed: "Context Ledger is shared memory for your AI agents: they hand each other cited graphs instead of transcripts, and local open models can also hand over what they have already read." The README, the home page heading and the package description would follow it. Today the product has three names in the interface (Context Ledger, CTM, Console).
+2. **Publishing to npm**, which shortens every first command (P5's open item).
+3. **The Qwen2.5-3B licence and manifest signing** (T1a's open items), which gate E6.
+4. **Whether E1 may redirect `localhost` pages to `127.0.0.1`** instead of only saying so. A redirect is friendlier and touches the server's host handling, so it is his call.
+
+## Limits of this analysis
+
+- One walk, on Windows, by an agent. No person outside the team has been watched using the product.
+- The mapped-cache numbers are SQuAD passages of at most 256 tokens.
+- Sections 3 and 4 were not reviewed by Codex yet.
