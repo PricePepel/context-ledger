@@ -1,0 +1,5 @@
+# Embedding and verifier caches and run outputs written next to the scripts.
+cache/
+__pycache__/
+results.json
+buckets.json

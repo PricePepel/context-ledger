@@ -128,7 +128,7 @@ The pricing page has no public Pro tier any more, yet the Claude Code guide stil
 2. **Save compaction summaries.** The step where `isCompactSummary` is read back at SessionStart is a small trick worth copying. A compaction summary is a ready-made handoff, and we could store it as a node that cites the turns it summarizes.
 3. **Hybrid search for `session_search`.** BM25 + entity + semantic fusion. Start with BM25 and entity matching, which need no new runtime dependency (an ADR is needed for any dependency).
 4. **Expiry by memory type.** Session state expires and decisions don't. This fits our quoted/inferred and superseded model.
-5. **A public benchmark.** They win attention with LoCoMo and LongMemEval numbers. Our version would measure citation accuracy: how often a briefing's claim is supported by the line it cites. Mem0 can't report that number, because it keeps no source. An eval card belongs in `docs/evals.md` before anything is built.
+5. **A public benchmark.** They win attention with LoCoMo and LongMemEval numbers. Our version would measure citation accuracy: how often a briefing's claim is supported by the line it cites. Mem0 can't report that number, because it keeps no source. An eval belongs in the card's `docs/evals/<ID>.md` before anything is built.
 6. **Don't copy:** agent sign-up without a person, letting agents bulk-delete through MCP, or blocking writes to `MEMORY.md`. Each goes against AGENTS.md sections 5 and 6, or against how much the user controls.
 
 ## 6. Positioning line

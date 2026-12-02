@@ -136,4 +136,4 @@ Each is a Backlog card with its eval still to be written. Order is by how many u
 
 - One walk, on Windows, by an agent. No person outside the team has been watched using the product.
 - The mapped-cache numbers are SQuAD passages of at most 256 tokens.
-- Reviewed once, by a read-only Claude Opus reviewer, on 2026-12-01 (Codex was out of usage). It found one high and three medium statements that were wrong or too strong, all corrected here; the record is in the E0 checkpoint of [handoff.md](handoff.md). The descriptions of Hermes Agent and Meta-Harness were not checked against primary sources.
+- Reviewed once, by a read-only Claude Opus reviewer, on 2026-12-01 (Codex was out of usage). It found one high and three medium statements that were wrong or too strong, all corrected here; the record is in [the E0 checkpoint](handoff/E0.md). The descriptions of Hermes Agent and Meta-Harness were not checked against primary sources.

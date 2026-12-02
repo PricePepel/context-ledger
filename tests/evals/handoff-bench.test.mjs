@@ -158,7 +158,7 @@ test('labelled set: grader A and grader B against 82 hand labels and each other'
 
   const report = agreement();
   t.diagnostic(`A with labels ${report.aWithLabels}/${report.items}, B with labels ${report.bWithLabels}/${report.items}, A with B ${report.aWithB}/${report.items}`);
-  // The numbers recorded in docs/evals.md. A grader change must re-measure and re-record them.
+  // The numbers recorded in docs/evals/history.md ("Housekeeping H1–H5 and G10"). A grader change must re-measure and re-record them.
   assert.deepEqual(
     [report.items, report.aWithLabels, report.bWithLabels, report.aWithB, report.aFalseAccepts, report.aFalseRejects, report.bFalseAccepts, report.bFalseRejects],
     [82, 60, 79, 63, 22, 0, 3, 0],
