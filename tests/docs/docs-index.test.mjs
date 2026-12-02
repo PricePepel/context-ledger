@@ -113,7 +113,9 @@ test('card H17: a wrong card file is reported, not built', () => {
     // H17 follow-up: a row is shown in docs/cards/ and on the board, a folder apart, so only
     // root-relative and web links are right in both.
     has(/docs\/cards\/A6\.md: the link notes\.md is relative/u);
+    has(/docs\/cards\/A6\.md: the link \.\.\/x\.md is relative/u);
     has(/docs\/cards\/A8\.md: the link #x is relative/u);
+    has(/docs\/cards\/A8\.md: the link \/\/host\/x is relative/u);
     assert.ok(!problems.some(problem => problem.startsWith('docs/cards/A7.md')), problems.join('\n'));  } finally {
     rmSync(root, { recursive: true, force: true });
   }
