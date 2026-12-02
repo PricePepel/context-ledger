@@ -1,0 +1,1 @@
+| A4b Briefing of what changed, follow-ups | Unassigned | — | From A4 review round 1 (FYI): a newly superseded decision that a `since` question did not pick is only counted in the `since:` line, not named; and the meter could tell the reader when `since.share` is at or above 1, so it can read the full briefing instead. Eval first | Backlog |
