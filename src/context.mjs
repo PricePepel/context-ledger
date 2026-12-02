@@ -2,6 +2,7 @@ import { canonicalPacket, compareBy, kindOrder, nodeArtifacts, nodeLines } from 
 import { nodeGrounding } from './grounding.mjs';
 import { handoffMarkdown } from './handoff.mjs';
 import { scopedText } from './scope.mjs';
+import { sinceView } from './since.mjs';
 import { inlineText } from './text.mjs';
 
 // A rough, tokenizer-free estimate, labelled as such wherever it is shown. Vendors
@@ -102,14 +103,22 @@ function stateList(graph, key) {
   return ids.length ? `${ids.join(', ')}; ${left} more left out` : `${left} left out`;
 }
 
+// Card A4: the briefing's share of the full briefing of the same graph, as estimated tokens.
+const sinceMeter = (view, tokens, fullGraphTokens) => ({
+  graphId: view.graphId, fullGraphTokens, share: Math.round((tokens / fullGraphTokens) * 1000) / 1000,
+});
+
 /**
  * The context text plus a savings estimate against the full Markdown handoff. With a
  * question (and optionally a budget) the text is scoped to it (card G9, src/scope.mjs).
+ * With since, an older graph of the same party, it holds only what changed (card A4,
+ * src/since.mjs), and the question picks among the changed nodes.
  */
-export function graphContext(graph, session, { question, budget, ...options } = {}) {
+export function graphContext(graph, session, { question, budget, since, ...options } = {}) {
+  const view = since && sinceView(since, graph, options.lookupGraph);
   let text;
   if (question === undefined) {
-    text = contextText(graph, session, options);
+    text = view ? view.whole((cut, scope) => contextText(cut, session, { ...options, scope })) : contextText(graph, session, options);
   } else {
     // A budget renders the briefing several times; each linked graph is read once.
     const seen = new Map();
@@ -117,7 +126,8 @@ export function graphContext(graph, session, { question, budget, ...options } = 
       if (!seen.has(id)) seen.set(id, options.lookupGraph(id));
       return seen.get(id);
     });
-    text = scopedText(graph, { question, budget }, (scoped, scope) => contextText(scoped, session, { ...options, lookupGraph, scope }));
+    const render = (scoped, scope) => contextText(scoped, session, { ...options, lookupGraph, scope });
+    text = scopedText(graph, { question, budget, among: view?.shown }, view ? view.wrap(render) : render);
   }
   const handoff = handoffMarkdown(session);
   const handoffTokens = estimateTokens(handoff);
@@ -136,6 +146,7 @@ export function graphContext(graph, session, { question, budget, ...options } = 
       // Card R1: a session received from another machine holds only the lines the graph
       // cites, so the saving is against those lines, not against the whole transcript.
       ...(session.excerpts === true ? { baseline: 'excerpts' } : {}),
+      ...(view ? { since: sinceMeter(view, graphTokens, estimateTokens(contextText(graph, session, options))) } : {}),
     },
   };
 }
