@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { handoffMarkdown } from './handoff.mjs';
 import { setupAgents } from './install.mjs';
 import { printWelcome } from './welcome.mjs';
-import { redactSession } from './secrets.mjs';
+import { redactSession } from './redact-session.mjs';
 import {
   buildBundle, generateSigningKey, ledgerDatabasePath, loadSigningKey, normalizeFingerprint, signingKeyPath,
   verifyBundle, writeBundle,

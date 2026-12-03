@@ -16,6 +16,7 @@
     "public/",
     "schemas/",
     "rules/latent-rules.json",
+    "rules/secret-rules.json",
     "docs/brand/tokens.css",
     "docs/brand/ctm-logo.svg",
     "docs/brand/fonts/"
