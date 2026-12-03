@@ -1,6 +1,10 @@
 name: Browser and API evals
 on: [push, pull_request]
 
+# Card H26: read-only, as clean-install.yml and runtime.yml are; no step pushes or comments.
+permissions:
+  contents: read
+
 jobs:
   playwright:
     # Card P5a: the Node suites and browser evals run on the three systems the product
@@ -17,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           # Card H28: docs-index reads the merge base, so the history is needed.
           fetch-depth: 0
       - uses: actions/setup-node@v4
