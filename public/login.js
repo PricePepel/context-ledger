@@ -4,7 +4,9 @@
 const status = document.getElementById('sign-in-status');
 const codes = new URLSearchParams(location.search).getAll('code');
 history.replaceState(null, '', '/login');
-const linkFailure = 'This sign-in link was already used, has expired or is not valid. Run npm run ledger -- login for a new one.';
+// Card E1: this page cannot know how the ledger was started, so its own sentence names
+// both commands. A sentence from the server names the one that fits.
+const linkFailure = 'This sign-in link was already used, has expired or is not valid. Run context-ledger login for a new one (npm run ledger -- login from a checkout).';
 
 async function signIn() {
   if (codes.length !== 1) {
