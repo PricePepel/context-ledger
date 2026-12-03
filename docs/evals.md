@@ -4,6 +4,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 
 <!-- BEGIN GENERATED: evals (node scripts/docs-index.mjs; do not edit by hand) -->
 - [A0](evals/A0.md): A0 — Agent-to-agent communication analysis (defined 2026-12-01, before the document)
+- [A1](evals/A1.md): A1 — Current MCP revision (defined 2026-12-01, before the code)
 - [A4](evals/A4.md): A4 — Briefing of what changed (defined 2026-12-01, before the code; revised the same day after the first measurement)
 - [C3](evals/C3.md): Cycle 3 — Semantic graph handoff
 - [C10](evals/C10.md): Cycle 10 — Bounded MCP results and discovery (defined 2026-11-11, before implementation)
@@ -19,6 +20,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [D4](evals/D4.md): D4 — Website build demo: hand-off with and without the ledger (defined 2026-11-22, before the code and the run)
 - [D4b](evals/D4b.md): D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 - [E0](evals/E0.md): E0 — Experience analysis (written 2026-12-02, after the document)
+- [E1](evals/E1.md): E1 — First five minutes (defined 2026-12-01, before the code)
 - [G6](evals/G6.md): G6 — Product and eval review (run 2026-11-17)
 - [G7](evals/G7.md): G7 — Quoted or inferred nodes (defined 2026-11-17, before the code)
 - [G8](evals/G8.md): G8 — One-command agent setup (defined 2026-11-17, before the code; narrowed after review round 3)
