@@ -13,9 +13,11 @@ export const maxOffset = 16 * 1024 * 1024;
 export class ToolError extends Error {}
 
 export class RpcError extends Error {
-  constructor(code, message) {
+  constructor(code, message, data) {
     super(message);
     this.code = code;
+    // Optional machine-readable detail, sent as the error's data member.
+    this.data = data;
   }
 }
 
