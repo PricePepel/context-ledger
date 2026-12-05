@@ -10,9 +10,11 @@ const toml = value => JSON.stringify(value);
 export const ledgerTools = ['code_review_brief', 'code_review_record', 'code_review_resolve'];
 
 /** The -c overrides that give Codex this checkout's adapter on a scratch ledger. */
-export function ledgerOverrides({ port, database, ledger = true }) {
+export function ledgerOverrides({ port, database, ledger = true, lean = false }) {
   if (!ledger) return ['-c', 'mcp_servers.context-ledger.enabled=false'];
   return [
+    // lean: only the three code-review tools are offered, not all of the ledger's tools.
+    ...(lean ? ['-c', `mcp_servers.context-ledger.enabled_tools=[${ledgerTools.map(toml).join(',')}]`] : []),
     '-c', `mcp_servers.context-ledger.command=${toml(process.execPath.replaceAll('\\', '/'))}`,
     '-c', `mcp_servers.context-ledger.args=[${toml(adapter)}]`,
     '-c', `mcp_servers.context-ledger.env.PORT=${toml(String(port))}`,
@@ -25,9 +27,9 @@ export function ledgerOverrides({ port, database, ledger = true }) {
  * Runs `codex exec` read-only in cwd with the prompt on stdin, and reads its JSON events.
  * Resolves { final, usage, toolCalls, events, code, stderr }.
  */
-export function codexReview({ cwd, prompt, port, database, ledger = true, timeoutMs = 20 * 60 * 1000 }) {
+export function codexReview({ cwd, prompt, port, database, ledger = true, lean = false, timeoutMs = 20 * 60 * 1000 }) {
   const args = ['exec', '--sandbox', 'read-only', '--json', '--skip-git-repo-check', '-C', cwd,
-    ...ledgerOverrides({ port, database, ledger }), '-'];
+    ...ledgerOverrides({ port, database, ledger, lean }), '-'];
   // No shell: cmd.exe would strip the quotes the -c values need. On Windows the npm shim is a
   // .cmd file, so its codex.js runs under this node instead (CODEX_JS overrides the path).
   const [command, prefix] = process.platform === 'win32'

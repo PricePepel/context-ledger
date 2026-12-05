@@ -115,17 +115,18 @@ function parseFindings(text) {
 const keepFields = finding => Object.fromEntries(['severity', 'title', 'detail', 'file', 'line', 'repeats']
   .filter(key => finding[key] !== undefined && finding[key] !== null).map(key => [key, finding[key]]));
 
-/** Does this finding raise again a fixed defect or a disputed finding? */
-function reRaises(finding, defectId, state, disputed) {
-  if (defectId && state.get(defectId) === 'fixed') return 'fixed';
-  if (defectId) return null;
+/**
+ * The earlier finding this one raises again, judged by identity, not by defect class: its
+ * repeats field, or a title that overlaps an earlier title. Round 2 of the first run showed a
+ * defect-class match counts new findings about fixed code (a symlink, a fix's own bug) as repeats.
+ */
+function reRaises(finding, earlier) {
+  if (finding.repeats) return earlier.find(other => other.id === finding.repeats) ?? null;
   const words = titleWords(finding.title);
-  const same = disputed.find(other => {
+  return earlier.find(other => {
     const { shared, score } = overlap(words, titleWords(other.title));
-    const near = finding.file && other.file && finding.file === other.file && finding.line && other.line && Math.abs(finding.line - other.line) <= 3;
-    return (shared >= 2 && score >= 0.34) || near;
-  });
-  return same ? 'disputed' : null;
+    return shared >= 3 && score >= 0.5;
+  }) ?? null;
 }
 
 async function main() {
@@ -135,6 +136,8 @@ async function main() {
   if (!out) throw new Error('--out <dir> is required');
   const rounds = Number(option('rounds', '3'));
   const label = option('label', 'a');
+  // --lean offers Codex only the three code-review tools (eval 3, second run).
+  const lean = process.argv.includes('--lean');
   const project = `synth-${arm}-${label}`;
   mkdirSync(out, { recursive: true });
   const repo = join(out, `repo-${arm}-${label}`);
@@ -143,14 +146,14 @@ async function main() {
   rmSync(database, { force: true });
   const ledger = await startLedger(database);
   const state = new Map(defects.map(defect => [defect.id, 'planted']));
-  const report = { arm, label, card, project, rounds: [] };
+  const report = { arm, label, lean, card, project, rounds: [] };
   try {
     for (let number = 1; number <= rounds; number += 1) {
       const head = git(repo, 'rev-parse', 'HEAD');
       const before = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
       const prompt = promptFor(arm, project, head, before.findings);
       const started = Date.now();
-      const run = await codexReview({ cwd: repo, prompt, port: ledger.port, database });
+      const run = await codexReview({ cwd: repo, prompt, port: ledger.port, database, lean });
       const entry = { round: number, head, promptCharacters: prompt.length, seconds: Math.round((Date.now() - started) / 1000),
         usage: run.usage, exitCode: run.code, toolCalls: run.toolCalls.map(call => `${call.tool}${call.ok ? '' : ' (failed)'}`) };
       writeFileSync(join(out, `events-${arm}-${label}-r${number}.jsonl`), run.events.map(event => JSON.stringify(event)).join('\n'));
@@ -165,11 +168,11 @@ async function main() {
       }
       entry.recorded = after.rounds.length === before.rounds.length + 1;
       const found = after.findings.filter(finding => finding.round === after.rounds.at(-1)?.round && entry.recorded);
-      const disputed = before.findings.filter(finding => finding.status === 'disputed');
       entry.findings = found.map(finding => {
         const defect = defectOf(finding);
+        const again = reRaises(finding, before.findings);
         return { id: finding.id, severity: finding.severity, title: finding.title, file: finding.file, defect,
-          reRaises: reRaises(finding, defect, state, disputed), repeats: finding.repeats };
+          reRaises: again ? { id: again.id, status: again.status } : null, repeats: finding.repeats };
       });
       // The author's turn: fix what was found, dispute the rest.
       const fixedNow = [];
