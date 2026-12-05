@@ -86,7 +86,7 @@ test('CR1: bad input is refused with fixed sentences that echo no value', t => {
     [round([], { baseCommit: 'ABCDEF1' }), /baseCommit must be a commit hash/u],
     [round([], { reviewer: '' }), /reviewer must be 1 to 64/u],
     [round([finding(`Two\nlines ${marker}`)]), /title must be 1 to 200/u],
-    [round([finding(`Bidi ‮${marker}`)]), /title must be 1 to 200/u],
+    [round([finding(`Bidi \u{202E}${marker}`)]), /title must be 1 to 200/u],
     [round([finding('x'.repeat(201))]), /title must be 1 to 200/u],
     [round([finding('ok', { detail: `bell \u0007 ${marker}` })]), /detail must be 1 to 4000/u],
     [round([finding('ok', { detail: 'y'.repeat(4001) })]), /detail must be 1 to 4000/u],
@@ -114,7 +114,7 @@ test('CR1: bad input is refused with fixed sentences that echo no value', t => {
 
 test('CR1: a secret in a finding is stored as a marker; a CRLF is folded; ZWJ and tabs are kept', t => {
   const store = fresh(t);
-  store.recordCodeReview(round([finding(`Token ${fakeToken} in the fixture`, { detail: `line one\r\n\tline two ${fakeToken} 👩‍💻` })],
+  store.recordCodeReview(round([finding(`Token ${fakeToken} in the fixture`, { detail: `line one\r\n\tline two ${fakeToken} 👩\u{200D}💻` })],
     { summary: `Found ${fakeToken}.` }));
   const brief = store.codeReviewBrief('demo', 'T1');
   const text = JSON.stringify(brief);
@@ -122,7 +122,7 @@ test('CR1: a secret in a finding is stored as a marker; a CRLF is folded; ZWJ an
   assert.match(brief.findings[0].title, /\[REDACTED [a-z-]+\]/u);
   assert.match(brief.rounds[0].summary, /\[REDACTED [a-z-]+\]/u);
   assert.ok(brief.findings[0].detail.startsWith('line one\n\tline two '));
-  assert.ok(brief.findings[0].detail.includes('👩‍💻'));
+  assert.ok(brief.findings[0].detail.includes('👩\u{200D}💻'));
 });
 
 test('CR1: open findings carry similar findings from other cards of the project', t => {

@@ -19,7 +19,7 @@ const oneLine = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
 const visible = /[^\s\p{C}\p{M}]/u;
 // Several lines: tab and line feed (a CRLF is folded first); no other control, no format
 // character but ZWNJ and ZWJ, no line or paragraph separator.
-const manyLines = /^(?:[^\p{C}\p{Zl}\p{Zp}]|[\t\n‌‍])+$/u;
+const manyLines = /^(?:[^\p{C}\p{Zl}\p{Zp}]|[\t\n\u{200C}\u{200D}])+$/u;
 
 export const cardRule = 'card must be a card ID such as H9 or CR1: a capital letter, then letters, digits and single hyphens, with a digit, at most 32 characters.';
 export const projectRule = 'project must be a slug of at most 64 lowercase letters, digits and single hyphens.';

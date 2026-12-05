@@ -102,7 +102,7 @@ test('CR1: a reviewer and an author share a thread through the MCP tools', async
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /Unknown argument "verdict"/u);
   const bidi = await reviewer.call(6, 'code_review_record', { project, card, reviewer: 'codex', headCommit: head,
-    findings: [{ severity: 'low', title: 'Looks ‮fine', detail: 'x' }] });
+    findings: [{ severity: 'low', title: 'Looks \u{202E}fine', detail: 'x' }] });
   assert.equal(bidi.isError, true);
   assert.match(bidi.content[0].text, /title must be 1 to 200 characters of visible text on one line/u);
   // A clean round with nothing open meets the stop rule.
