@@ -66,6 +66,7 @@ Since card H17 each card has three files: its board row in `cards/<ID>.md`, its 
 ### Research and direction
 
 - [Many agents on one small GPU](latent-gpu-plan.md).
+- [Stack research (2026-11)](stack-research-2026-11.md): whether Node and JavaScript fit, and the options for typing, storage, runtimes and Python tooling. The evidence for ADR-21 (P1g).
 - [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
 - [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
 - [Agent-to-agent communication](a2a-communication.md) (A0): a survey of A2A, MCP, ACP, AGNTCY, ANP, two coding agents and four agent frameworks, where the ledger stands against them, and cards A1 to A9.
