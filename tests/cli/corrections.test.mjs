@@ -305,3 +305,31 @@ test('round 2: a stored message of the wrong JSON type is a broken row', async t
     await assert.rejects(run(path), error => /Cannot read the ledger database\./.test(error.stderr), value);
   }
 });
+
+// Codex review, round 3.
+const tiny = (signals, exceptions) => checkCatalogue({ signals: { start: [], anywhere: signals, exceptions }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['push'] }] });
+
+test('round 3: overlapping matches of one exception are all found', () => {
+  assert.equal(classify(user('aa bb aa bb aa push'), assistant, tiny(['bb'], ['aa bb aa'])), undefined, 'both bb lie inside an exception');
+});
+
+test('round 3: overlapping matches of one signal are all tried', () => {
+  assert.equal(classify(user('xx aa aa aa push'), assistant, tiny(['aa aa'], ['xx aa'])), 'k', 'the second aa aa lies outside the exception');
+});
+
+test('round 3: sessions outrank corrections, and the ID breaks a full tie between repeated kinds', () => {
+  const s = (id, ...texts) => ({ id, messages: texts.flatMap(text => [assistant, user(text)]) });
+  const more = findCorrections([
+    s('a'.repeat(64), 'No, the tests.', 'No, more tests.', 'No, an eval.', 'No, evals.', 'No, a test.'),
+    s('b'.repeat(64), 'No, too wordy.'),
+    s('c'.repeat(64), 'No, too wordy.'),
+  ], catalogue);
+  assert.deepEqual(more.kinds.map(kind => [kind.id, kind.sessions, kind.corrections]), [['plain-language', 2, 2], ['tests-and-evals', 1, 5]]);
+  const tie = findCorrections([
+    s('a'.repeat(64), 'No, the tests.', 'No, too wordy.'),
+    s('b'.repeat(64), 'No, the tests.', 'No, too wordy.'),
+  ], catalogue);
+  assert.deepEqual(tie.kinds.map(kind => kind.id), ['plain-language', 'tests-and-evals'], 'found tests first, listed by ID');
+  const report = correctionsReport(tie);
+  assert.ok(report.indexOf('plain-language:') < report.indexOf('tests-and-evals:'), 'the text report keeps that order');
+});

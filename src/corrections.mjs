@@ -90,15 +90,27 @@ export async function loadCatalogue(url = catalogueUrl) {
   return checkCatalogue(parsed);
 }
 
+// Every match of a global pattern, overlapping ones included: matchAll resumes after the end of
+// a match, so "aa bb aa" in "aa bb aa bb aa" would be found once (Codex round 3). The search
+// resumes one code point after each match's start instead.
+function* everyMatch(text, pattern) {
+  const search = new RegExp(pattern.source, pattern.flags);
+  let match;
+  while ((match = search.exec(text)) !== null) {
+    yield match;
+    search.lastIndex = match.index + (text.codePointAt(match.index) > 0xffff ? 2 : 1);
+  }
+}
+
 // Every exception's span, found on the original text, each independently of the others, so
 // overlapping exceptions do not depend on catalogue order (Codex round 2).
-const spansOf = (text, patterns) => patterns.flatMap(pattern => [...text.matchAll(pattern)].map(match => [match.index, match.index + match[0].length]));
+const spansOf = (text, patterns) => patterns.flatMap(pattern => [...everyMatch(text, pattern)].map(match => [match.index, match.index + match[0].length]));
 
 // True when some match of a signal starts within the first signalWindow code points and lies
 // outside every exception. Matching runs on the original text, so a start-only signal is only
 // ever the message's real first word (Codex round 2: blanking "no thanks" made the next word first).
 function signalled(text, pattern, exceptions) {
-  for (const match of text.matchAll(pattern)) {
+  for (const match of everyMatch(text, pattern)) {
     const from = match.index + (match.groups?.lead?.length ?? 0);
     const to = match.index + match[0].length;
     if (codePoints(text.slice(0, from)) >= signalWindow) continue;
