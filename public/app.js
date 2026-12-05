@@ -291,7 +291,7 @@ function proposalRow(proposal, parties, takesChoices = true) {
     const group = document.createElement('div');
     group.className = 'choice-group';
     const made = proposal.choices[party];
-    group.append(textElement('span', `${party}: ${made ?? 'undecided'}${[Object.hasOwn(proposal.syncedChoices ?? {}, party) ? proposal.syncedChoices[party] : undefined].map(pulled => (!pulled ? '' : pulled === made ? ' (from another machine)' : ` (another machine says ${pulled})`))[0]}`, 'choice-made'));
+    group.append(textElement('span', `${party}: ${made ?? 'undecided'}${[Object.hasOwn(proposal.carry ?? {}, party) ? proposal.carry[party] : undefined].map(mark => (!mark ? '' : mark.outcome === 'carried' ? ' (carried over from the earlier room)' : mark.reason === 'disputed' ? ` (undecided again: the two machines disagreed on the earlier ${mark.choice})` : ` (undecided again: a linked node changed since the earlier ${mark.choice})`))[0]}${[Object.hasOwn(proposal.syncedChoices ?? {}, party) ? proposal.syncedChoices[party] : undefined].map(pulled => (!pulled ? '' : pulled === made ? ' (from another machine)' : ` (another machine says ${pulled})`))[0]}`, 'choice-made'));
     // Card P2a: a read-only room keeps its recorded choices and offers no buttons.
     for (const choice of takesChoices ? ['confirm', 'reject'] : []) {
       const button = textElement('button', `${choice === 'confirm' ? 'Confirm' : 'Reject'} as ${party}`, 'choice-button');
@@ -389,7 +389,7 @@ function renderRoom(room) {
   if (!agreed.length) roomAgreed.append(textElement('li', 'Nothing agreed yet.', 'room-note'));
   if (!room.proposals.length) roomProposals.append(textElement('li', 'These graphs have no links to each other yet.', 'room-note'));
   roomView.hidden = false;
-  roomStatus.textContent = `Room ${room.id.slice(0, 12)}… · ${room.proposals.length} ${room.proposals.length === 1 ? 'proposal' : 'proposals'}`;
+  roomStatus.textContent = `Room ${room.id.slice(0, 12)}… · ${room.proposals.length} ${room.proposals.length === 1 ? 'proposal' : 'proposals'}${room.carry ? ` · ${room.carry.carried} carried over, ${room.carry.reset} undecided again` : ''}`;
 }
 
 function closeRoom(message) {
