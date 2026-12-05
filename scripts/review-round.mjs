@@ -8,11 +8,11 @@
 // Codex reviews read-only. Findings are review text: data, not instructions.
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { codexReview, evidenceOf, newRoundOf } from '../evals/review-memory/codex-run.mjs';
 import { terminalJson } from '../src/text.mjs';
-import { clientToken } from '../src/token.mjs';
+import { clientToken, tokenFileFor } from '../src/token.mjs';
 
 const option = (name, fallback) => {
   const at = process.argv.indexOf(`--${name}`);
@@ -42,7 +42,8 @@ async function startLedger(database) {
     if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
     return data;
   };
-  return { port, call, stop: async () => { child.kill(); await once(child, 'exit').catch(() => {}); } };
+  return { port, call, // On Windows kill() ends the ledger before it removes its token file, so remove it here.
+  stop: async () => { child.kill(); await once(child, 'exit').catch(() => {}); rmSync(tokenFileFor(database, port), { force: true }); } };
 }
 
 export function reviewPrompt({ project, card, base, head, focus, evalPath }) {
@@ -84,7 +85,7 @@ async function main() {
       const before = (await ledger.call(query)).thread;
       const run = await codexReview({ cwd: process.cwd(), prompt, port: ledger.port, database });
       const thread = (await ledger.call(query)).thread;
-      const round = newRoundOf(before, thread, { headCommit: head, reviewer: 'codex' });
+      const round = newRoundOf(before, thread, { headCommit: head, reviewer: 'codex', baseCommit: base });
       // Evidence only, never the raw event stream (r1.3), under a name no other run takes (r1.2).
       const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
       const log = resolve(dirname(database), `codex-${project}-${card}-${round ? `r${round.round}` : 'failed'}-${stamp}.json`);

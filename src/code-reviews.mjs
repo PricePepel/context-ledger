@@ -10,8 +10,11 @@ const severityOrder = Object.fromEntries(severities.map((severity, index) => [se
 const findingId = (round, number) => `r${round}.${number}`;
 const stopWords = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'is', 'are', 'be', 'it', 'its',
   'that', 'this', 'with', 'as', 'by', 'at', 'from', 'not', 'no', 'can', 'when', 'but', 'so', 'if', 'than', 'then']);
-/** The words of a title that say what it is about: lowercase, without stop words and one-letter words. */
-export const titleWords = text => new Set((text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])
+/**
+ * The words of a title that say what it is about: lowercase, without stop words, one-letter words
+ * and redaction markers, whose words matched unrelated titles in the CR1 backfill (eval 4a).
+ */
+export const titleWords = text => new Set((text.replace(/\[REDACTED [a-z-]+\]/gu, ' ').toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])
   .filter(word => word.length > 1 && !stopWords.has(word)));
 /** Word overlap of two word sets: shared words over all words. */
 export function overlap(a, b) {

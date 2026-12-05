@@ -2,7 +2,9 @@
 // comes from models, so every field is bounded and checked, secrets are replaced by markers
 // before anything is stored, and every error is a fixed sentence that echoes no value.
 import { InputError } from './errors.mjs';
+import { resultSize } from './paging.mjs';
 import { copyBudgetMessage, redactSession } from './secrets.mjs';
+import { terminalJson } from './text.mjs';
 
 export const severities = ['high', 'medium', 'low'];
 export const statuses = ['open', 'fixed', 'disputed', 'wontfix', 'duplicate'];
@@ -43,13 +45,23 @@ export function checkProject(project) {
   return project;
 }
 
+// A field may weigh at most 4 page units a character as code_review_brief shows it (paging.mjs:
+// resultSize; most characters outside ASCII weigh 4, an emoji 8), so every finding, event and
+// round fits on one MCP page and a paged brief puts back the whole thread (Codex CR1 round 2, r2.1).
+const fitsPage = (value, name, max) => {
+  if (resultSize(terminalJson(value)) > max * 4 + 4) {
+    throw new InputError(`${name} is too dense to show on a review page: characters such as emoji count double, so it holds fewer of them.`);
+  }
+  return value;
+};
+
 const line = (value, name, max, { optional = false } = {}) => {
   if (value === undefined && optional) return null;
   if (typeof value !== 'string' || !value.isWellFormed() || length(value) < 1 || length(value) > max
       || !oneLine.test(value) || !visible.test(value)) {
     throw new InputError(`${name} must be 1 to ${max} characters of visible text on one line.`);
   }
-  return value;
+  return fitsPage(value, name, max);
 };
 
 const lines = (value, name, max, { optional = false } = {}) => {
@@ -59,7 +71,7 @@ const lines = (value, name, max, { optional = false } = {}) => {
       || !manyLines.test(text) || !visible.test(text)) {
     throw new InputError(`${name} must be 1 to ${max} characters of text; tabs and line breaks are the only control characters it may hold.`);
   }
-  return text;
+  return fitsPage(text, name, max);
 };
 
 const commit = (value, name, { optional = false } = {}) => {

@@ -4,7 +4,8 @@
 //   node evals/review-memory/backfill.mjs --out <dir>
 // Only aggregate counts are printed for the eval; the sample file it writes stays local.
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from '../../src/store.mjs';
 
@@ -67,24 +68,58 @@ function countInto(round, text) {
   }
 }
 
+/**
+ * Cards in the order their review history began: the earliest commit any of their rounds
+ * names, by commitTime (seconds, or null when unknown). Cards with no known commit come last,
+ * in name order, as undated (Codex CR1 round 2, r2.4: a match counts only on an earlier card).
+ */
+export function historicalOrder(cards, commitTime) {
+  const dated = [];
+  const undated = [];
+  for (const card of cards) {
+    const times = card.rounds.map(round => (round.commit ? commitTime(round.commit) : null)).filter(time => Number.isFinite(time));
+    if (times.length) dated.push({ ...card, time: Math.min(...times) });
+    else undated.push(card);
+  }
+  dated.sort((a, b) => a.time - b.time || a.card.localeCompare(b.card));
+  return { dated, undated };
+}
+
 function main() {
   const at = process.argv.indexOf('--out');
   if (at < 0) throw new Error('--out <dir> is required');
-  const out = process.argv[at + 1];
+  const out = resolve(process.argv[at + 1]);
   mkdirSync(out, { recursive: true });
   const database = join(out, 'backfill.sqlite');
   rmSync(database, { force: true });
   const store = openStore(database);
-  const totals = { files: 0, cardsWithRounds: 0, rounds: 0, roundsWithFindingLines: 0, roundsWithCountsOnly: 0, roundsUnread: 0,
+  const totals = { files: 0, cardsWithRounds: 0, cardsUndated: 0, rounds: 0, roundsWithFindingLines: 0, roundsWithCountsOnly: 0, roundsUnread: 0,
     findingsRecorded: 0, findingsCountedOnly: 0, duplicateRoundNumbers: 0 };
   const byReviewer = {};
+  const commitTime = sha => {
+    try {
+      return Number(execFileSync('git', ['show', '-s', '--format=%ct', `${sha}^{commit}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    } catch {
+      return null;
+    }
+  };
   try {
+    const cards = [];
     for (const name of readdirSync(join(root, 'docs', 'evals')).filter(file => /^[A-Z][A-Za-z0-9-]*\.md$/u.test(file)).sort()) {
       totals.files += 1;
       const card = name.slice(0, -3);
       if (!/[0-9]/u.test(card) || card.length > 32) continue;
       const rounds = parseRounds(readFileSync(join(root, 'docs', 'evals', name), 'utf8'));
-      if (!rounds.length) continue;
+      if (rounds.length) cards.push({ card, rounds });
+    }
+    const { dated, undated } = historicalOrder(cards, commitTime);
+    totals.cardsUndated = undated.length;
+    const pairs = [];
+    let withSimilar = 0;
+    let findingsSeen = 0;
+    // Each dated card is loaded and read before any later card exists in the store, so its
+    // similar findings can only be on earlier cards. Undated cards are loaded last, unread.
+    for (const [index, { card, rounds }] of [...dated, ...undated].entries()) {
       totals.cardsWithRounds += 1;
       const seen = new Set();
       for (const round of rounds) {
@@ -104,24 +139,17 @@ function main() {
         store.recordCodeReview({ project, card, reviewer: round.reviewer, headCommit: round.commit ?? unknownCommit, findings });
         totals.findingsRecorded += findings.length;
       }
-    }
-    // Similar findings on another card, as code_review_brief attaches them to open findings.
-    const pairs = [];
-    let withSimilar = 0;
-    let findingsSeen = 0;
-    for (const name of readdirSync(join(root, 'docs', 'evals')).filter(file => /^[A-Z][A-Za-z0-9-]*\.md$/u.test(file)).sort()) {
-      const card = name.slice(0, -3);
-      if (!/[0-9]/u.test(card) || card.length > 32) continue;
-      const brief = store.codeReviewBrief(project, card);
-      for (const finding of brief.findings) {
+      if (index >= dated.length) continue;
+      // Similar findings on an earlier card, as code_review_brief attaches them to open findings.
+      for (const finding of store.codeReviewBrief(project, card).findings) {
         findingsSeen += 1;
         if (!finding.similar) continue;
         withSimilar += 1;
         pairs.push({ card, id: finding.id, title: finding.title, similar: finding.similar[0] });
       }
     }
-    totals.findingsInBriefs = findingsSeen;
-    totals.findingsWithSimilarOnAnotherCard = withSimilar;
+    totals.findingsInDatedBriefs = findingsSeen;
+    totals.findingsWithSimilarOnAnEarlierCard = withSimilar;
     // A fixed sample for the hand check: every k-th pair, at most 20.
     const step = Math.max(1, Math.floor(pairs.length / 20));
     writeFileSync(join(out, 'similar-sample.json'), JSON.stringify(pairs.filter((_, index) => index % step === 0).slice(0, 20), null, 2));
@@ -131,4 +159,4 @@ function main() {
   console.log(JSON.stringify({ totals, roundsByReviewer: byReviewer }, null, 2));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main();

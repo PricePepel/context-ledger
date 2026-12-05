@@ -137,33 +137,39 @@ test('CR1: a brief larger than the result bound comes in pages that put back the
   }
 });
 
-test('CR1: long notes and details never make a valid finding too large for the MCP tools (Codex CR1 r1.1)', async t => {
+test('CR1: long histories and dense fields come in pages that put back the whole thread (Codex CR1 r1.1, r2.1)', async t => {
   const ledger = await startLedger(t);
   const client = await ledger.mcp();
   const project = 'demo';
   const card = 'T1';
   const wide = count => '\u{1F600}'.repeat(count);
+  // The densest fields the store takes: an emoji weighs 8 page units, so half the characters.
   parse(await client.call(1, 'code_review_record', { project, card, reviewer: 'codex', headCommit: head,
-    findings: [{ severity: 'medium', title: wide(200), detail: wide(4000), file: wide(300) }, { severity: 'low', title: 'Small', detail: 'x' }] }));
-  for (let index = 0; index < 4; index += 1) {
-    const receipt = await client.call(2 + index, 'code_review_resolve', { project, card, finding: 'r1.1', status: index % 2 ? 'open' : 'disputed', note: wide(2000), by: 'claude' });
+    findings: [{ severity: 'medium', title: wide(100), detail: wide(2000), file: wide(150) }, { severity: 'low', title: 'Small', detail: 'x' }] }));
+  const dense = await client.call(2, 'code_review_record', { project, card, reviewer: 'codex', headCommit: head, findings: [{ severity: 'low', title: wide(101), detail: 'x' }] });
+  assert.equal(dense.isError, true);
+  assert.match(dense.content[0].text, /too dense to show on a review page/u);
+  for (let index = 0; index < 6; index += 1) {
+    const receipt = await client.call(3 + index, 'code_review_resolve', { project, card, finding: 'r1.1', status: index % 2 ? 'open' : 'disputed', note: `${index} ${wide(999)}`, by: 'claude' });
     assert.ok(resultSize(receipt.content[0].text) <= 40_000, 'the receipt fits');
     assert.equal(parse(receipt).events, index + 1);
   }
-  const { pages } = await walkJson(client, 10, 'code_review_brief', { project, card }, { carry: first => ({ version: first.thread.version }) });
-  const shown = pages.flatMap(page => page.thread.findings ?? []);
-  assert.deepEqual(shown.map(finding => finding.id), ['r1.1', 'r1.2']);
-  const big = shown[0];
-  assert.equal(big.history.at(-1).status, 'open', 'the latest event is kept');
-  assert.equal(big.earlierEventsLeftOut + big.history.length, 4);
-  assert.equal(big.detailCut, true);
-  assert.ok(wide(4000).startsWith(big.detail) && big.detail.length > 0);
+  const whole = await (await fetch(`${ledger.origin}/api/code-reviews?project=${project}&card=${card}`, { headers: ledger.auth })).json();
+  const { pages } = await walkJson(client, 20, 'code_review_brief', { project, card }, { carry: first => ({ version: first.thread.version }) });
+  assert.ok(pages.length > 1);
+  // Fold thread.events back into each finding's history: the result is the HTTP brief, exactly.
+  const { events, ...merged } = mergePages('thread', pages);
+  assert.equal(events.length, 6);
+  merged.findings = merged.findings.map(finding => {
+    const history = events.filter(event => event.finding === finding.id).map(({ finding: _, ...event }) => event);
+    return history.length ? { ...finding, history } : finding;
+  });
+  assert.deepEqual(merged, whole.thread);
 });
-
 test('CR1: a valid round of 50 findings fits the route limit even with every character escaped (Codex CR1 r1.8)', async t => {
   const ledger = await startLedger(t);
   const wide = count => '\u{1F600}'.repeat(count);
-  const findings = Array.from({ length: 50 }, () => ({ severity: 'low', title: wide(200), detail: wide(4000), file: wide(300) }));
+  const findings = Array.from({ length: 50 }, () => ({ severity: 'low', title: wide(100), detail: wide(2000), file: wide(150) }));
   // JSON with every non-ASCII character written as \u escapes: 12 bytes an emoji.
   const body = JSON.stringify({ project: 'demo', card: 'T1', reviewer: 'codex', headCommit: head, findings })
     .replace(/[\u{10000}-\u{10FFFF}]/gu, character => [...character.split('')].map(unit => `\\u${unit.charCodeAt(0).toString(16)}`).join(''));

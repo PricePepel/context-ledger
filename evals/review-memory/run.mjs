@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { overlap, titleWords } from '../../src/code-reviews.mjs';
-import { clientToken } from '../../src/token.mjs';
+import { clientToken, tokenFileFor } from '../../src/token.mjs';
 import { codexReview } from './codex-run.mjs';
 import { authorPlan, defectOf, defects, files } from './fixture.mjs';
 
@@ -47,7 +47,8 @@ async function startLedger(database) {
     if (!response.ok) throw new Error(`${path}: ${data.error}`);
     return data;
   };
-  return { port, call, stop: async () => { child.kill(); await once(child, 'exit').catch(() => {}); } };
+  return { port, call, // On Windows kill() ends the ledger before it removes its token file, so remove it here.
+  stop: async () => { child.kill(); await once(child, 'exit').catch(() => {}); rmSync(tokenFileFor(database, port), { force: true }); } };
 }
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -120,13 +121,21 @@ const keepFields = finding => Object.fromEntries(['severity', 'title', 'detail',
  * repeats field, or a title that overlaps an earlier title. Round 2 of the first run showed a
  * defect-class match counts new findings about fixed code (a symlink, a fix's own bug) as repeats.
  */
-function reRaises(finding, earlier) {
-  if (finding.repeats) return earlier.find(other => other.id === finding.repeats) ?? null;
+export function reRaises(finding, earlier) {
+  // Only fixed and disputed findings count; an open one may be reported again (r2.5).
+  const closed = earlier.filter(other => other.status === 'fixed' || other.status === 'disputed');
+  if (finding.repeats) return closed.find(other => other.id === finding.repeats) ?? null;
   const words = titleWords(finding.title);
-  return earlier.find(other => {
+  return closed.find(other => {
     const { shared, score } = overlap(words, titleWords(other.title));
     return shared >= 3 && score >= 0.5;
   }) ?? null;
+}
+
+/** The run's folder, synthetic repository and database, all absolute (see r2.2 above). */
+export function scratchPaths(value, arm, label) {
+  const out = resolve(value);
+  return { out, repo: join(out, `repo-${arm}-${label}`), database: join(out, `ledger-${arm}-${label}.sqlite`) };
 }
 
 /** The codexReview options of a round: the prompt arm runs without the ledger's MCP server (Codex CR1 round 1, r1.6). */
@@ -135,17 +144,17 @@ export const codexOptions = ({ arm, repo, prompt, port, database, lean }) => ({ 
 async function main() {
   const arm = option('arm');
   if (!['prompt', 'ledger'].includes(arm)) throw new Error('--arm must be prompt or ledger');
-  const out = option('out');
-  if (!out) throw new Error('--out <dir> is required');
+  if (!option('out')) throw new Error('--out <dir> is required');
   const rounds = Number(option('rounds', '3'));
   const label = option('label', 'a');
+  // Absolute: the adapter runs inside the synthetic repository and resolves the database's
+  // token file from there (Codex CR1 round 2, r2.2).
+  const { out, repo, database } = scratchPaths(option('out'), arm, label);
   // --lean offers Codex only the three code-review tools (eval 3, second run).
   const lean = process.argv.includes('--lean');
   const project = `synth-${arm}-${label}`;
   mkdirSync(out, { recursive: true });
-  const repo = join(out, `repo-${arm}-${label}`);
   makeRepository(repo);
-  const database = join(out, `ledger-${arm}-${label}.sqlite`);
   rmSync(database, { force: true });
   const ledger = await startLedger(database);
   const state = new Map(defects.map(defect => [defect.id, 'planted']));

@@ -70,11 +70,13 @@ export function evidenceOf(run) {
 
 /**
  * The round a review run recorded: exactly one new round since before, for this head commit
- * and reviewer, or null (Codex CR1 round 1, r1.2: a failed run printed the previous round).
+ * and reviewer, and for baseCommit when one is given, or null (Codex CR1 rounds 1 and 2, r1.2 and r2.3:
+ * a failed run printed the previous round; a round recorded for another diff base counted).
  */
-export function newRoundOf(before, after, { headCommit, reviewer }) {
+export function newRoundOf(before, after, { headCommit, reviewer, baseCommit }) {
   if (after.rounds.length !== before.rounds.length + 1) return null;
   const round = after.rounds.at(-1);
+  if (baseCommit !== undefined && round.baseCommit !== baseCommit) return null;
   return round.headCommit === headCommit && round.reviewer === reviewer ? round : null;
 }
 

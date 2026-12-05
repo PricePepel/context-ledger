@@ -92,6 +92,8 @@ test('CR1: bad input is refused with fixed sentences that echo no value', t => {
     [round([finding(`Two\nlines ${marker}`)]), /title must be 1 to 200/u],
     [round([finding(`Bidi \u{202E}${marker}`)]), /title must be 1 to 200/u],
     [round([finding('x'.repeat(201))]), /title must be 1 to 200/u],
+    [round([finding('\u{1F600}'.repeat(101))]), /title is too dense/u],
+    [round([finding('ok', { detail: '\u{1F600}'.repeat(2001) })]), /detail is too dense/u],
     [round([finding('ok', { detail: `bell \u0007 ${marker}` })]), /detail must be 1 to 4000/u],
     [round([finding('ok', { detail: 'y'.repeat(4001) })]), /detail must be 1 to 4000/u],
     [round([finding('ok', { severity: 'critical' })]), /severity must be high, medium or low/u],
@@ -154,6 +156,7 @@ test('CR1: open findings carry similar findings from other cards of the project'
   store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.1', status: 'fixed', commit: 'abcdef2', by: 'claude' });
   assert.equal(store.codeReviewBrief('demo', 'T1').findings.find(entry => entry.id === 'r1.1').similar, undefined, 'only open findings carry hints');
   assert.deepEqual([...titleWords('The cursor, the CURSOR and a row')], ['cursor', 'row']);
+  assert.deepEqual([...titleWords('A value found by password=[REDACTED assigned-secret] here')], ['value', 'found', 'password', 'here'], 'marker words do not count');
   assert.deepEqual(overlap(new Set(['a1', 'b1']), new Set()), { shared: 0, score: 0 });
 });
 

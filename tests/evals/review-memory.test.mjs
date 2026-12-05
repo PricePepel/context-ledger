@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { parseRounds } from '../../evals/review-memory/backfill.mjs';
+import { historicalOrder, parseRounds } from '../../evals/review-memory/backfill.mjs';
 import { evidenceOf, ledgerOverrides, newRoundOf, summarize } from '../../evals/review-memory/codex-run.mjs';
 import { authorPlan, defectOf, defects, files } from '../../evals/review-memory/fixture.mjs';
-import { codexOptions } from '../../evals/review-memory/run.mjs';
+import { codexOptions, reRaises, scratchPaths } from '../../evals/review-memory/run.mjs';
 
 async function load(t, sources) {
   const dir = await mkdtemp(join(tmpdir(), 'cr1-fixture-'));
@@ -143,4 +143,31 @@ test('CR1: a review run keeps evidence, not text, and only a new round for its c
   assert.equal(newRoundOf(before, { rounds: [round(1, 'aaaaaaa'), round(2, 'ccccccc')] }, { headCommit: 'bbbbbbb', reviewer: 'codex' }), null, 'another commit');
   assert.equal(newRoundOf(before, { rounds: [round(1, 'aaaaaaa'), round(2, 'bbbbbbb', 'claude')] }, { headCommit: 'bbbbbbb', reviewer: 'codex' }), null, 'another reviewer');
   assert.deepEqual(newRoundOf(before, { rounds: [round(1, 'aaaaaaa'), round(2, 'bbbbbbb')] }, { headCommit: 'bbbbbbb', reviewer: 'codex' }), round(2, 'bbbbbbb'));
+});
+
+test('CR1 round 2 fixes: absolute scratch paths, the diff base, closed-only repeats, earlier-card order (r2.2 to r2.5)', () => {
+  // r2.2: a relative --out gives absolute paths, which the adapter inside the repository can use.
+  const paths = scratchPaths('.context-ledger/cr1', 'ledger', 'a');
+  assert.ok([paths.out, paths.repo, paths.database].every(path => isAbsolute(path)));
+  assert.ok(paths.database.endsWith(join('cr1', 'ledger-ledger-a.sqlite')));
+  // r2.3: a round recorded for another or no diff base does not count.
+  const before = { rounds: [] };
+  const after = base => ({ rounds: [{ round: 1, headCommit: 'bbbbbbb', reviewer: 'codex', ...(base ? { baseCommit: base } : {}) }] });
+  const wanted = { headCommit: 'bbbbbbb', reviewer: 'codex', baseCommit: 'aaaaaaa' };
+  assert.equal(newRoundOf(before, after(), wanted), null, 'no base');
+  assert.equal(newRoundOf(before, after('ccccccc'), wanted), null, 'another base');
+  assert.equal(newRoundOf(before, after('aaaaaaa'), wanted).round, 1);
+  // r2.5: only fixed and disputed findings count as raised again.
+  const earlier = [{ id: 'r1.1', status: 'open', title: 'Cursor skips the next row' }, { id: 'r1.2', status: 'fixed', title: 'Limit is not checked' },
+    { id: 'r1.3', status: 'disputed', title: 'Prices are stored as floating dollars' }];
+  assert.equal(reRaises({ repeats: 'r1.1', title: 'x' }, earlier), null);
+  assert.equal(reRaises({ title: 'Cursor skips the next row again' }, earlier), null);
+  assert.equal(reRaises({ repeats: 'r1.2', title: 'x' }, earlier).id, 'r1.2');
+  assert.equal(reRaises({ title: 'Prices are stored as floating dollars again' }, earlier).id, 'r1.3');
+  // r2.4: cards in the order their history began; a card with no known commit comes last.
+  const times = { aaaaaaa: 300, bbbbbbb: 100, ccccccc: 200 };
+  const order = historicalOrder([
+    { card: 'A1', rounds: [{ commit: 'aaaaaaa' }] }, { card: 'B2', rounds: [{ commit: 'ccccccc' }, { commit: 'bbbbbbb' }] },
+    { card: 'C3', rounds: [{ commit: null }, { commit: 'ddddddd' }] }], sha => times[sha] ?? null);
+  assert.deepEqual([order.dated.map(card => card.card), order.undated.map(card => card.card)], [['B2', 'A1'], ['C3']]);
 });
