@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { checkCatalogue, classify, correctionsReport, findCorrections } from '../../src/corrections.mjs';
 import { storedSessions } from '../../src/cli/commands/corrections.mjs';
+import { openStore } from '../../src/store.mjs';
 import { assistant, catalogue, cp, ledgerWith, run, user } from './corrections-fixtures.mjs';
 
 const tiny = (signals, exceptions) => checkCatalogue({ signals: { start: [], anywhere: signals, exceptions }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['push'] }] });
@@ -37,6 +38,10 @@ test('round 3: sessions outrank corrections, and the ID breaks a full tie betwee
 test('round 4: anywhere signals need a word break before them too, and phrases match literally', () => {
   assert.equal(classify(user('Notagain, push it.'), assistant, catalogue), undefined, '"again" after a letter');
   assert.equal(classify(user('Not again, push it.'), assistant, catalogue), 'git-workflow', 'the same words with a break');
+  // Round 7: the whole word class guards the boundary, not only ASCII letters.
+  for (const before of [cp(0xe9), '_', cp(0x662)]) {
+    assert.equal(classify(user(`${before}again, push it.`), assistant, catalogue), undefined, `"again" after U+${before.codePointAt(0).toString(16)}`);
+  }
   const dotted = checkCatalogue({ signals: { start: ['no'], anywhere: [] }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['json.stringify'] }] });
   assert.equal(classify(user('No, jsonXstringify.'), assistant, dotted), null, 'the dot in a term is not a wildcard');
   assert.equal(classify(user('No, json.stringify.'), assistant, dotted), 'k');
@@ -108,4 +113,26 @@ test('round 6: every suggested home and the singular footer read as specified', 
     assert.ok(report.includes(`Suggested home: ${words}.`), report);
     assert.ok(report.endsWith('\n1 more kind seen in one session only'), report);
   }
+});
+
+test('round 7: a session is read in one snapshot that is always released', async t => {
+  const { dir, path } = ledgerWith([{ turns: [['user', 'Go.'], ['assistant', 'Pushed.'], ['user', "Don't push."]] }]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(path, { readOnly: true });
+  const writer = new DatabaseSync(path);
+  try {
+    const [{ id }] = store.list('');
+    assert.equal(store.get(id).messages.length, 3, 'a read-only connection can open the savepoint');
+    assert.equal(store.get('f'.repeat(64)), undefined);
+    // A savepoint left open would hold a read lock, and this write would fail at once.
+    writer.exec('PRAGMA busy_timeout = 0');
+    writer.exec("UPDATE sessions SET title = 'changed'");
+    assert.equal(store.get(id).title, 'changed');
+  } finally {
+    writer.close();
+    store.close();
+  }
+  // One thread cannot run a write between the two reads, so the source shows both share the savepoint.
+  const source = readFileSync(new URL('../../src/store.mjs', import.meta.url), 'utf8');
+  assert.match(source, /SAVEPOINT read_detail'\);\s*try \{\s*const row = getSummary\.get\(id\);\s*if \(row\) return \{ \.\.\.row, messages: readMessages\(id\) \};\s*\} finally \{\s*database\.exec\('RELEASE read_detail'\)/u);
 });

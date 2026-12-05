@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { checkCatalogue, classify, correctionsReport, findCorrections, loadCatalogue } from '../../src/corrections.mjs';
+import { openStore } from '../../src/store.mjs';
 import { assistant, catalogue, cp, ledgerWith, run, user } from './corrections-fixtures.mjs';
 
 test('a correction needs a signal and must follow the agent', () => {
@@ -207,7 +208,18 @@ test('round 1: JSON lists every citation and keeps a line break as an escape', a
   const result = JSON.parse(stdout);
   assert.equal(result.kinds[0].citations.length, 7);
   assert.ok(result.kinds[0].citations.every(citation => citation.line === 3), 'the correction is the third transcript line (round 6)');
-  assert.ok(result.kinds[0].citations.every(citation => /^[a-f0-9]{64}$/.test(citation.sessionId) && citation.key && citation.excerpt.includes('\n')));
+  assert.ok(result.kinds[0].citations.every(citation => /^[a-f0-9]{64}$/.test(citation.sessionId) && citation.excerpt.includes('\n')));
+  // Each citation's key and line are those of its own stored user message (round 7).
+  const store = openStore(path, { readOnly: true });
+  try {
+    for (const citation of result.kinds[0].citations) {
+      const stored = store.get(citation.sessionId).messages.find(message => message.role === 'user' && message.text.startsWith("Don't push"));
+      assert.deepEqual([citation.key, citation.line], [stored.key, stored.line]);
+    }
+  } finally {
+    store.close();
+  }
+  assert.equal(new Set(result.kinds[0].citations.map(citation => citation.key)).size, 7, 'seven different keys');
   assert.ok(stdout.includes('\\n') && !/push \d\n/.test(stdout), 'the line break is a JSON escape, not a raw newline');
 });
 
