@@ -21,8 +21,9 @@ const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Combining marks continue a word, so they count as part of it (Codex round 1).
-const word = '[\\p{L}\\p{M}\\p{N}_]';
-// Whole words: the phrase is neither preceded nor followed by a letter, mark, digit or underscore.
+// Decimal digits only (\p{Nd}): a superscript or a fraction does not continue a word (Codex round 2).
+const word = '[\\p{L}\\p{M}\\p{Nd}_]';
+// Whole words: the phrase is neither preceded nor followed by a letter, mark, decimal digit or underscore.
 const anywhere = (phrase, flags = 'iu') => new RegExp(`(?<!${word})${escapeRegExp(phrase)}(?!${word})`, flags);
 // The leading space is a named group, so where the phrase itself starts can be measured.
 const atStart = phrase => new RegExp(`^(?<lead>\\s*)${escapeRegExp(phrase)}(?!${word})`, 'giu');
@@ -31,9 +32,10 @@ const curlyApostrophes = new RegExp(`[${String.fromCodePoint(0x2018, 0x2019)}]`,
 const straightApostrophes = text => text.replace(curlyApostrophes, "'");
 const codePoints = text => [...text].length;
 
-const stringList = (value, name) => {
-  if (!Array.isArray(value) || value.length === 0 || !value.every(item => typeof item === 'string' && item.trim() !== '')) {
-    throw new Error(`Correction catalogue: ${name} must be a non-empty list of non-empty strings.`);
+// A list of non-empty strings; `required` also asks for at least one item.
+const stringList = (value, name, { required = true } = {}) => {
+  if (!Array.isArray(value) || (required && value.length === 0) || !value.every(item => typeof item === 'string' && item.trim() !== '')) {
+    throw new Error(`Correction catalogue: ${name} must be a ${required ? 'non-empty ' : ''}list of non-empty strings.`);
   }
   return value.map(item => straightApostrophes(item.trim()));
 };
@@ -43,10 +45,12 @@ export function checkCatalogue(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Correction catalogue: must be a JSON object.');
   const signals = value.signals;
   if (!signals || typeof signals !== 'object') throw new Error('Correction catalogue: signals must have start and anywhere lists.');
-  const start = stringList(signals.start, 'signals.start');
-  const everywhere = stringList(signals.anywhere, 'signals.anywhere');
-  // Optional: phrases that only look like a correction ("i don't", "no thanks"), blanked before the signal test.
-  const exceptions = signals.exceptions === undefined ? [] : stringList(signals.exceptions, 'signals.exceptions');
+  // Either signal list may be empty, but not both (Codex round 2: the eval asks for lists, not non-empty ones).
+  const start = stringList(signals.start, 'signals.start', { required: false });
+  const everywhere = stringList(signals.anywhere, 'signals.anywhere', { required: false });
+  if (start.length + everywhere.length === 0) throw new Error('Correction catalogue: signals needs at least one start or anywhere phrase.');
+  // Optional: phrases that only look like a correction ("i don't", "no thanks"). A signal inside one does not count.
+  const exceptions = signals.exceptions === undefined ? [] : stringList(signals.exceptions, 'signals.exceptions', { required: false });
   if (!Array.isArray(value.kinds) || value.kinds.length === 0) throw new Error('Correction catalogue: kinds must be a non-empty list.');
   const seen = new Set();
   const kinds = value.kinds.map((kind, index) => {
@@ -86,11 +90,20 @@ export async function loadCatalogue(url = catalogueUrl) {
   return checkCatalogue(parsed);
 }
 
-// True when some match of a signal starts within the first signalWindow code points.
-function startsInWindow(text, pattern) {
+// Every exception's span, found on the original text, each independently of the others, so
+// overlapping exceptions do not depend on catalogue order (Codex round 2).
+const spansOf = (text, patterns) => patterns.flatMap(pattern => [...text.matchAll(pattern)].map(match => [match.index, match.index + match[0].length]));
+
+// True when some match of a signal starts within the first signalWindow code points and lies
+// outside every exception. Matching runs on the original text, so a start-only signal is only
+// ever the message's real first word (Codex round 2: blanking "no thanks" made the next word first).
+function signalled(text, pattern, exceptions) {
   for (const match of text.matchAll(pattern)) {
-    const at = match.index + (match.groups?.lead?.length ?? 0);
-    if (codePoints(text.slice(0, at)) < signalWindow) return true;
+    const from = match.index + (match.groups?.lead?.length ?? 0);
+    const to = match.index + match[0].length;
+    if (codePoints(text.slice(0, from)) >= signalWindow) continue;
+    if (exceptions.some(([start, end]) => from < end && to > start)) continue;
+    return true;
   }
   return false;
 }
@@ -101,15 +114,15 @@ export function classify(message, previous, catalogue) {
   // Both limits count code points of the message as stored; only the wrapper test trims (Codex round 1).
   if (message.text.trim().startsWith('<') || codePoints(message.text) > longestCorrection) return undefined;
   const plain = straightApostrophes(message.text);
-  // Exceptions are blanked over the whole text, each by as many spaces as it had code points, so
-  // no word is cut before it is matched and positions still count from the start (Codex round 1).
-  const masked = catalogue.exceptions.reduce((text, pattern) => text.replace(pattern, found => ' '.repeat(codePoints(found))), plain);
-  if (!catalogue.signals.some(pattern => startsInWindow(masked, pattern))) return undefined;
+  // The whole message is matched, so no word is cut by the window (Codex round 1).
+  const exceptions = spansOf(plain, catalogue.exceptions);
+  if (!catalogue.signals.some(pattern => signalled(plain, pattern, exceptions))) return undefined;
   const kind = catalogue.kinds.find(entry => entry.patterns.some(pattern => pattern.test(plain)));
   return kind ? kind.id : null;
 }
 
-const excerptOf = text => [...text.trim()].slice(0, excerptLength).join('');
+// The first 100 code points as stored, then trimmed: words past them never show (Codex round 2).
+const excerptOf = text => [...text].slice(0, excerptLength).join('').trim();
 
 /** Sessions newest first, each { id, messages }; returns the counts and every kind found. */
 export function findCorrections(sessions, catalogue) {

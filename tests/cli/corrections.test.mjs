@@ -101,7 +101,8 @@ test('the catalogue is checked on load and the committed one passes', () => {
   const good = JSON.parse(readFileSync('rules/correction-kinds.json', 'utf8'));
   assert.ok(checkCatalogue(good).kinds.length > 0);
   const broken = [
-    [{ ...good, signals: { start: [], anywhere: ['x'] } }, /signals\.start/],
+    [{ ...good, signals: { start: [], anywhere: [] } }, /at least one start or anywhere phrase/],
+    [{ ...good, signals: { start: [''], anywhere: ['x'] } }, /signals\.start/],
     [{ ...good, signals: { start: ['x'] } }, /signals\.anywhere/],
     [{ ...good, kinds: [] }, /kinds must be/],
     [{ ...good, kinds: [{ ...good.kinds[0], id: 'Not A Slug' }] }, /id must be a slug/],
@@ -109,7 +110,7 @@ test('the catalogue is checked on load and the committed one passes', () => {
     [{ ...good, kinds: [{ ...good.kinds[0], label: ' ' }] }, /needs a label/],
     [{ ...good, kinds: [{ ...good.kinds[0], home: 'hook' }] }, /home must be/],
     [{ ...good, kinds: [{ ...good.kinds[0], terms: ['ok', ''] }] }, /terms must be/],
-    [{ ...good, signals: { ...good.signals, exceptions: [] } }, /signals.exceptions/],
+    [{ ...good, signals: { ...good.signals, exceptions: [3] } }, /signals\.exceptions/],
     [[], /JSON object/],
   ];
   for (const [value, message] of broken) assert.throws(() => checkCatalogue(value), message);
@@ -238,4 +239,69 @@ test('round 1: a broken stored row gives a fixed message that quotes nothing', a
   database.exec(`UPDATE messages SET text_json = '"leakme-fragment' WHERE role = 'user'`);
   database.close();
   await assert.rejects(run(path), error => /Cannot read the ledger database\./.test(error.stderr) && !error.stderr.includes('leakme'));
+});
+
+// Codex review, round 2.
+test('round 2: an exception never turns a later word into the first one', () => {
+  assert.equal(classify(user('No thanks actually please push.'), assistant, catalogue), undefined);
+  assert.equal(classify(user('No thanks, but never push to main.'), assistant, catalogue), 'git-workflow', 'a real anywhere signal after it still counts');
+});
+
+test('round 2: overlapping exceptions do not depend on their order', () => {
+  const base = { signals: { start: [], anywhere: ['cc'], exceptions: ['aa bb', 'bb cc'] }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['zz'] }] };
+  const reversed = { ...base, signals: { ...base.signals, exceptions: ['bb cc', 'aa bb'] } };
+  for (const value of [base, reversed]) assert.equal(classify(user('aa bb cc'), assistant, checkCatalogue(value)), undefined);
+});
+
+test('round 2: empty signal lists are allowed when the other has a phrase, and an empty exceptions list loads', () => {
+  const good = JSON.parse(readFileSync('rules/correction-kinds.json', 'utf8'));
+  assert.ok(checkCatalogue({ ...good, signals: { start: [], anywhere: ["don't"], exceptions: [] } }));
+  assert.ok(checkCatalogue({ ...good, signals: { start: ['no'], anywhere: [] } }));
+});
+
+test('round 2: the excerpt is cut before it is trimmed', () => {
+  const result = findCorrections([{ id: 'f'.repeat(64), messages: [assistant, user(' '.repeat(100) + 'No, push.')] }], catalogue);
+  assert.equal(result.kinds[0].id, 'git-workflow');
+  assert.equal(result.kinds[0].citations[0].excerpt, '', 'the words lie past the first 100 stored code points');
+});
+
+test('round 2: digits are decimal digits, and a mark after a known term breaks it', () => {
+  assert.equal(classify(user(cp(0xb2) + 'again push it'), assistant, catalogue), 'git-workflow', 'a superscript two does not continue a word');
+  assert.equal(classify(user("Don't commit" + cp(0x301) + ' it.'), assistant, catalogue), null, 'commit plus a mark is not the term commit');
+});
+
+test('round 2: the CLI shows the newest import first, and says when nothing repeats', async t => {
+  const turns = index => [['user', `go ${index}`], ['assistant', 'ok'], ['user', `Don't push, take ${index}.`]];
+  const { dir, path } = ledgerWith(Array.from({ length: 7 }, (_, index) => ({ turns: turns(index) })));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { stdout } = await run(path);
+  const takes = stdout.split('\n').filter(line => / line \d+ /.test(line)).map(line => line.match(/take (\d)/)[1]);
+  assert.deepEqual(takes, ['6', '5', '4', '3', '2']);
+  const single = ledgerWith([{ turns: turns(9) }]);
+  t.after(() => rmSync(single.dir, { recursive: true, force: true }));
+  const once = (await run(single.path)).stdout;
+  assert.match(once, /^corrections: 1 in 1 session \(0 not sorted\)\nNo kind came back in a second session yet\./);
+});
+
+test('round 2: repeated kinds that tie on sessions sort by corrections', () => {
+  const s = (id, ...texts) => ({ id, messages: texts.flatMap(text => [assistant, user(text)]) });
+  const result = findCorrections([
+    s('a'.repeat(64), 'No, too wordy.', 'No, the tests.', 'No, more tests.'),
+    s('b'.repeat(64), 'No, too wordy.', 'No, an eval.'),
+  ], catalogue);
+  assert.deepEqual(result.kinds.map(kind => [kind.id, kind.repeated, kind.sessions, kind.corrections]), [
+    ['tests-and-evals', true, 2, 3],
+    ['plain-language', true, 2, 2],
+  ]);
+});
+
+test('round 2: a stored message of the wrong JSON type is a broken row', async t => {
+  for (const value of ['null', '{}']) {
+    const { dir, path } = ledgerWith([{ turns: [['user', 'go'], ['assistant', 'ok'], ['user', "Don't push."]] }]);
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const database = new DatabaseSync(path);
+    database.exec(`UPDATE messages SET text_json = '${value}' WHERE role = 'user'`);
+    database.close();
+    await assert.rejects(run(path), error => /Cannot read the ledger database\./.test(error.stderr), value);
+  }
 });

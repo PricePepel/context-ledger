@@ -26,6 +26,10 @@ export async function correctionsCommand(args) {
   let sessions;
   try {
     sessions = store.list('', undefined, values.project).map(summary => store.get(summary.id)).filter(Boolean);
+    // Valid JSON of the wrong type (null, an object) is a broken row too, not a message to skip (Codex round 2).
+    if (!sessions.every(session => Array.isArray(session.messages) && session.messages.every(message => typeof message.text === 'string'))) {
+      throw new Error('broken row');
+    }
   } catch {
     // A fixed message, as handoff --sign gives: a broken row's error could quote stored text (Codex round 1).
     throw new Error('Cannot read the ledger database.');
