@@ -1,9 +1,11 @@
 // Card F1: ledger corrections. Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { checkCatalogue, classify, correctionsReport, findCorrections, loadCatalogue } from '../../src/corrections.mjs';
@@ -158,4 +160,82 @@ test('transcript text reaches the terminal only as escapes', async t => {
   }
   const { stdout } = await run(path);
   assert.ok(stdout.includes('\\u000a'), 'line break inside an excerpt is escaped in the text report');
+});
+
+// Codex review, round 1: each test below fails on the code before its fix.
+const face = cp(0x1f600);
+
+test('round 1: the 300 window never cuts a word or an exception, and counts code points', () => {
+  assert.equal(classify(user('x'.repeat(294) + ' againness'), assistant, catalogue), undefined, 'a word cut at the window is not a signal');
+  assert.equal(classify(user('x'.repeat(293) + " don't understand the branch"), assistant, catalogue), undefined, 'an exception past the window still applies');
+  assert.equal(classify(user(face.repeat(299) + "don't push"), assistant, catalogue), 'git-workflow', 'a signal starting at code point 299 counts');
+  assert.equal(classify(user(face.repeat(300) + "don't push"), assistant, catalogue), undefined, 'a signal starting at code point 300 does not');
+});
+
+test('round 1: combining marks continue a word', () => {
+  assert.equal(classify(user('again' + cp(0x301) + ' push it'), assistant, catalogue), undefined);
+  assert.equal(classify(user("Don't pr" + cp(0x301) + 'ess it.'), assistant, catalogue), null, 'a term followed by a mark is not that term');
+});
+
+test('round 1: both limits count the message as stored, not trimmed', () => {
+  assert.equal(classify(user(' '.repeat(301) + "don't push"), assistant, catalogue), undefined, 'leading space counts toward the window');
+  assert.equal(classify(user("don't push" + ' '.repeat(801)), assistant, catalogue), undefined, 'trailing space counts toward 800');
+  const exact = "don't push ";
+  assert.equal(classify(user(exact + face.repeat(800 - exact.length)), assistant, catalogue), 'git-workflow', '800 code points is allowed');
+  assert.equal(classify(user(exact + face.repeat(801 - exact.length)), assistant, catalogue), undefined, '801 is not');
+});
+
+test('round 1: start signals need a word end, and an agent message before does not count', () => {
+  assert.equal(classify(user('Nobody pushed the branch.'), assistant, catalogue), undefined);
+  assert.equal(classify(user('Nope, push later.'), assistant, catalogue), 'git-workflow');
+  assert.equal(classify(user("Don't push."), { role: 'agent', text: 'hi', line: 0 }, catalogue), undefined);
+});
+
+test('round 1: excerpts stop at 100 code points, ties break on corrections, newest sessions are shown first', () => {
+  const one = findCorrections([{ id: 'f'.repeat(64), messages: [assistant, user("Don't push " + face.repeat(200))] }], catalogue);
+  assert.equal([...one.kinds[0].citations[0].excerpt].length, 100);
+  const s = (id, ...texts) => ({ id, messages: texts.flatMap(text => [assistant, user(text)]) });
+  const tie = findCorrections([s('a'.repeat(64), 'No, the tests.', 'No, more tests.', 'No, an eval.'), s('b'.repeat(64), 'No, too wordy.')], catalogue);
+  assert.deepEqual(tie.kinds.map(kind => kind.id), ['tests-and-evals', 'plain-language'], 'more corrections first when sessions tie');
+  const seven = Array.from({ length: 7 }, (_, index) => ({ id: String(index).repeat(64), messages: [assistant, user("Don't push.")] }));
+  const shown = correctionsReport(findCorrections(seven, catalogue)).split('\n').filter(line => / line 1 /.test(line)).map(line => line.trim()[0]);
+  assert.deepEqual(shown, ['0', '1', '2', '3', '4']);
+});
+
+test('round 1: a home must be a string, and broken JSON is named as such', async t => {
+  const good = JSON.parse(readFileSync('rules/correction-kinds.json', 'utf8'));
+  assert.throws(() => checkCatalogue({ ...good, kinds: [{ ...good.kinds[0], home: ['check'] }] }), /home must be/);
+  const dir = mkdtempSync(join(tmpdir(), 'ledger-f1-cat-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = join(dir, 'kinds.json');
+  writeFileSync(broken, '{ "signals": ');
+  await assert.rejects(loadCatalogue(pathToFileURL(broken)), /is not valid JSON/);
+  await assert.rejects(loadCatalogue(pathToFileURL(join(dir, 'missing.json'))), /Cannot read the correction catalogue/);
+});
+
+test('round 1: a stored session ID is escaped in the report', () => {
+  const id = 'ab' + cp(0x1b) + '[31m' + cp(0x202e) + 'cd'.repeat(30);
+  const report = correctionsReport(findCorrections([{ id, messages: [assistant, user("Don't push.")] }, { id: 'e'.repeat(64), messages: [assistant, user("Don't push.")] }], catalogue));
+  const points = new Set([...report].map(character => character.codePointAt(0)));
+  assert.ok(!points.has(0x1b) && !points.has(0x202e));
+});
+
+test('round 1: JSON lists every citation and keeps a line break as an escape', async t => {
+  const turns = index => [['user', 'go'], ['assistant', 'ok'], ['user', `Don't push ${index}\nplease`]];
+  const { dir, path } = ledgerWith(Array.from({ length: 7 }, (_, index) => ({ turns: turns(index) })));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { stdout } = await run(path, ['--json']);
+  const result = JSON.parse(stdout);
+  assert.equal(result.kinds[0].citations.length, 7);
+  assert.ok(result.kinds[0].citations.every(citation => /^[a-f0-9]{64}$/.test(citation.sessionId) && citation.key && citation.excerpt.includes('\n')));
+  assert.ok(stdout.includes('\\n') && !/push \d\n/.test(stdout), 'the line break is a JSON escape, not a raw newline');
+});
+
+test('round 1: a broken stored row gives a fixed message that quotes nothing', async t => {
+  const { dir, path } = ledgerWith([{ turns: [['user', 'go'], ['assistant', 'ok'], ['user', "Don't push."]] }]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const database = new DatabaseSync(path);
+  database.exec(`UPDATE messages SET text_json = '"leakme-fragment' WHERE role = 'user'`);
+  database.close();
+  await assert.rejects(run(path), error => /Cannot read the ledger database\./.test(error.stderr) && !error.stderr.includes('leakme'));
 });

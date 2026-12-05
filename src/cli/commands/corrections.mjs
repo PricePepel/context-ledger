@@ -26,6 +26,9 @@ export async function correctionsCommand(args) {
   let sessions;
   try {
     sessions = store.list('', undefined, values.project).map(summary => store.get(summary.id)).filter(Boolean);
+  } catch {
+    // A fixed message, as handoff --sign gives: a broken row's error could quote stored text (Codex round 1).
+    throw new Error('Cannot read the ledger database.');
   } finally {
     store.close();
   }
