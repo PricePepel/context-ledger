@@ -112,7 +112,17 @@ test('round 6: every suggested home and the singular footer read as specified', 
     const report = correctionsReport(findCorrections([s('a', 'No, push.'), s('b', 'No, push.'), s('c', 'No, tests.')], one(home)));
     assert.ok(report.includes(`Suggested home: ${words}.`), report);
     assert.ok(report.endsWith('\n1 more kind seen in one session only'), report);
+    // Round 8: only the repeated kind gets a heading; the one-session kind is only counted.
+    const headings = report.split('\n').filter(line => /^[a-z-]+: /u.test(line)).map(line => line.split(':')[0]);
+    assert.deepEqual(headings, ['corrections', home]);
   }
+});
+
+test('round 8: a session the list already excludes is never decoded', () => {
+  const failing = id => { throw new Error(`decoded ${id}`); };
+  const listed = [{ id: 'p', excerpts: true, project: 'alpha' }, { id: 'o', project: 'beta' }];
+  assert.deepEqual([...storedSessions({ list: () => listed, get: failing }, 'alpha')], [], 'a parcel and another project are skipped on the list');
+  assert.throws(() => [...storedSessions({ list: () => listed.slice(1), get: failing }, undefined)], /decoded o/, 'without --project the other project is read');
 });
 
 test('round 7: a session is read in one snapshot that is always released', async t => {
