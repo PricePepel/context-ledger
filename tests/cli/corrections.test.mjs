@@ -330,6 +330,27 @@ test('round 3: sessions outrank corrections, and the ID breaks a full tie betwee
     s('b'.repeat(64), 'No, the tests.', 'No, too wordy.'),
   ], catalogue);
   assert.deepEqual(tie.kinds.map(kind => kind.id), ['plain-language', 'tests-and-evals'], 'found tests first, listed by ID');
-  const report = correctionsReport(tie);
-  assert.ok(report.indexOf('plain-language:') < report.indexOf('tests-and-evals:'), 'the text report keeps that order');
+  const headings = correctionsReport(tie).split('\n').filter(line => /^[a-z-]+: /u.test(line)).map(line => line.split(':')[0]);
+  assert.deepEqual(headings, ['corrections', 'plain-language', 'tests-and-evals'], 'the text report lists both, in that order');
+});
+
+test('round 4: anywhere signals need a word break before them too, and phrases match literally', () => {
+  assert.equal(classify(user('Notagain, push it.'), assistant, catalogue), undefined, '"again" after a letter');
+  assert.equal(classify(user('Not again, push it.'), assistant, catalogue), 'git-workflow', 'the same words with a break');
+  const dotted = checkCatalogue({ signals: { start: ['no'], anywhere: [] }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['json.stringify'] }] });
+  assert.equal(classify(user('No, jsonXstringify.'), assistant, dotted), null, 'the dot in a term is not a wildcard');
+  assert.equal(classify(user('No, json.stringify.'), assistant, dotted), 'k');
+});
+
+test('round 4: sessions can come from a generator, read one at a time', () => {
+  let read = 0;
+  function* sessions() {
+    for (const id of ['a', 'b']) {
+      read += 1;
+      yield { id: id.repeat(64), messages: [assistant, user('No, too wordy.')] };
+    }
+  }
+  const result = findCorrections(sessions(), catalogue);
+  assert.equal(read, 2);
+  assert.deepEqual([result.sessions, result.corrections, result.kinds[0].sessions], [2, 2, 2]);
 });

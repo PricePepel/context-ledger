@@ -136,12 +136,17 @@ export function classify(message, previous, catalogue) {
 // The first 100 code points as stored, then trimmed: words past them never show (Codex round 2).
 const excerptOf = text => [...text].slice(0, excerptLength).join('').trim();
 
-/** Sessions newest first, each { id, messages }; returns the counts and every kind found. */
+/**
+ * Sessions newest first, each { id, messages }, as any iterable: the command passes a generator,
+ * so only one transcript is held at a time (Codex round 4). Returns the counts and every kind found.
+ */
 export function findCorrections(sessions, catalogue) {
   const found = new Map(catalogue.kinds.map(kind => [kind.id, { kind, citations: [], sessions: new Set() }]));
   let corrections = 0;
   let unsorted = 0;
+  let seen = 0;
   for (const session of sessions) {
+    seen += 1;
     const messages = session.messages ?? [];
     messages.forEach((message, index) => {
       const kind = classify(message, messages[index - 1], catalogue);
@@ -163,7 +168,7 @@ export function findCorrections(sessions, catalogue) {
       corrections: citations.length, sessions: ids.size, citations,
     }))
     .sort((a, b) => b.sessions - a.sessions || b.corrections - a.corrections || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { sessions: sessions.length, corrections, unsorted, kinds };
+  return { sessions: seen, corrections, unsorted, kinds };
 }
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
