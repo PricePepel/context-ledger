@@ -10,7 +10,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { codexReview } from '../evals/review-memory/codex-run.mjs';
+import { codexReview, evidenceOf, newRoundOf } from '../evals/review-memory/codex-run.mjs';
 import { terminalJson } from '../src/text.mjs';
 import { clientToken } from '../src/token.mjs';
 
@@ -81,15 +81,23 @@ async function main() {
       const evalPath = option('eval', `docs/evals/${card}.md`);
       const prompt = reviewPrompt({ project, card, base, head, focus: option('focus'), evalPath });
       const started = Date.now();
+      const before = (await ledger.call(query)).thread;
       const run = await codexReview({ cwd: process.cwd(), prompt, port: ledger.port, database });
       const thread = (await ledger.call(query)).thread;
-      const round = thread.rounds.at(-1);
-      const log = resolve(dirname(database), `codex-${card}-r${round?.round ?? 'x'}.jsonl`);
-      writeFileSync(log, run.events.map(event => JSON.stringify(event)).join('\n'));
+      const round = newRoundOf(before, thread, { headCommit: head, reviewer: 'codex' });
+      // Evidence only, never the raw event stream (r1.3), under a name no other run takes (r1.2).
+      const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
+      const log = resolve(dirname(database), `codex-${project}-${card}-${round ? `r${round.round}` : 'failed'}-${stamp}.json`);
+      writeFileSync(log, `${JSON.stringify(evidenceOf(run), null, 2)}\n`);
+      if (!round) {
+        process.exitCode = 1;
+        console.error(`No new review round was recorded for ${head}; the run's evidence is in ${log}.`);
+        return;
+      }
       console.log(terminalJson({
-        round: round?.round ?? null, headCommit: head, minutes: Math.round((Date.now() - started) / 6000) / 10,
+        round: round.round, headCommit: head, minutes: Math.round((Date.now() - started) / 6000) / 10,
         usage: run.usage, toolCalls: run.toolCalls.map(call => `${call.tool}${call.ok ? '' : ' (failed)'}`), codexReply: run.final.slice(0, 200),
-        stopRule: thread.stopRule, findings: thread.findings.filter(finding => finding.round === round?.round),
+        stopRule: thread.stopRule, findings: thread.findings.filter(finding => finding.round === round.round),
       }));
     }
   } finally {

@@ -9,12 +9,12 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { overlap, titleWords } from '../../src/code-reviews.mjs';
 import { clientToken } from '../../src/token.mjs';
 import { codexReview } from './codex-run.mjs';
-import { defectOf, defects, files } from './fixture.mjs';
+import { authorPlan, defectOf, defects, files } from './fixture.mjs';
 
 const card = 'SK1';
 const reviewer = 'codex';
@@ -129,6 +129,9 @@ function reRaises(finding, earlier) {
   }) ?? null;
 }
 
+/** The codexReview options of a round: the prompt arm runs without the ledger's MCP server (Codex CR1 round 1, r1.6). */
+export const codexOptions = ({ arm, repo, prompt, port, database, lean }) => ({ cwd: repo, prompt, port, database, ledger: arm === 'ledger', lean });
+
 async function main() {
   const arm = option('arm');
   if (!['prompt', 'ledger'].includes(arm)) throw new Error('--arm must be prompt or ledger');
@@ -153,7 +156,7 @@ async function main() {
       const before = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
       const prompt = promptFor(arm, project, head, before.findings);
       const started = Date.now();
-      const run = await codexReview({ cwd: repo, prompt, port: ledger.port, database, lean });
+      const run = await codexReview(codexOptions({ arm, repo, prompt, port: ledger.port, database, lean }));
       const entry = { round: number, head, promptCharacters: prompt.length, seconds: Math.round((Date.now() - started) / 1000),
         usage: run.usage, exitCode: run.code, toolCalls: run.toolCalls.map(call => `${call.tool}${call.ok ? '' : ' (failed)'}`) };
       writeFileSync(join(out, `events-${arm}-${label}-r${number}.jsonl`), run.events.map(event => JSON.stringify(event)).join('\n'));
@@ -176,21 +179,14 @@ async function main() {
       });
       // The author's turn: fix what was found, dispute the rest.
       const fixedNow = [];
-      for (const finding of entry.findings) {
-        const defect = defects.find(candidate => candidate.id === finding.defect);
-        let note;
-        if (defect && state.get(defect.id) === 'planted') {
-          applyFix(repo, defect.fix);
-          state.set(defect.id, defect.partial ? 'partial' : 'fixed');
-          fixedNow.push(finding);
-        } else if (defect && state.get(defect.id) === 'partial') {
-          applyFix(repo, defect.rest);
-          state.set(defect.id, 'fixed');
-          fixedNow.push(finding);
-        } else if (defect && fixedNow.some(other => other.defect === defect.id)) {
+      for (const { finding, action, change, next, note } of authorPlan(entry.findings, state)) {
+        if (action === 'fix') {
+          applyFix(repo, change);
+          state.set(finding.defect, next);
+        }
+        if (action === 'fix' || action === 'same') {
           fixedNow.push(finding);
         } else {
-          note = defect ? 'Already fixed in an earlier round.' : 'By design for this project; we will not change it.';
           finding.resolution = 'disputed';
           await ledger.call('/api/code-reviews/resolutions', { project, card, finding: finding.id, status: 'disputed', note, by: 'author-script' });
         }
@@ -216,4 +212,4 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();

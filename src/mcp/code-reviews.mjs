@@ -16,6 +16,37 @@ const asOfCall = ' Statuses are as of this call.';
 
 const post = (path, args) => ledger(path, { body: JSON.stringify(args) });
 
+// One finding on a page holds at most this much, leaving room for the brief's head and note.
+const findingLimit = maxResultCharacters - 10_000;
+const size = value => resultSize(terminalJson(value));
+
+/**
+ * A finding that fits on one page (Codex CR1 round 1, r1.1: three long notes made a valid
+ * finding too large to show). Its earliest history events are left out first, then its
+ * detail is cut; the brief over HTTP keeps everything. Every field is bounded, so the latest
+ * event with the title, file and similar findings always fits.
+ */
+export function fittedFinding(finding, limit = findingLimit) {
+  if (size(finding) <= limit) return finding;
+  const out = { ...finding };
+  const history = finding.history ?? [];
+  let keep = history.length;
+  while (keep > 1 && size({ ...out, history: history.slice(-keep) }) > limit) keep -= 1;
+  if (keep < history.length) Object.assign(out, { history: history.slice(-keep), earlierEventsLeftOut: history.length - keep });
+  if (size(out) > limit) {
+    const points = [...finding.detail];
+    let low = 0;
+    let high = points.length;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (size({ ...out, detail: points.slice(0, middle).join(''), detailCut: true }) <= limit) low = middle;
+      else high = middle - 1;
+    }
+    Object.assign(out, { detail: points.slice(0, low).join(''), detailCut: true });
+  }
+  return out;
+}
+
 export const reviewBrief = ['code_review_brief', {
   description: 'Read the code-review memory of a card: every round so far, every finding with its status and history ' +
     '(open findings first), similar findings on other cards of the project, and the stop rule. ' +
@@ -27,27 +58,37 @@ export const reviewBrief = ['code_review_brief', {
       project: projectSchema,
       card: cardSchema,
       fromItem: { type: 'integer', minimum: 1, default: 1, description: 'more.fromItem of the previous page.' },
+      version: { type: 'string', maxLength: 32, description: 'thread.version of the first page; required with fromItem above 1.' },
     },
     required: ['project', 'card'],
     additionalProperties: false,
   },
   async run(args) {
-    checkArguments(args, ['project', 'card', 'fromItem']);
+    checkArguments(args, ['project', 'card', 'fromItem', 'version']);
     const fromItem = fromItemArgument(args);
     if (typeof args.project !== 'string' || typeof args.card !== 'string') throw new ToolError('project and card must be strings.');
+    if (fromItem > 1 && typeof args.version !== 'string') throw new ToolError('A later page needs version, the thread.version of the first page.');
     const search = new URLSearchParams({ project: args.project, card: args.card });
     const data = await ledger('/api/code-reviews?' + search);
-    if (!isObject(data?.thread) || !Array.isArray(data.thread.rounds) || !Array.isArray(data.thread.findings)) {
+    if (!isObject(data?.thread) || !Array.isArray(data.thread.rounds) || !Array.isArray(data.thread.findings)
+        || typeof data.thread.version !== 'string') {
       throw new ToolError('Context Ledger returned an unexpected review brief.');
+    }
+    // A round or status change between pages reorders the findings, so offsets would skip
+    // or repeat some (Codex CR1 round 1, r1.9): the reader starts again instead.
+    if (fromItem > 1 && args.version !== data.thread.version) {
+      throw new ToolError('The review thread changed since the first page. Call code_review_brief again without fromItem.');
     }
     if (fromItem === 1) {
       const whole = terminalJson(data);
       if (resultSize(whole) <= maxResultCharacters) return { content: [text(whole)] };
     }
+    const { version } = data.thread;
     const paged = pageSections({
-      rootKey: 'thread', root: data.thread, paths: [['rounds'], ['findings']], fromItem, limit: maxResultCharacters,
-      render: terminalJson, pastEnd: pastEnd(asOfCall),
-      note: (next, total) => `Items ${next} to ${total} remain. Call code_review_brief again with this project and card and fromItem ${next}.${asOfCall}`,
+      rootKey: 'thread', root: { ...data.thread, findings: data.thread.findings.map(finding => fittedFinding(finding)) },
+      paths: [['rounds'], ['findings']], fromItem, limit: maxResultCharacters, render: terminalJson, pastEnd: pastEnd(asOfCall),
+      note: (next, total) => `Items ${next} to ${total} remain. Call code_review_brief again with this project and card, ` +
+        `fromItem ${next} and version "${version}".${asOfCall}`,
     });
     if (paged.tooLarge) throw tooLarge('code_review_brief');
     return jsonResult(paged.result);

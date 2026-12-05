@@ -54,6 +54,30 @@ export function codexReview({ cwd, prompt, port, database, ledger = true, lean =
   });
 }
 
+/**
+ * What a run's log may keep: tool names and outcomes, token usage, exit code and event counts.
+ * Never arguments, messages or command output, which hold the raw review text before the
+ * ledger redacts it (Codex CR1 round 1, r1.3).
+ */
+export function evidenceOf(run) {
+  const eventTypes = {};
+  for (const event of run.events) {
+    const type = `${event.type}${event.item?.type ? `:${event.item.type}` : ''}`;
+    eventTypes[type] = (eventTypes[type] ?? 0) + 1;
+  }
+  return { exitCode: run.code, usage: run.usage, toolCalls: run.toolCalls.map(({ tool, ok }) => ({ tool, ok })), eventTypes };
+}
+
+/**
+ * The round a review run recorded: exactly one new round since before, for this head commit
+ * and reviewer, or null (Codex CR1 round 1, r1.2: a failed run printed the previous round).
+ */
+export function newRoundOf(before, after, { headCommit, reviewer }) {
+  if (after.rounds.length !== before.rounds.length + 1) return null;
+  const round = after.rounds.at(-1);
+  return round.headCommit === headCommit && round.reviewer === reviewer ? round : null;
+}
+
 /** The final agent message, summed token usage and MCP tool calls of a Codex JSON event stream. */
 export function summarize(events) {
   let final = '';

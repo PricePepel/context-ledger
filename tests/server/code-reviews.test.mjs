@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { resultSize } from '../../src/paging.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 import { startMcp } from '../helpers/mcp-client.mjs';
 import { mergePages, walkJson } from '../helpers/merge-pages.mjs';
@@ -121,8 +122,53 @@ test('CR1: a brief larger than the result bound comes in pages that put back the
     parse(await client.call(roundNumber, 'code_review_record', { project, card, reviewer: 'codex', headCommit: head, findings }));
   }
   const whole = await (await fetch(`${ledger.origin}/api/code-reviews?project=${project}&card=${card}`, { headers: ledger.auth })).json();
-  const { pages } = await walkJson(client, 10, 'code_review_brief', { project, card });
+  const carry = first => ({ version: first.thread.version });
+  const { pages } = await walkJson(client, 10, 'code_review_brief', { project, card }, { carry });
   assert.ok(pages.length > 1);
-  assert.match(pages[0].more.note, /Call code_review_brief again with this project and card and fromItem \d+\./u);
+  assert.match(pages[0].more.note, /Call code_review_brief again with this project and card, fromItem \d+ and version "2\.0"\./u);
   assert.deepEqual(mergePages('thread', pages), whole.thread);
+  // Codex CR1 r1.9: a status change between pages reorders the findings, so a later page of
+  // the old version is refused, and so is a later page without a version.
+  await client.call(100, 'code_review_resolve', { project, card, finding: 'r1.1', status: 'fixed', commit: 'b2c3d4e5', by: 'claude' });
+  for (const args of [{ fromItem: 2, version: pages[0].thread.version }, { fromItem: 2 }]) {
+    const stale = await client.call(101, 'code_review_brief', { project, card, ...args });
+    assert.equal(stale.isError, true);
+    assert.match(stale.content[0].text, args.version ? /changed since the first page/u : /needs version/u);
+  }
+});
+
+test('CR1: long notes and details never make a valid finding too large for the MCP tools (Codex CR1 r1.1)', async t => {
+  const ledger = await startLedger(t);
+  const client = await ledger.mcp();
+  const project = 'demo';
+  const card = 'T1';
+  const wide = count => '\u{1F600}'.repeat(count);
+  parse(await client.call(1, 'code_review_record', { project, card, reviewer: 'codex', headCommit: head,
+    findings: [{ severity: 'medium', title: wide(200), detail: wide(4000), file: wide(300) }, { severity: 'low', title: 'Small', detail: 'x' }] }));
+  for (let index = 0; index < 4; index += 1) {
+    const receipt = await client.call(2 + index, 'code_review_resolve', { project, card, finding: 'r1.1', status: index % 2 ? 'open' : 'disputed', note: wide(2000), by: 'claude' });
+    assert.ok(resultSize(receipt.content[0].text) <= 40_000, 'the receipt fits');
+    assert.equal(parse(receipt).events, index + 1);
+  }
+  const { pages } = await walkJson(client, 10, 'code_review_brief', { project, card }, { carry: first => ({ version: first.thread.version }) });
+  const shown = pages.flatMap(page => page.thread.findings ?? []);
+  assert.deepEqual(shown.map(finding => finding.id), ['r1.1', 'r1.2']);
+  const big = shown[0];
+  assert.equal(big.history.at(-1).status, 'open', 'the latest event is kept');
+  assert.equal(big.earlierEventsLeftOut + big.history.length, 4);
+  assert.equal(big.detailCut, true);
+  assert.ok(wide(4000).startsWith(big.detail) && big.detail.length > 0);
+});
+
+test('CR1: a valid round of 50 findings fits the route limit even with every character escaped (Codex CR1 r1.8)', async t => {
+  const ledger = await startLedger(t);
+  const wide = count => '\u{1F600}'.repeat(count);
+  const findings = Array.from({ length: 50 }, () => ({ severity: 'low', title: wide(200), detail: wide(4000), file: wide(300) }));
+  // JSON with every non-ASCII character written as \u escapes: 12 bytes an emoji.
+  const body = JSON.stringify({ project: 'demo', card: 'T1', reviewer: 'codex', headCommit: head, findings })
+    .replace(/[\u{10000}-\u{10FFFF}]/gu, character => [...character.split('')].map(unit => `\\u${unit.charCodeAt(0).toString(16)}`).join(''));
+  assert.ok(Buffer.byteLength(body) > 1024 * 1024);
+  const response = await fetch(`${ledger.origin}/api/code-reviews/rounds`, { method: 'POST', body,
+    headers: { 'Content-Type': 'application/json', Origin: ledger.origin, ...ledger.auth } });
+  assert.equal(response.status, 200, await response.clone().text());
 });

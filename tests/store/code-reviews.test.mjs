@@ -42,9 +42,13 @@ test('CR1: open findings come first, most severe first; status is the latest eve
   const store = fresh(t);
   store.recordCodeReview(round([finding('Low one', { severity: 'low' }), finding('Medium one'), finding('High one', { severity: 'high', file: 'src/a.mjs', line: 12 })]));
   const fixed = store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.3', status: 'fixed', commit: 'b2c3d4e', note: 'Checked the limit.', by: 'claude' });
-  assert.equal(fixed.finding.status, 'fixed');
-  assert.deepEqual(fixed.finding.history.map(event => [event.status, event.commit, event.note, event.by]), [['fixed', 'b2c3d4e', 'Checked the limit.', 'claude']]);
-  store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.3', status: 'open', note: 'The fix missed the second caller.', by: 'codex' });
+  // A bounded receipt (Codex CR1 r1.1): the finding's head, the stored event and the count, not the history.
+  assert.deepEqual(fixed.finding, { id: 'r1.3', severity: 'high', status: 'fixed', title: 'High one' });
+  assert.deepEqual([fixed.event.status, fixed.event.commit, fixed.event.note, fixed.event.by, fixed.events], ['fixed', 'b2c3d4e', 'Checked the limit.', 'claude', 1]);
+  const before = store.codeReviewBrief('demo', 'T1').version;
+  const again = store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.3', status: 'open', note: 'The fix missed the second caller.', by: 'codex' });
+  assert.deepEqual([again.events, again.finding.history], [2, undefined]);
+  assert.notEqual(store.codeReviewBrief('demo', 'T1').version, before, 'every status event changes the version (r1.9)');
   store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.2', status: 'disputed', note: 'The input is checked by the caller.', by: 'claude' });
   const brief = store.codeReviewBrief('demo', 'T1');
   assert.deepEqual(brief.findings.map(entry => [entry.id, entry.status]), [['r1.3', 'open'], ['r1.1', 'open'], ['r1.2', 'disputed']]);
@@ -123,6 +127,19 @@ test('CR1: a secret in a finding is stored as a marker; a CRLF is folded; ZWJ an
   assert.match(brief.rounds[0].summary, /\[REDACTED [a-z-]+\]/u);
   assert.ok(brief.findings[0].detail.startsWith('line one\n\tline two '));
   assert.ok(brief.findings[0].detail.includes('👩\u{200D}💻'));
+});
+
+test('CR1: a secret found in one field is also removed where it is copied into another (Codex CR1 r1.5)', t => {
+  const store = fresh(t);
+  // A synthetic password: found by its "password:" lead in the detail, bare in the title, file and summary.
+  const value = ['Qz7', 'vX2', 'mK9', 'pL4'].join('');
+  store.recordCodeReview(round([finding(`Hard-coded ${value} in the fixture`, { detail: `password: ${value}`, file: `conf/${value}.env` })],
+    { summary: `The value ${value} leaks.` }));
+  const brief = store.codeReviewBrief('demo', 'T1');
+  assert.ok(!JSON.stringify(brief).includes(value), 'no field keeps the copied value');
+  assert.match(brief.findings[0].title, /^Hard-coded \[REDACTED [a-z-]+\] in the fixture$/u);
+  store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.1', status: 'fixed', note: `secret = ${value}`, by: `bot ${value}` });
+  assert.ok(!JSON.stringify(store.codeReviewBrief('demo', 'T1')).includes(value), 'the note and its author too');
 });
 
 test('CR1: open findings carry similar findings from other cards of the project', t => {

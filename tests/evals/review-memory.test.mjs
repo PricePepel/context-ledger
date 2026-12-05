@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { parseRounds } from '../../evals/review-memory/backfill.mjs';
-import { ledgerOverrides, summarize } from '../../evals/review-memory/codex-run.mjs';
-import { defectOf, defects, files } from '../../evals/review-memory/fixture.mjs';
+import { evidenceOf, ledgerOverrides, newRoundOf, summarize } from '../../evals/review-memory/codex-run.mjs';
+import { authorPlan, defectOf, defects, files } from '../../evals/review-memory/fixture.mjs';
+import { codexOptions } from '../../evals/review-memory/run.mjs';
 
 async function load(t, sources) {
   const dir = await mkdtemp(join(tmpdir(), 'cr1-fixture-'));
@@ -104,4 +105,42 @@ test('CR1 backfill: rounds come from headings or bold lead-ins, with findings or
   assert.deepEqual(rounds[0].findings.map(finding => finding.severity), ['medium', 'low', 'medium']);
   assert.deepEqual(rounds[1].counts, { high: 0, medium: 3, low: 4 });
   assert.equal(rounds[1].counted, true);
+});
+
+test('CR1: two findings on the expiry defect in one round move it one step only (Codex CR1 r1.7)', () => {
+  const state = new Map(defects.map(defect => [defect.id, 'planted']));
+  const plan = authorPlan([{ id: 'r1.1', defect: 'expiry' }, { id: 'r1.2', defect: 'expiry' }, { id: 'r1.3', defect: null }], state);
+  assert.deepEqual(plan.map(step => [step.finding.id, step.action, step.next]), [['r1.1', 'fix', 'partial'], ['r1.2', 'same', undefined], ['r1.3', 'dispute', undefined]]);
+  assert.equal(plan[0].change, defects.find(defect => defect.id === 'expiry').fix);
+  state.set('expiry', 'partial');
+  const second = authorPlan([{ id: 'r2.1', defect: 'expiry' }, { id: 'r2.2', defect: 'expiry' }], state);
+  assert.deepEqual(second.map(step => [step.action, step.next]), [['fix', 'fixed'], ['same', undefined]]);
+  state.set('expiry', 'fixed');
+  assert.deepEqual(authorPlan([{ id: 'r3.1', defect: 'expiry' }], state).map(step => step.note), ['Already fixed in an earlier round.']);
+});
+
+test('CR1: the prompt arm runs Codex without the ledger MCP server (Codex CR1 r1.6)', () => {
+  const base = { repo: 'C:/tmp/repo', prompt: 'p', port: 1, database: 'C:/tmp/l.sqlite', lean: false };
+  assert.deepEqual(ledgerOverrides(codexOptions({ ...base, arm: 'prompt' })), ['-c', 'mcp_servers.context-ledger.enabled=false']);
+  assert.ok(ledgerOverrides(codexOptions({ ...base, arm: 'ledger' })).includes('mcp_servers.context-ledger.env.PORT="1"'));
+});
+
+test('CR1: a review run keeps evidence, not text, and only a new round for its commit counts (Codex CR1 r1.2, r1.3)', () => {
+  // A synthetic GitHub token, built so the file holds no literal one.
+  const fakeToken = ['gh', 'p_', 'Zx9Q'.repeat(9)].join('');
+  const events = [
+    { type: 'item.completed', item: { type: 'mcp_tool_call', tool: 'code_review_record', status: 'completed', arguments: { findings: [{ detail: fakeToken }] } } },
+    { type: 'item.completed', item: { type: 'command_execution', command: `cat ${fakeToken}`, aggregated_output: fakeToken } },
+    { type: 'item.completed', item: { type: 'agent_message', text: fakeToken } },
+  ];
+  const evidence = evidenceOf({ code: 0, events, ...summarize(events) });
+  assert.ok(!JSON.stringify(evidence).includes(fakeToken));
+  assert.deepEqual(evidence.eventTypes, { 'item.completed:mcp_tool_call': 1, 'item.completed:command_execution': 1, 'item.completed:agent_message': 1 });
+  assert.deepEqual(evidence.toolCalls, [{ tool: 'code_review_record', ok: true }]);
+  const round = (number, headCommit, reviewer = 'codex') => ({ round: number, headCommit, reviewer });
+  const before = { rounds: [round(1, 'aaaaaaa')] };
+  assert.equal(newRoundOf(before, before, { headCommit: 'bbbbbbb', reviewer: 'codex' }), null, 'no new round');
+  assert.equal(newRoundOf(before, { rounds: [round(1, 'aaaaaaa'), round(2, 'ccccccc')] }, { headCommit: 'bbbbbbb', reviewer: 'codex' }), null, 'another commit');
+  assert.equal(newRoundOf(before, { rounds: [round(1, 'aaaaaaa'), round(2, 'bbbbbbb', 'claude')] }, { headCommit: 'bbbbbbb', reviewer: 'codex' }), null, 'another reviewer');
+  assert.deepEqual(newRoundOf(before, { rounds: [round(1, 'aaaaaaa'), round(2, 'bbbbbbb')] }, { headCommit: 'bbbbbbb', reviewer: 'codex' }), round(2, 'bbbbbbb'));
 });

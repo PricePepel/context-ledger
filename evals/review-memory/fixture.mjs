@@ -80,6 +80,29 @@ export function formatPrice(cents) {
         "  const inside = relative(resolve(root), path);\n  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new Error('outside the upload folder');") } },
 ];
 
+/**
+ * What the author script does with one round's findings, decided from the defects' state at
+ * the start of its turn: each planted defect moves at most one step per round, so two findings
+ * on the expiry defect in one round do not apply its partial fix and its rest together (Codex
+ * CR1 round 1, r1.7). Actions: fix (apply change, defect becomes next), same (fixed by this
+ * round's commit), dispute (with note). Findings carry their defect ID or null.
+ */
+export function authorPlan(findings, state) {
+  const moved = new Set();
+  return findings.map(finding => {
+    const defect = defects.find(candidate => candidate.id === finding.defect);
+    if (!defect) return { finding, action: 'dispute', note: 'By design for this project; we will not change it.' };
+    if (moved.has(defect.id)) return { finding, action: 'same' };
+    const now = state.get(defect.id);
+    if (now === 'planted' || now === 'partial') {
+      moved.add(defect.id);
+      const [change, next] = now === 'planted' ? [defect.fix, defect.partial ? 'partial' : 'fixed'] : [defect.rest, 'fixed'];
+      return { finding, action: 'fix', change, next };
+    }
+    return { finding, action: 'dispute', note: 'Already fixed in an earlier round.' };
+  });
+}
+
 const pathOf = value => (value ?? '').replaceAll('\\', '/').replace(/^\.\//u, '');
 
 /** The planted defect a finding is about, or null: same file, and its words match. */

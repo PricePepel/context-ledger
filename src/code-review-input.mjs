@@ -2,7 +2,7 @@
 // comes from models, so every field is bounded and checked, secrets are replaced by markers
 // before anything is stored, and every error is a fixed sentence that echoes no value.
 import { InputError } from './errors.mjs';
-import { redactText } from './secrets.mjs';
+import { copyBudgetMessage, redactSession } from './secrets.mjs';
 
 export const severities = ['high', 'medium', 'low'];
 export const statuses = ['open', 'fixed', 'disputed', 'wontfix', 'duplicate'];
@@ -49,7 +49,7 @@ const line = (value, name, max, { optional = false } = {}) => {
       || !oneLine.test(value) || !visible.test(value)) {
     throw new InputError(`${name} must be 1 to ${max} characters of visible text on one line.`);
   }
-  return redactText(value);
+  return value;
 };
 
 const lines = (value, name, max, { optional = false } = {}) => {
@@ -59,7 +59,7 @@ const lines = (value, name, max, { optional = false } = {}) => {
       || !manyLines.test(text) || !visible.test(text)) {
     throw new InputError(`${name} must be 1 to ${max} characters of text; tabs and line breaks are the only control characters it may hold.`);
   }
-  return redactText(text);
+  return text;
 };
 
 const commit = (value, name, { optional = false } = {}) => {
@@ -69,6 +69,31 @@ const commit = (value, name, { optional = false } = {}) => {
 };
 
 const actor = (value, name) => line(value, name, 64);
+
+/**
+ * The text fields of one write, redacted together: a secret found in one field is also
+ * replaced where it is copied into another (Codex CR1 round 1, r1.5: a value found after
+ * "password:" in a detail stayed bare in the title). null fields stay null.
+ */
+function redactTogether(values) {
+  const at = [];
+  const messages = [];
+  values.forEach((value, index) => {
+    if (typeof value !== 'string') return;
+    at.push(index);
+    messages.push({ role: 'user', line: messages.length + 1, text: value });
+  });
+  let session;
+  try {
+    ({ session } = redactSession({ messages }));
+  } catch (error) {
+    if (error.message === copyBudgetMessage) throw new InputError('This write holds more secret-like text than the redaction check can hold.');
+    throw error;
+  }
+  const out = [...values];
+  session.messages.forEach((message, index) => { out[at[index]] = message.text; });
+  return out;
+}
 
 /** A finding as a reviewer writes it, checked; repeats is checked against the thread later. */
 function checkFinding(input) {
@@ -97,7 +122,7 @@ export function checkRound(input) {
   if (!Array.isArray(input.findings) || input.findings.length > maxFindings) {
     throw new InputError(`findings must be a list of at most ${maxFindings} findings; an empty list records a clean round.`);
   }
-  return {
+  const round = {
     project: checkProject(input.project),
     card: checkCard(input.card),
     reviewer: actor(input.reviewer, 'reviewer'),
@@ -106,6 +131,11 @@ export function checkRound(input) {
     summary: lines(input.summary, 'summary', 2000, { optional: true }),
     findings: input.findings.map(checkFinding),
   };
+  const texts = ['title', 'detail', 'file'];
+  const redacted = redactTogether([round.reviewer, round.summary, ...round.findings.flatMap(finding => texts.map(name => finding[name]))]);
+  [round.reviewer, round.summary] = redacted;
+  round.findings.forEach((finding, index) => texts.forEach((name, offset) => { finding[name] = redacted[2 + index * texts.length + offset]; }));
+  return round;
 }
 
 /** A status change as review_resolve sends it, checked. */
@@ -115,7 +145,7 @@ export function checkResolution(input) {
     throw new InputError('finding must name a finding of this card, such as r1.2.');
   }
   if (!statuses.includes(input.status)) throw new InputError('status must be open, fixed, disputed, wontfix or duplicate.');
-  return {
+  const resolution = {
     project: checkProject(input.project),
     card: checkCard(input.card),
     finding: input.finding,
@@ -124,4 +154,6 @@ export function checkResolution(input) {
     note: lines(input.note, 'note', 2000, { optional: true }),
     by: actor(input.by, 'by'),
   };
+  [resolution.note, resolution.by] = redactTogether([resolution.note, resolution.by]);
+  return resolution;
 }
