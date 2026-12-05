@@ -1,35 +1,13 @@
 // Card F1: ledger corrections. Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 import { checkCatalogue, classify, correctionsReport, findCorrections, loadCatalogue } from '../../src/corrections.mjs';
-import { openStore } from '../../src/store.mjs';
-
-const execute = promisify(execFile);
-const cp = (...points) => String.fromCodePoint(...points);
-const catalogue = await loadCatalogue();
-
-const claudeLines = turns => turns.map(([role, text]) => JSON.stringify({ type: role, message: { role, content: text } })).join('\n');
-
-function ledgerWith(sessions) {
-  const dir = mkdtempSync(join(tmpdir(), 'ledger-f1-'));
-  const path = join(dir, 'ledger.sqlite');
-  const store = openStore(path);
-  sessions.forEach(({ turns, project }, index) => store.importTranscript({ provider: 'claude', source: `s${index}.jsonl`, transcript: claudeLines(turns), project }));
-  store.close();
-  return { dir, path };
-}
-
-const run = (path, args = []) => execute(process.execPath, ['src/cli.mjs', 'corrections', ...args], { env: { ...process.env, CONTEXT_LEDGER_DB: path } });
-
-const user = text => ({ role: 'user', text, line: 1, key: 'k' });
-const assistant = { role: 'assistant', text: 'Done.', line: 0, key: 'a' };
+import { assistant, catalogue, cp, ledgerWith, run, user } from './corrections-fixtures.mjs';
 
 test('a correction needs a signal and must follow the agent', () => {
   assert.equal(classify(user("No, don't commit on main."), assistant, catalogue), 'git-workflow');
@@ -228,6 +206,7 @@ test('round 1: JSON lists every citation and keeps a line break as an escape', a
   const { stdout } = await run(path, ['--json']);
   const result = JSON.parse(stdout);
   assert.equal(result.kinds[0].citations.length, 7);
+  assert.ok(result.kinds[0].citations.every(citation => citation.line === 3), 'the correction is the third transcript line (round 6)');
   assert.ok(result.kinds[0].citations.every(citation => /^[a-f0-9]{64}$/.test(citation.sessionId) && citation.key && citation.excerpt.includes('\n')));
   assert.ok(stdout.includes('\\n') && !/push \d\n/.test(stdout), 'the line break is a JSON escape, not a raw newline');
 });
@@ -307,82 +286,3 @@ test('round 2: a stored message of the wrong JSON type is a broken row', async t
 });
 
 // Codex review, round 3.
-const tiny = (signals, exceptions) => checkCatalogue({ signals: { start: [], anywhere: signals, exceptions }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['push'] }] });
-
-test('round 3: overlapping matches of one exception are all found', () => {
-  assert.equal(classify(user('aa bb aa bb aa push'), assistant, tiny(['bb'], ['aa bb aa'])), undefined, 'both bb lie inside an exception');
-});
-
-test('round 3: overlapping matches of one signal are all tried', () => {
-  assert.equal(classify(user('xx aa aa aa push'), assistant, tiny(['aa aa'], ['xx aa'])), 'k', 'the second aa aa lies outside the exception');
-});
-
-test('round 3: sessions outrank corrections, and the ID breaks a full tie between repeated kinds', () => {
-  const s = (id, ...texts) => ({ id, messages: texts.flatMap(text => [assistant, user(text)]) });
-  const more = findCorrections([
-    s('a'.repeat(64), 'No, the tests.', 'No, more tests.', 'No, an eval.', 'No, evals.', 'No, a test.'),
-    s('b'.repeat(64), 'No, too wordy.'),
-    s('c'.repeat(64), 'No, too wordy.'),
-  ], catalogue);
-  assert.deepEqual(more.kinds.map(kind => [kind.id, kind.sessions, kind.corrections]), [['plain-language', 2, 2], ['tests-and-evals', 1, 5]]);
-  const tie = findCorrections([
-    s('a'.repeat(64), 'No, the tests.', 'No, too wordy.'),
-    s('b'.repeat(64), 'No, the tests.', 'No, too wordy.'),
-  ], catalogue);
-  assert.deepEqual(tie.kinds.map(kind => kind.id), ['plain-language', 'tests-and-evals'], 'found tests first, listed by ID');
-  const headings = correctionsReport(tie).split('\n').filter(line => /^[a-z-]+: /u.test(line)).map(line => line.split(':')[0]);
-  assert.deepEqual(headings, ['corrections', 'plain-language', 'tests-and-evals'], 'the text report lists both, in that order');
-});
-
-test('round 4: anywhere signals need a word break before them too, and phrases match literally', () => {
-  assert.equal(classify(user('Notagain, push it.'), assistant, catalogue), undefined, '"again" after a letter');
-  assert.equal(classify(user('Not again, push it.'), assistant, catalogue), 'git-workflow', 'the same words with a break');
-  const dotted = checkCatalogue({ signals: { start: ['no'], anywhere: [] }, kinds: [{ id: 'k', label: 'K', home: 'rule', terms: ['json.stringify'] }] });
-  assert.equal(classify(user('No, jsonXstringify.'), assistant, dotted), null, 'the dot in a term is not a wildcard');
-  assert.equal(classify(user('No, json.stringify.'), assistant, dotted), 'k');
-});
-
-test('rounds 4 and 5: sessions come from a generator, and each is classified before the next is asked for', () => {
-  const events = [];
-  const watched = (id, text) => ({ role: 'user', line: 1, key: 'k', get text() { events.push(`read ${id}`); return text; } });
-  function* sessions() {
-    for (const id of ['a', 'b']) {
-      events.push(`yield ${id}`);
-      yield { id: id.repeat(64), messages: [assistant, watched(id, 'No, too wordy.')] };
-    }
-  }
-  const result = findCorrections(sessions(), catalogue);
-  assert.deepEqual([result.sessions, result.corrections, result.kinds[0].sessions], [2, 2, 2]);
-  assert.ok(events.indexOf('read a') > 0 && events.indexOf('read a') < events.indexOf('yield b'), events.join(', '));
-});
-
-test('round 5: a session holding only received excerpts is skipped', async t => {
-  const { dir, path } = ledgerWith([1, 2, 3].map(index => ({ turns: [['user', `Go ${index}.`], ['assistant', 'Pushed.'], ['user', "Don't push."]] })));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const database = new DatabaseSync(path);
-  const ids = database.prepare('SELECT id FROM sessions ORDER BY id').all().map(row => row.id);
-  assert.equal(ids.length, 3);
-  // As R1's receive marks a parcel's session: its stored neighbours need not have been neighbours.
-  const mark = database.prepare("INSERT INTO session_excerpts (session_id, received_at) VALUES (?, '2026-12-05T00:00:00.000Z')");
-  for (const id of ids.slice(0, 2)) mark.run(id);
-  database.close();
-  const result = JSON.parse((await run(path, ['--json'])).stdout);
-  assert.deepEqual([result.sessions, result.corrections, result.kinds[0].repeated], [1, 1, false]);
-});
-
-test('round 5: catalogue labels are escaped too, by the report line builder', () => {
-  const marked = checkCatalogue({ signals: { start: ['no'], anywhere: [] }, kinds: [{ id: 'k', label: 'K' + cp(0x202e) + cp(0x1b) + '[2J', home: 'rule', terms: ['push'] }] });
-  const s = id => ({ id: id.repeat(64), messages: [assistant, user('No, push.')] });
-  const report = correctionsReport(findCorrections([s('a'), s('b')], marked));
-  const points = new Set([...report].map(character => character.codePointAt(0)));
-  assert.ok(!points.has(0x202e) && !points.has(0x1b), report);
-  assert.match(report, /^k: K\\u202e\\u001b\[2J\./mu);
-});
-
-test('round 5: a wrapper counts after leading space, and the command opens the ledger read-only', async () => {
-  assert.equal(classify(user("  <command-name>/model</command-name> don't commit"), assistant, catalogue), undefined);
-  // The shared opener (P3c) opens with readOnly: true; its own tests show a write is refused.
-  const source = readFileSync(new URL('../../src/cli/commands/corrections.mjs', import.meta.url), 'utf8');
-  assert.match(source, /openCurrentStore\(ledgerDatabasePath\(\)/u);
-  assert.doesNotMatch(source, /openStore|DatabaseSync|readOnly: false/u);
-});

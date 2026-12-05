@@ -1,5 +1,5 @@
 {
-  "about": "Card F1: phrases that mark a user message as a correction, phrases removed before that test because they only look like one, and the kinds a correction is sorted into, each with a suggested home. Kinds are tried in order; the first with a matching term wins. Edit freely; ledger corrections checks this file on load.",
+  "about": "Card F1: phrases that mark a user message as a correction, phrases that only look like one (a signal overlapping such an exception does not count; the message itself is never changed), and the kinds a correction is sorted into, each with a suggested home. Kinds are tried in order; the first with a matching term wins. Edit freely; ledger corrections checks this file on load.",
   "signals": {
     "start": ["no", "nope", "wrong", "actually", "undo", "revert"],
     "anywhere": ["don't", "do not", "never", "instead", "i said", "i told you", "i asked", "you forgot", "you missed", "not what i", "should have", "from now on", "every time", "remember to", "again", "stop doing", "stop adding", "stop using"],
