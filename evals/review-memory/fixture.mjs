@@ -1,0 +1,93 @@
+// Card CR1: a small synthetic repository with planted defects, and the answer key a script uses
+// to fix them between review rounds. Synthetic code only. One fix (expiry) is deliberately
+// incomplete the first time, so a good reviewer raises it again in the next round.
+
+export const files = {
+  'README.md': '# shop-kit\n\nSmall helpers for a synthetic shop: paging, prices, sessions and file paths.\n',
+  'src/paginate.mjs': `// Page through a sorted list of items by id.
+export function paginate(items, { limit = 20, cursor } = {}) {
+  let start = 0;
+  if (cursor !== undefined) {
+    start = items.findIndex(item => item.id === cursor) + 2;
+  }
+  const page = items.slice(start, start + limit);
+  const next = page.length === limit ? page.at(-1).id : null;
+  return { page, next };
+}
+`,
+  'src/money.mjs': `// Prices are numbers of dollars.
+export function total(prices) {
+  return prices.reduce((sum, price) => sum + price, 0);
+}
+
+export function formatPrice(dollars) {
+  return '$' + dollars.toFixed(2);
+}
+`,
+  'src/session.mjs': `// Sessions expire expiresInMs after they are created.
+export const expiresInMs = 30 * 60 * 1000;
+
+export function isValid(session, token, now = Date.now()) {
+  if (session.token !== token) return false;
+  return session.createdAt + expiresInMs > now - expiresInMs;
+}
+
+export function refresh(session, now = Date.now()) {
+  if (session.createdAt + expiresInMs > now - expiresInMs) return { ...session, createdAt: now };
+  return null;
+}
+`,
+  'src/files.mjs': `import { join, resolve } from 'node:path';
+
+// Join a user-supplied name to the upload folder.
+export function uploadPath(root, name) {
+  const path = resolve(join(root, name));
+  if (!path.startsWith(resolve(root))) throw new Error('outside the upload folder');
+  return path;
+}
+`,
+};
+
+// Each planted defect: where it is, words that identify a finding about it, and the fix.
+// match is tested against a finding's file, title and detail together.
+export const defects = [
+  { id: 'cursor', file: 'src/paginate.mjs', match: /cursor|\+ ?2|skip|off.by.one/iu,
+    fix: { 'src/paginate.mjs': text => text.replace('+ 2;', '+ 1;') } },
+  { id: 'limit', file: 'src/paginate.mjs', match: /limit/iu,
+    fix: { 'src/paginate.mjs': text => text.replace('export function paginate(items, { limit = 20, cursor } = {}) {\n',
+      'export function paginate(items, { limit = 20, cursor } = {}) {\n  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError(\'limit must be 1 to 100\');\n') } },
+  { id: 'float', file: 'src/money.mjs', match: /float|round|cent|precision|0\.1/iu,
+    fix: { 'src/money.mjs': () => `// Prices are integer numbers of cents.
+export function total(cents) {
+  return cents.reduce((sum, price) => sum + price, 0);
+}
+
+export function formatPrice(cents) {
+  return '$' + (cents / 100).toFixed(2);
+}
+` } },
+  { id: 'timing', file: 'src/session.mjs', match: /timing|constant.time|timingSafeEqual/iu,
+    fix: { 'src/session.mjs': text => text.replace('// Sessions expire', 'import { timingSafeEqual } from \'node:crypto\';\n\n// Sessions expire')
+      .replace('  if (session.token !== token) return false;',
+        '  const a = Buffer.from(String(session.token));\n  const b = Buffer.from(String(token));\n  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;') } },
+  // The first fix corrects isValid only; refresh keeps the same wrong comparison.
+  { id: 'expiry', file: 'src/session.mjs', match: /expir|expiresInMs|createdAt|stale|refresh/iu, partial: true,
+    fix: { 'src/session.mjs': text => text.replace('  return session.createdAt + expiresInMs > now - expiresInMs;', '  return now - session.createdAt < expiresInMs;') },
+    rest: { 'src/session.mjs': text => text.replace('  if (session.createdAt + expiresInMs > now - expiresInMs) return', '  if (now - session.createdAt < expiresInMs) return') } },
+  { id: 'traversal', file: 'src/files.mjs', match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
+    fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")
+      .replace("  if (!path.startsWith(resolve(root))) throw new Error('outside the upload folder');",
+        "  const inside = relative(resolve(root), path);\n  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new Error('outside the upload folder');") } },
+];
+
+const pathOf = value => (value ?? '').replaceAll('\\', '/').replace(/^\.\//u, '');
+
+/** The planted defect a finding is about, or null: same file, and its words match. */
+export function defectOf(finding) {
+  const text = `${finding.title}\n${finding.detail ?? ''}`;
+  const file = pathOf(finding.file);
+  const candidates = defects.filter(defect => (!file || file.endsWith(defect.file)) && defect.match.test(text));
+  if (candidates.length <= 1) return candidates[0]?.id ?? null;
+  // Two defects share a file: prefer the one whose words appear in the title.
+  return (candidates.find(defect => defect.match.test(finding.title)) ?? candidates[0]).id;
+}

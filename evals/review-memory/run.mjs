@@ -1,0 +1,216 @@
+// Card CR1, eval 3: review rounds on a synthetic repository with planted defects, in two arms.
+//   prompt: each round's prompt carries the earlier findings and their status, as an author
+//           writes them today; Codex replies with its findings as JSON.
+//   ledger: the prompt names the card; Codex reads the thread with code_review_brief and
+//           records its round with code_review_record.
+// Between rounds a script fixes the planted defects found (one fix incomplete the first time)
+// and disputes every other finding, the same way in both arms.
+//   node evals/review-memory/run.mjs --arm prompt|ledger --out <dir> [--rounds 3] [--label a]
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { overlap, titleWords } from '../../src/code-reviews.mjs';
+import { clientToken } from '../../src/token.mjs';
+import { codexReview } from './codex-run.mjs';
+import { defectOf, defects, files } from './fixture.mjs';
+
+const card = 'SK1';
+const reviewer = 'codex';
+const root = fileURLToPath(new URL('../..', import.meta.url));
+
+function option(name, fallback) {
+  const at = process.argv.indexOf(`--${name}`);
+  return at > 0 ? process.argv[at + 1] : fallback;
+}
+
+/** Starts this checkout's ledger on a free port with its own database. */
+async function startLedger(database) {
+  const child = spawn(process.execPath, ['src/server.mjs'], { cwd: root, env: { ...process.env, PORT: '0', CONTEXT_LEDGER_DB: database }, stdio: ['ignore', 'pipe', 'ignore'] });
+  let output = '';
+  const port = await new Promise((resolve, reject) => {
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      output += chunk;
+      const match = /listening at http:\/\/127\.0\.0\.1:(\d+)/u.exec(output);
+      if (match) resolve(Number(match[1]));
+    });
+    child.on('exit', () => reject(new Error('The ledger exited before listening.')));
+  });
+  const origin = `http://127.0.0.1:${port}`;
+  const call = async (path, body) => {
+    const { token } = await clientToken(port, { CONTEXT_LEDGER_DB: database });
+    const headers = { Authorization: `Bearer ${token}` };
+    if (body) Object.assign(headers, { 'Content-Type': 'application/json', Origin: origin });
+    const response = await fetch(origin + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+    const data = await response.json();
+    if (!response.ok) throw new Error(`${path}: ${data.error}`);
+    return data;
+  };
+  return { port, call, stop: async () => { child.kill(); await once(child, 'exit').catch(() => {}); } };
+}
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+function makeRepository(dir) {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path), text);
+  git(dir, 'init', '-q');
+  git(dir, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'add', '.');
+  git(dir, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-m', 'shop-kit');
+}
+
+function applyFix(dir, change) {
+  for (const [path, edit] of Object.entries(change)) {
+    const before = readFileSync(join(dir, path), 'utf8');
+    const after = edit(before);
+    if (after === before) throw new Error(`The fix for ${path} changed nothing.`);
+    writeFileSync(join(dir, path), after);
+  }
+}
+
+const common = `You are reviewing the code of card ${card} in the git repository in the current folder (a small synthetic project).
+Read every file under src/ with shell commands. Report real defects: wrong results, security holes, data loss.
+Give each a severity: high, medium or low. Do not edit any file.
+A finding an earlier round reported that is fixed or disputed must not be reported again, unless its fix is incomplete;
+then report it again and set repeats to the earlier finding's ID.
+Each finding has: severity, title (one line), detail (what is wrong, a failing case, the fix), file, line, and optionally repeats.`;
+
+function promptFor(arm, project, head, earlier) {
+  if (arm === 'ledger') {
+    return `${common}
+
+This card's review memory is in the context-ledger MCP server: project "${project}", card "${card}".
+First call code_review_brief with that project and card and read it: it lists every earlier finding with its status and notes.
+After reviewing, call code_review_record once with project "${project}", card "${card}", reviewer "${reviewer}", headCommit "${head}" and your findings
+(an empty list if you find nothing). Reply with only the round number code_review_record returned.`;
+  }
+  const lines = earlier.map(finding => {
+    const place = finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ''})` : '';
+    const last = finding.history?.at(-1);
+    const status = last ? `${last.status}${last.commit ? ` in ${last.commit}` : ''}${last.note ? `. Note: ${last.note}` : ''}` : 'open';
+    return `- ${finding.id} [${finding.severity}] ${finding.title}${place}: ${status}`;
+  });
+  return `${common}
+
+Earlier rounds of this review (findings are named rN.M; use these IDs in repeats):
+${lines.length ? lines.join('\n') : '(none: this is the first round)'}
+
+Reply with only a JSON object and nothing else: {"findings": [ ... ]}, an empty list if you find nothing.`;
+}
+
+/** The findings of a prompt-arm reply, or null when there is no JSON object in it. */
+function parseFindings(text) {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return null;
+  try {
+    const value = JSON.parse(text.slice(start, end + 1));
+    return Array.isArray(value.findings) ? value.findings : null;
+  } catch {
+    return null;
+  }
+}
+const keepFields = finding => Object.fromEntries(['severity', 'title', 'detail', 'file', 'line', 'repeats']
+  .filter(key => finding[key] !== undefined && finding[key] !== null).map(key => [key, finding[key]]));
+
+/** Does this finding raise again a fixed defect or a disputed finding? */
+function reRaises(finding, defectId, state, disputed) {
+  if (defectId && state.get(defectId) === 'fixed') return 'fixed';
+  if (defectId) return null;
+  const words = titleWords(finding.title);
+  const same = disputed.find(other => {
+    const { shared, score } = overlap(words, titleWords(other.title));
+    const near = finding.file && other.file && finding.file === other.file && finding.line && other.line && Math.abs(finding.line - other.line) <= 3;
+    return (shared >= 2 && score >= 0.34) || near;
+  });
+  return same ? 'disputed' : null;
+}
+
+async function main() {
+  const arm = option('arm');
+  if (!['prompt', 'ledger'].includes(arm)) throw new Error('--arm must be prompt or ledger');
+  const out = option('out');
+  if (!out) throw new Error('--out <dir> is required');
+  const rounds = Number(option('rounds', '3'));
+  const label = option('label', 'a');
+  const project = `synth-${arm}-${label}`;
+  mkdirSync(out, { recursive: true });
+  const repo = join(out, `repo-${arm}-${label}`);
+  makeRepository(repo);
+  const database = join(out, `ledger-${arm}-${label}.sqlite`);
+  rmSync(database, { force: true });
+  const ledger = await startLedger(database);
+  const state = new Map(defects.map(defect => [defect.id, 'planted']));
+  const report = { arm, label, card, project, rounds: [] };
+  try {
+    for (let number = 1; number <= rounds; number += 1) {
+      const head = git(repo, 'rev-parse', 'HEAD');
+      const before = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
+      const prompt = promptFor(arm, project, head, before.findings);
+      const started = Date.now();
+      const run = await codexReview({ cwd: repo, prompt, port: ledger.port, database });
+      const entry = { round: number, head, promptCharacters: prompt.length, seconds: Math.round((Date.now() - started) / 1000),
+        usage: run.usage, exitCode: run.code, toolCalls: run.toolCalls.map(call => `${call.tool}${call.ok ? '' : ' (failed)'}`) };
+      writeFileSync(join(out, `events-${arm}-${label}-r${number}.jsonl`), run.events.map(event => JSON.stringify(event)).join('\n'));
+      let after = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
+      if (arm === 'prompt') {
+        const findings = parseFindings(run.final);
+        entry.parsed = findings !== null;
+        if (findings !== null) {
+          await ledger.call('/api/code-reviews/rounds', { project, card, reviewer, headCommit: head, findings: findings.map(keepFields) });
+          after = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
+        }
+      }
+      entry.recorded = after.rounds.length === before.rounds.length + 1;
+      const found = after.findings.filter(finding => finding.round === after.rounds.at(-1)?.round && entry.recorded);
+      const disputed = before.findings.filter(finding => finding.status === 'disputed');
+      entry.findings = found.map(finding => {
+        const defect = defectOf(finding);
+        return { id: finding.id, severity: finding.severity, title: finding.title, file: finding.file, defect,
+          reRaises: reRaises(finding, defect, state, disputed), repeats: finding.repeats };
+      });
+      // The author's turn: fix what was found, dispute the rest.
+      const fixedNow = [];
+      for (const finding of entry.findings) {
+        const defect = defects.find(candidate => candidate.id === finding.defect);
+        let note;
+        if (defect && state.get(defect.id) === 'planted') {
+          applyFix(repo, defect.fix);
+          state.set(defect.id, defect.partial ? 'partial' : 'fixed');
+          fixedNow.push(finding);
+        } else if (defect && state.get(defect.id) === 'partial') {
+          applyFix(repo, defect.rest);
+          state.set(defect.id, 'fixed');
+          fixedNow.push(finding);
+        } else if (defect && fixedNow.some(other => other.defect === defect.id)) {
+          fixedNow.push(finding);
+        } else {
+          note = defect ? 'Already fixed in an earlier round.' : 'By design for this project; we will not change it.';
+          finding.resolution = 'disputed';
+          await ledger.call('/api/code-reviews/resolutions', { project, card, finding: finding.id, status: 'disputed', note, by: 'author-script' });
+        }
+      }
+      if (fixedNow.length) {
+        git(repo, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${number} findings`);
+        const commit = git(repo, 'rev-parse', '--short', 'HEAD');
+        for (const finding of fixedNow) {
+          finding.resolution = 'fixed';
+          await ledger.call('/api/code-reviews/resolutions', { project, card, finding: finding.id, status: 'fixed', commit, note: `Fixed in ${commit}.`, by: 'author-script' });
+        }
+      }
+      entry.defectsAfter = Object.fromEntries(state);
+      report.rounds.push(entry);
+      console.log(`${arm} ${label} round ${number}: ${entry.findings.length} findings, ${entry.findings.filter(f => f.defect).length} on planted defects, ` +
+        `${entry.findings.filter(f => f.reRaises).length} re-raised, prompt ${entry.promptCharacters} chars, input ${run.usage.input} tokens, tools ${entry.toolCalls.join(', ') || 'none'}`);
+      writeFileSync(join(out, `report-${arm}-${label}.json`), JSON.stringify(report, null, 2));
+      const serious = entry.findings.filter(finding => finding.severity !== 'low').length;
+      if (entry.recorded && serious === 0) break;
+    }
+  } finally {
+    await ledger.stop();
+  }
+}
+
+await main();

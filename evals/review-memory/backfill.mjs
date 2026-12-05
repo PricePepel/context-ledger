@@ -1,0 +1,134 @@
+// Card CR1, eval 4a: load the review rounds already written in docs/evals/<card>.md into a
+// scratch ledger and count how many findings have a similar finding on another card. The
+// parser is a heuristic over prose; it reports what it could not read rather than guessing.
+//   node evals/review-memory/backfill.mjs --out <dir>
+// Only aggregate counts are printed for the eval; the sample file it writes stays local.
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openStore } from '../../src/store.mjs';
+
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const project = 'context-ledger';
+const unknownCommit = '0000000';
+// A round starts at a heading or a bold lead-in that says "round N".
+const roundStart = /^(?:#{2,4}\s+(?<heading>.*\bround\s+(?<n1>\d+)\b.*)|\s*[-*]?\s*\*\*(?<bold>[^*\n]*\bround\s+(?<n2>\d+)\b[^*\n]*)\*\*(?<rest>.*))$/iu;
+// A finding bullet that names its severity: "- (medium) ...", "- **High:** ...", "- Medium: ...".
+const findingLine = /^\s*[-*]\s+(?:\((?<s1>high|medium|low)\)|\*\*(?<s2>high|medium|low)\b[^*]*\*\*:?|(?<s3>high|medium|low):)\s*(?<text>.+)$/iu;
+const countWords = { no: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const countPattern = /\b(no|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s+(high|medium|low)s?\b/giu;
+
+const reviewerOf = text => (/codex/iu.test(text) ? 'codex' : /sonnet/iu.test(text) ? 'claude-sonnet' : /opus/iu.test(text) ? 'claude-opus'
+  : /claude|subagent/iu.test(text) ? 'claude' : /human|ruslan/iu.test(text) ? 'human' : 'unknown');
+const firstSentence = text => {
+  const plain = text.replace(/[`*_]/gu, '').replace(/\s+/gu, ' ').trim();
+  const cut = plain.search(/[.;:](?:\s|$)/u);
+  const sentence = (cut > 20 ? plain.slice(0, cut) : plain).trim();
+  return [...sentence].length > 200 ? [...sentence].slice(0, 197).join('') + '...' : sentence;
+};
+const clip = (text, max) => ([...text].length > max ? [...text].slice(0, max - 3).join('') + '...' : text);
+const clean = text => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character => (character === '\n' || character === '\t' ? character : ' '));
+
+/** The rounds of one evals file: { round, reviewer, commit, findings: [{severity, text}], counts, counted }. */
+export function parseRounds(markdown) {
+  const rounds = [];
+  let current = null;
+  for (const raw of markdown.replace(/\r\n/gu, '\n').split('\n')) {
+    const start = roundStart.exec(raw);
+    if (start && !findingLine.test(raw)) {
+      const head = start.groups.heading ?? `${start.groups.bold}${start.groups.rest ?? ''}`;
+      current = { round: Number(start.groups.n1 ?? start.groups.n2), reviewer: reviewerOf(head), commit: /\b([a-f0-9]{7,40})\b/u.exec(head)?.[1] ?? null,
+        findings: [], counts: { high: 0, medium: 0, low: 0 }, counted: false };
+      rounds.push(current);
+      // A bold lead-in often carries the counts on the same line.
+      if (start.groups.rest) countInto(current, start.groups.rest);
+      continue;
+    }
+    if (!current) continue;
+    if (/^#{1,3}\s/u.test(raw)) {
+      current = null;
+      continue;
+    }
+    const finding = findingLine.exec(raw);
+    if (finding) {
+      current.findings.push({ severity: (finding.groups.s1 ?? finding.groups.s2 ?? finding.groups.s3).toLowerCase(), text: finding.groups.text });
+    } else if (!current.findings.length) {
+      countInto(current, raw);
+    }
+  }
+  return rounds;
+}
+
+function countInto(round, text) {
+  for (const match of text.matchAll(countPattern)) {
+    const value = countWords[match[1].toLowerCase()] ?? Number(match[1]);
+    round.counts[match[2].toLowerCase()] = Math.max(round.counts[match[2].toLowerCase()], value);
+    round.counted = true;
+  }
+}
+
+function main() {
+  const at = process.argv.indexOf('--out');
+  if (at < 0) throw new Error('--out <dir> is required');
+  const out = process.argv[at + 1];
+  mkdirSync(out, { recursive: true });
+  const database = join(out, 'backfill.sqlite');
+  rmSync(database, { force: true });
+  const store = openStore(database);
+  const totals = { files: 0, cardsWithRounds: 0, rounds: 0, roundsWithFindingLines: 0, roundsWithCountsOnly: 0, roundsUnread: 0,
+    findingsRecorded: 0, findingsCountedOnly: 0, duplicateRoundNumbers: 0 };
+  const byReviewer = {};
+  try {
+    for (const name of readdirSync(join(root, 'docs', 'evals')).filter(file => /^[A-Z][A-Za-z0-9-]*\.md$/u.test(file)).sort()) {
+      totals.files += 1;
+      const card = name.slice(0, -3);
+      if (!/[0-9]/u.test(card) || card.length > 32) continue;
+      const rounds = parseRounds(readFileSync(join(root, 'docs', 'evals', name), 'utf8'));
+      if (!rounds.length) continue;
+      totals.cardsWithRounds += 1;
+      const seen = new Set();
+      for (const round of rounds) {
+        if (seen.has(round.round)) totals.duplicateRoundNumbers += 1;
+        seen.add(round.round);
+        totals.rounds += 1;
+        byReviewer[round.reviewer] = (byReviewer[round.reviewer] ?? 0) + 1;
+        if (round.findings.length) totals.roundsWithFindingLines += 1;
+        else if (round.counted) totals.roundsWithCountsOnly += 1;
+        else totals.roundsUnread += 1;
+        if (!round.findings.length) {
+          totals.findingsCountedOnly += round.counts.high + round.counts.medium + round.counts.low;
+        }
+        const findings = round.findings.slice(0, 50).map(finding => ({
+          severity: finding.severity, title: clean(firstSentence(finding.text)) || 'Finding', detail: clip(clean(finding.text), 4000),
+        }));
+        store.recordCodeReview({ project, card, reviewer: round.reviewer, headCommit: round.commit ?? unknownCommit, findings });
+        totals.findingsRecorded += findings.length;
+      }
+    }
+    // Similar findings on another card, as code_review_brief attaches them to open findings.
+    const pairs = [];
+    let withSimilar = 0;
+    let findingsSeen = 0;
+    for (const name of readdirSync(join(root, 'docs', 'evals')).filter(file => /^[A-Z][A-Za-z0-9-]*\.md$/u.test(file)).sort()) {
+      const card = name.slice(0, -3);
+      if (!/[0-9]/u.test(card) || card.length > 32) continue;
+      const brief = store.codeReviewBrief(project, card);
+      for (const finding of brief.findings) {
+        findingsSeen += 1;
+        if (!finding.similar) continue;
+        withSimilar += 1;
+        pairs.push({ card, id: finding.id, title: finding.title, similar: finding.similar[0] });
+      }
+    }
+    totals.findingsInBriefs = findingsSeen;
+    totals.findingsWithSimilarOnAnotherCard = withSimilar;
+    // A fixed sample for the hand check: every k-th pair, at most 20.
+    const step = Math.max(1, Math.floor(pairs.length / 20));
+    writeFileSync(join(out, 'similar-sample.json'), JSON.stringify(pairs.filter((_, index) => index % step === 0).slice(0, 20), null, 2));
+  } finally {
+    store.close();
+  }
+  console.log(JSON.stringify({ totals, roundsByReviewer: byReviewer }, null, 2));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
