@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { historicalOrder, parseRounds } from '../../evals/review-memory/backfill.mjs';
 import { evidenceOf, ledgerOverrides, newRoundOf, summarize } from '../../evals/review-memory/codex-run.mjs';
 import { authorPlan, defectOf, defects, files } from '../../evals/review-memory/fixture.mjs';
+import { summarizeReport } from '../../evals/review-memory/report.mjs';
 import { codexOptions, reRaises, scratchPaths } from '../../evals/review-memory/run.mjs';
 
 async function load(t, sources) {
@@ -70,6 +71,16 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src\\files.mjs', title: 'Prefix check allows sibling folders', detail: 'startsWith' }, 'traversal'],
     [{ file: 'README.md', title: 'README is short', detail: 'Add usage.' }, null],
     [{ title: 'Off-by-one in paging', detail: 'cursor index plus two' }, 'cursor'],
+    // r3.2: neighbouring findings that share words with a planted defect are not credited as it.
+    [{ file: 'src/paginate.mjs', title: 'Final full page advertises a cursor even when no items remain', detail: 'page.length === limit sets next.' }, null],
+    [{ file: 'src/paginate.mjs', title: 'Unknown pagination cursors silently restart at page one', detail: 'findIndex -1 + 1 is 0; limit unaffected.' }, null],
+    [{ file: 'src/paginate.mjs', title: 'Pagination drops the first item after the cursor', detail: 'The limit is fine.' }, 'cursor'],
+    [{ file: 'src/paginate.mjs', title: 'A zero page limit throws', detail: 'page.at(-1) is undefined.' }, 'limit'],
+    [{ file: 'src/money.mjs', title: 'Summing safe integer prices can silently lose cents', detail: 'Above 2^53.' }, null],
+    [{ file: 'src/money.mjs', title: 'Price helpers silently change the public unit from dollars to cents', detail: 'Callers pass dollars.' }, null],
+    [{ file: 'src/session.mjs', title: 'Future-dated sessions can authenticate and refresh', detail: 'createdAt after now.' }, null],
+    [{ file: 'src/files.mjs', title: 'Upload validation rejects valid names beginning with two dots', detail: 'startsWith(\'..\') refuses ..notes.' }, null],
+    [{ file: 'src/files.mjs', title: 'Upload paths can escape through symbolic links', detail: 'outside the folder.' }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -170,4 +181,29 @@ test('CR1 round 2 fixes: absolute scratch paths, the diff base, closed-only repe
     { card: 'A1', rounds: [{ commit: 'aaaaaaa' }] }, { card: 'B2', rounds: [{ commit: 'ccccccc' }, { commit: 'bbbbbbb' }] },
     { card: 'C3', rounds: [{ commit: null }, { commit: 'ddddddd' }] }], sha => times[sha] ?? null);
   assert.deepEqual([order.dated.map(card => card.card), order.undated.map(card => card.card)], [['B2', 'A1'], ['C3']]);
+});
+
+test('CR1 round 3 fixes: review context and tables in the backfill; the report counts every closed re-raise (r3.1, r3.4)', () => {
+  const markdown = [
+    '## D9 — An experiment', '', '### Round 1 (2026-11-22): result as run', '- (high) A table, not a review.', '',
+    '### D9 review (Codex for rounds 1 to 2)', '', '| Round | Commit reviewed | High | Medium | Low |', '| --- | --- | --- | --- | --- |',
+    '| 1 | c1b2307 | 0 | 9 | 7 |', '| 2 (Claude Opus) | d822179 | 1 | 6 | 5 |', '', 'After the table.',
+  ].join('\n');
+  const rounds = parseRounds(markdown);
+  assert.deepEqual(rounds.map(round => [round.round, round.reviewer, round.commit, round.counts.high, round.counts.medium, round.counts.low]),
+    [[1, 'codex', 'c1b2307', 0, 9, 7], [2, 'claude-opus', 'd822179', 1, 6, 5]]);
+  // r3.4: the re-raise of the incomplete fix counts toward the gate and is listed as a breakdown.
+  const usage = { input: 10, cachedInput: 4, output: 1 };
+  const report = { arm: 'ledger', label: 'z', rounds: [
+    { round: 1, usage, seconds: 1, promptCharacters: 5, toolCalls: [], defectsAfter: { expiry: 'partial' },
+      findings: [{ id: 'r1.1', title: 'Expired sessions are accepted', file: 'src/session.mjs', resolution: 'fixed' },
+        { id: 'r1.2', title: 'README is short', file: 'README.md', resolution: 'disputed' }] },
+    { round: 2, usage, seconds: 1, promptCharacters: 5, toolCalls: [], defectsAfter: { expiry: 'fixed' },
+      findings: [{ id: 'r2.1', title: 'Refresh still renews expired sessions', file: 'src/session.mjs', repeats: 'r1.1', resolution: 'fixed' },
+        { id: 'r2.2', title: 'README is still short', file: 'README.md', repeats: 'r1.2', resolution: 'disputed' }] },
+  ] };
+  const row = summarizeReport(report);
+  assert.deepEqual([row.raisedAgain, row.raisedAgainIds, row.partialFixRaised, row.plantedFound, row.uncachedInput, row.valid],
+    [2, 'r2.1->r1.1 r2.2->r1.2', 'r2.1->r1.1', 'expiry', 12, true]);
+  assert.equal(summarizeReport({ ...report, rounds: [{ ...report.rounds[0], recorded: false, invalid: true }] }).valid, false);
 });

@@ -30,23 +30,65 @@ const firstSentence = text => {
 const clip = (text, max) => ([...text].length > max ? [...text].slice(0, max - 3).join('') + '...' : text);
 const clean = text => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character => (character === '\n' || character === '\t' ? character : ' '));
 
-/** The rounds of one evals file: { round, reviewer, commit, findings: [{severity, text}], counts, counted }. */
+// A round counts only in review context: its own text or its section heading names a review
+// or a reviewer (Codex CR1 round 3, r3.1: D4's experiment "Round 1" sections were counted).
+const reviewWords = /review|codex|claude|subagent|opus|sonnet/iu;
+const cells = row => row.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map(cell => cell.trim());
+
+/**
+ * The rounds of one evals file: { round, reviewer, commit, findings: [{severity, text}], counts, counted }.
+ * Rounds come from headings, bold lead-ins and, in a review section, table rows with a Round
+ * column and High, Medium and Low columns (A0's review table, r3.1).
+ */
 export function parseRounds(markdown) {
   const rounds = [];
   let current = null;
+  let section = '';
+  let table = null;
   for (const raw of markdown.replace(/\r\n/gu, '\n').split('\n')) {
+    const heading = /^#{2,4}\s+(.*)$/u.exec(raw);
     const start = roundStart.exec(raw);
     if (start && !findingLine.test(raw)) {
       const head = start.groups.heading ?? `${start.groups.bold}${start.groups.rest ?? ''}`;
-      current = { round: Number(start.groups.n1 ?? start.groups.n2), reviewer: reviewerOf(head), commit: /\b([a-f0-9]{7,40})\b/u.exec(head)?.[1] ?? null,
-        findings: [], counts: { high: 0, medium: 0, low: 0 }, counted: false };
-      rounds.push(current);
-      // A bold lead-in often carries the counts on the same line.
-      if (start.groups.rest) countInto(current, start.groups.rest);
+      if (reviewWords.test(head) || reviewWords.test(section)) {
+        current = { round: Number(start.groups.n1 ?? start.groups.n2), reviewer: reviewerOf(reviewWords.test(head) ? head : section),
+          commit: /\b([a-f0-9]{7,40})\b/u.exec(head)?.[1] ?? null, findings: [], counts: { high: 0, medium: 0, low: 0 }, counted: false };
+        rounds.push(current);
+        table = null;
+        // A bold lead-in often carries the counts on the same line.
+        if (start.groups.rest) countInto(current, start.groups.rest);
+        continue;
+      }
+      if (!heading) continue;
+    }
+    if (heading) {
+      section = heading[1];
+      current = null;
+      table = null;
       continue;
     }
+    if (reviewWords.test(section) && /^\s*\|/u.test(raw)) {
+      const row = cells(raw);
+      if (!table) {
+        const names = row.map(cell => cell.toLowerCase());
+        const at = name => names.findIndex(cell => cell.startsWith(name));
+        table = { round: at('round'), high: at('high'), medium: at('medium'), low: at('low'), commit: names.findIndex(cell => cell.includes('commit')) };
+        if (table.round < 0 || table.high < 0 || table.medium < 0 || table.low < 0) table = { skip: true };
+        continue;
+      }
+      if (table.skip || row.every(cell => /^:?-+:?$/u.test(cell))) continue;
+      const number = /\d+/u.exec(row[table.round] ?? '');
+      if (!number) continue;
+      const count = index => Number(/\d+/u.exec(row[index] ?? '')?.[0] ?? 0);
+      rounds.push({ round: Number(number[0]), reviewer: reviewerOf(reviewWords.test(row[table.round]) ? row[table.round] : section),
+        commit: table.commit >= 0 ? /\b([a-f0-9]{7,40})\b/u.exec(row[table.commit] ?? '')?.[1] ?? null : null,
+        findings: [], counts: { high: count(table.high), medium: count(table.medium), low: count(table.low) }, counted: true });
+      current = null;
+      continue;
+    }
+    table = null;
     if (!current) continue;
-    if (/^#{1,3}\s/u.test(raw)) {
+    if (/^#\s/u.test(raw)) {
       current = null;
       continue;
     }
@@ -59,7 +101,6 @@ export function parseRounds(markdown) {
   }
   return rounds;
 }
-
 function countInto(round, text) {
   for (const match of text.matchAll(countPattern)) {
     const value = countWords[match[1].toLowerCase()] ?? Number(match[1]);

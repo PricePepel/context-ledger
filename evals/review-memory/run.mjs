@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { overlap, titleWords } from '../../src/code-reviews.mjs';
 import { clientToken, tokenFileFor } from '../../src/token.mjs';
-import { codexReview } from './codex-run.mjs';
+import { codexReview, newRoundOf } from './codex-run.mjs';
 import { authorPlan, defectOf, defects, files } from './fixture.mjs';
 
 const card = 'SK1';
@@ -178,8 +178,17 @@ async function main() {
           after = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
         }
       }
-      entry.recorded = after.rounds.length === before.rounds.length + 1;
-      const found = after.findings.filter(finding => finding.round === after.rounds.at(-1)?.round && entry.recorded);
+      // One new round for this head commit and reviewer, or the trial is invalid and stops: a round
+      // recorded for a stale head would be credited to code it did not review (Codex CR1 round 3, r3.3).
+      entry.recorded = newRoundOf(before, after, { headCommit: head, reviewer }) !== null;
+      if (!entry.recorded) {
+        Object.assign(entry, { invalid: true, findings: [] });
+        report.rounds.push(entry);
+        writeFileSync(join(out, `report-${arm}-${label}.json`), JSON.stringify(report, null, 2));
+        console.log(`${arm} ${label} round ${number}: no round recorded for ${head}; the trial is invalid.`);
+        break;
+      }
+      const found = after.findings.filter(finding => finding.round === after.rounds.at(-1).round);
       entry.findings = found.map(finding => {
         const defect = defectOf(finding);
         const again = reRaises(finding, before.findings);

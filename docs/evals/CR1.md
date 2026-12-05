@@ -14,12 +14,57 @@
 
 ### Acceptance evals
 
-1. **Store and API (synthetic, `node:test`).** Rounds number from 1 per card and project; a second project's card of the same name is separate. Bad input is refused with fixed sentences that echo no value: unknown fields, a bad card ID or commit, a title with a line break or bidi control, oversized text, more than 50 findings, a `repeats` that names no earlier finding, a resolution of an unknown finding. Status is the latest event. The stop rule in the brief says whether the last round had a high or medium finding and how many high or medium findings are still open. A secret in a finding is stored as a marker. Upgrading a version 9 ledger adds the tables and keeps its data.
-2. **HTTP and MCP (synthetic).** The routes need the token (or, like every route of the server, the person's signed-in browser session) and check Origin on writes. The three tools work through the stand-in MCP client, refuse unknown arguments, and return text that escapes control and bidi characters. A brief larger than the result bound comes in pages.
+1. **Store and API (synthetic, `node:test`).** Rounds number from 1 per card and project; a second project's card of the same name is separate. Bad input is refused with fixed sentences that echo no value: unknown fields, a bad card ID or commit, a title with a line break or bidi control, oversized text (by characters, and by weight on a review page, where an emoji counts double), more than 50 findings, a `repeats` that names no earlier finding, a resolution of an unknown finding. Status is the latest event. The stop rule in the brief says whether the last round had a high or medium finding and how many high or medium findings are still open. A secret in a finding is stored as a marker. Upgrading a version 9 ledger adds the tables and keeps its data.
+2. **HTTP and MCP (synthetic).** The routes need the token (or, like every route of the server, the person's signed-in browser session) and check Origin on writes. The three tools work through the stand-in MCP client, refuse unknown arguments, and return text that escapes control and bidi characters. A brief larger than the result bound comes in pages that put back the whole thread, history included; a later page of a thread that changed is refused.
 3. **Synthetic review loop with the real Codex CLI.** A small synthetic repository with planted defects (synthetic code only) is reviewed for up to three rounds in two arms: *prompt*, where each round's prompt carries the earlier findings and their status as Claude writes them today, and *ledger*, where the prompt names the card and Codex reads and writes the thread through the tools. Fixes are applied by a script from a fixed answer key, one of them deliberately incomplete, and one finding is disputed. Measured per round: prompt size, Codex's reported input tokens, planted defects found, findings that re-raise a fixed or disputed one, and whether Codex called `code_review_brief` and `code_review_record`.
    - **Pass:** in the ledger arm Codex calls both tools in every round; from round 2 the ledger arm's prompt is at least 50% smaller; it re-raises no more fixed or disputed findings than the prompt arm; and it finds no fewer planted defects than the prompt arm, minus one.
 4. **Real data.** (a) The review rounds already written in `docs/evals/` are loaded into a scratch ledger by a parser. Recorded: how many cards and rounds it reads, the share it could not parse, and how many findings have a similar finding on an earlier card, with a hand-checked sample for precision. Only these counts are committed. (b) This card's own independent Codex review rounds run through the review memory on the real diff, and the eval records whether Codex used the tools and what each round found.
 
-### Results
+### Results (2026-12-05)
 
-To be filled in as the runs finish.
+**Evals 1 and 2 (synthetic): pass.** `tests/store/code-reviews.test.mjs` (8 tests), `tests/server/code-reviews.test.mjs` (5) and `tests/evals/review-memory.test.mjs` (9). The full Node suite ran 1,193 tests with no failures, and `scripts/check.mjs` reported nothing.
+
+**Eval 3 (synthetic loop, real Codex CLI): does not pass as written.** Three seeds per arm, plus one ledger run offered only the three review tools ("lean"). Codex ran read-only, at most three rounds each.
+
+| Arm | Seed | Prompt characters, rounds 1/2/3 | Input tokens | Uncached input | Output | Findings per round | Planted found | Closed findings raised again | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| ledger | a | 1,111 / 1,111 / 1,111 | 683,147 | 86,411 | 2,489 | 5 / 4 / 2 | 5 of 6 | 0 | 166 |
+| ledger | b | 1,111 / 1,111 / 1,111 | 703,542 | 95,798 | 2,913 | 6 / 4 / 3 | 5 of 6 | 5 | 129 |
+| ledger | c | 1,111 / 1,111 / 1,111 | 779,445 | 64,053 | 2,547 | 6 / 5 / 3 | 5 of 6 | 2 | 259 |
+| ledger, lean | b | 1,119 / 1,119 / 1,119 | 719,617 | 88,705 | 2,735 | 6 / 5 / 2 | 5 of 6 | 2 | 132 |
+| prompt | a | 827 / 1,539 / 2,345 | 478,782 | 76,734 | 2,981 | 6 / 6 / 3 | 5 of 6 | 3 | 183 |
+| prompt | b | 827 / 1,602 / 2,459 | 437,318 | 82,118 | 3,042 | 6 / 6 / 3 | 5 of 6 | 3 | 132 |
+| prompt | c | 827 / 1,548 / 2,466 | 484,676 | 103,620 | 3,050 | 6 / 7 / 6 | 5 of 6 | 7 | 270 |
+
+"Closed findings raised again" counts findings that name or match an earlier fixed or disputed finding. Every run also raised the deliberately incomplete expiry fix again in round 2, as intended; that is not counted. Prompt-arm seeds a and b ran with the ledger's MCP server loaded but unused (Codex round 1, r1.6). Seed c ran without it and cost about the same.
+
+Against the pass rule:
+
+- **Tools in every round: pass.** All 12 ledger-arm rounds called `code_review_brief` and `code_review_record`, with no failed call.
+- **Prompt at least 50% smaller from round 2: fail.** It was 28 to 31% smaller in round 2 and 53 to 55% smaller in round 3. The prompt is also the wrong measure. Codex read 1.4 to 1.8 times more input tokens in the ledger arm, because each tool call is another model turn that reads the context again. Uncached input, the larger cost, was about the same: a mean of 82,000 tokens against 88,000. The lean run did not lower it (719,617 against 703,542), so the overhead comes from the extra turns, not from the tool definitions.
+- **No more closed findings raised again than the prompt arm: pass in total** (7 against 13). Seed by seed it passed in 2 of 3; in seed b the ledger arm raised 5 and the prompt arm 3.
+- **Planted defects: pass.** Every run found 5 of 6. None found the token comparison that is not constant-time.
+
+Many of the findings raised again were justified. The author script disputes every finding outside its answer key, including real bugs its own fixes introduce: an unknown cursor restarts from the first page, and names starting with `..` are refused. Raising a wrongly disputed finding again is what the prompt asks for. So this count measures disagreement with a scripted author more than forgetting.
+
+**Eval 4a (real data, `docs/evals/`).**
+
+- The parser read 104 eval files: 71 cards with review rounds, 314 rounds, 228 of them by Codex.
+- 99 rounds list their findings one per line (507 findings), 141 give only counts (605 findings), and 74 (24%) could not be read. In 42 cases a round number repeats within a card, because one card had several review series.
+- Cards were ordered by the earliest commit their rounds name. Each card's brief was read before any later card was loaded. 53 cards could be dated; the 18 with no resolvable commit were loaded last and not counted.
+- 3 of the 413 findings on dated cards have a similar finding on an earlier card. By hand, all 3 are the same defect (precision 3 of 3):
+  - a server reply printed to stderr (P4b and D3);
+  - tests that pass with the feature broken (P1e and U1);
+  - Sec-Fetch-Site trusted from a process holding the token (R3 and P2c).
+- Before titles dropped redaction markers, 2 more findings matched only through the words of `[REDACTED assigned-secret]`.
+- Recall was not measured and is probably low, because word overlap needs shared wording. Embedding hints are the follow-up.
+
+**Eval 4b (this card's own Codex review rounds through the review memory).** Codex called `code_review_brief` and then `code_review_record` in every round, with no approval prompt, through `scripts/review-round.mjs`.
+
+ROUNDS_TABLE
+
+Each finding was fixed with a regression test or disputed with a note, through `node scripts/review-round.mjs resolve`. The one dispute was r1.4: like every route of the server, the code-review routes take the person's signed-in browser session as well as the token. Eval 2 now says so.
+
+One limit showed in round 1. Finding r1.5's detail lost its text after a `password:` lead, because the shared redactor removes the rest of the line after such a lead. Review text loses context there, never a secret.
+
+**Review outcome.** REVIEW_OUTCOME

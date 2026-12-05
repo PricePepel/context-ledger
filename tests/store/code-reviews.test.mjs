@@ -49,6 +49,15 @@ test('CR1: open findings come first, most severe first; status is the latest eve
   const again = store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.3', status: 'open', note: 'The fix missed the second caller.', by: 'codex' });
   assert.deepEqual([again.events, again.finding.history], [2, undefined]);
   assert.notEqual(store.codeReviewBrief('demo', 'T1').version, before, 'every status event changes the version (r1.9)');
+  // r3.5: a change on another card of the project changes it too (its hints come from there); another project's does not.
+  const mid = store.codeReviewBrief('demo', 'T1').version;
+  store.recordCodeReview(round([], { project: 'other' }));
+  assert.equal(store.codeReviewBrief('demo', 'T1').version, mid);
+  store.recordCodeReview(round([finding('Elsewhere')], { card: 'T2' }));
+  assert.notEqual(store.codeReviewBrief('demo', 'T1').version, mid);
+  const later = store.codeReviewBrief('demo', 'T1').version;
+  store.resolveCodeReview({ project: 'demo', card: 'T2', finding: 'r1.1', status: 'fixed', by: 'claude' });
+  assert.notEqual(store.codeReviewBrief('demo', 'T1').version, later);
   store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.2', status: 'disputed', note: 'The input is checked by the caller.', by: 'claude' });
   const brief = store.codeReviewBrief('demo', 'T1');
   assert.deepEqual(brief.findings.map(entry => [entry.id, entry.status]), [['r1.3', 'open'], ['r1.1', 'open'], ['r1.2', 'disputed']]);
