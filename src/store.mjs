@@ -8,6 +8,7 @@ import { diffGraphs } from './diff.mjs';
 import { checkSince } from './since.mjs';
 import { graphPrefixLength, nodeLinkBundle } from './export.mjs';
 import { mountArtifacts } from './artifacts.mjs';
+import { mountCodeReviews } from './code-reviews.mjs';
 import { mountReviews, nodeHashes } from './reviews.mjs';
 import { canonicalPacket, isPartyGraph, packetCitations, resolveCitations, serializeGraphPacket, validateGraph } from './graph.mjs';
 import { groundNodes } from './grounding.mjs';
@@ -649,6 +650,8 @@ function storeOn(database) {
 
     ...reviews,
     ...roomSync,
+    // Card CR1: code-review threads that an author and a reviewer both read and write.
+    ...mountCodeReviews(database),
 
     close() {
       database.close();
