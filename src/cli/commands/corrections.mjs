@@ -23,9 +23,13 @@ export async function correctionsCommand(args) {
   if (values.project !== undefined && !isProjectSlug(values.project)) throw new Error('P' + projectSlugRule.slice(1));
   const catalogue = await loadCatalogue();
   const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
-  // One session at a time, so memory is bounded by the largest transcript, not all of them (Codex round 4).
+  // One transcript at a time (Codex round 4): what stays in memory is the list of summaries,
+  // one session's messages and the citations found so far.
   function* sessions() {
     for (const summary of store.list('', undefined, values.project)) {
+      // A session received in a parcel holds only cited lines (R1), so two stored messages next to
+      // each other need not have been next to each other: skip it, or a gap reads as a reply (Codex round 5).
+      if (summary.excerpts) continue;
       const session = store.get(summary.id);
       if (!session) continue;
       // Valid JSON of the wrong type (null, an object) is a broken row too, not a message to skip (Codex round 2).

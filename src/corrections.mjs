@@ -172,23 +172,26 @@ export function findCorrections(sessions, catalogue) {
 }
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+// Every report line is built with this tag: each interpolated value goes through terminalLine,
+// so a stored or catalogue value cannot reach the terminal raw by a forgotten call (Codex rounds 1 and 5).
+const line = (strings, ...values) => strings.reduce((out, text, index) => out + terminalLine(String(values[index - 1])) + text);
 
 /** The terminal report: repeated kinds with their citations, every stored value escaped. */
 export function correctionsReport(result) {
   if (result.sessions === 0) return 'corrections: no imported sessions';
-  if (result.corrections === 0) return `corrections: none found in ${plural(result.sessions, 'session')}`;
-  const lines = [`corrections: ${result.corrections} in ${plural(result.sessions, 'session')} (${result.unsorted} not sorted)`];
+  if (result.corrections === 0) return line`corrections: none found in ${plural(result.sessions, 'session')}`;
+  const lines = [line`corrections: ${result.corrections} in ${plural(result.sessions, 'session')} (${result.unsorted} not sorted)`];
   const repeated = result.kinds.filter(kind => kind.repeated);
   if (repeated.length === 0) lines.push('No kind came back in a second session yet.');
   for (const kind of repeated) {
-    lines.push('', `${kind.id}: ${terminalLine(kind.label)}. ${plural(kind.corrections, 'correction')} in ${plural(kind.sessions, 'session')}. Suggested home: ${homes[kind.home]}.`);
+    lines.push('', line`${kind.id}: ${kind.label}. ${plural(kind.corrections, 'correction')} in ${plural(kind.sessions, 'session')}. Suggested home: ${homes[kind.home]}.`);
     for (const citation of kind.citations.slice(0, citationsShown)) {
       // Session IDs are hex on import, but a changed database could hold anything (Codex round 1, as in A1).
-      lines.push(`  ${terminalLine(String(citation.sessionId).slice(0, 12))}  line ${citation.line}  ${terminalLine(citation.excerpt)}`);
+      lines.push(line`  ${String(citation.sessionId).slice(0, 12)}  line ${citation.line}  ${citation.excerpt}`);
     }
-    if (kind.citations.length > citationsShown) lines.push(`  and ${kind.citations.length - citationsShown} more (use --json)`);
+    if (kind.citations.length > citationsShown) lines.push(line`  and ${kind.citations.length - citationsShown} more (use --json)`);
   }
   const once = result.kinds.length - repeated.length;
-  lines.push('', `${plural(once, 'more kind')} seen in one session only`);
+  lines.push('', line`${plural(once, 'more kind')} seen in one session only`);
   return lines.join('\n');
 }

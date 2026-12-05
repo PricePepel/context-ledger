@@ -342,15 +342,47 @@ test('round 4: anywhere signals need a word break before them too, and phrases m
   assert.equal(classify(user('No, json.stringify.'), assistant, dotted), 'k');
 });
 
-test('round 4: sessions can come from a generator, read one at a time', () => {
-  let read = 0;
+test('rounds 4 and 5: sessions come from a generator, and each is classified before the next is asked for', () => {
+  const events = [];
+  const watched = (id, text) => ({ role: 'user', line: 1, key: 'k', get text() { events.push(`read ${id}`); return text; } });
   function* sessions() {
     for (const id of ['a', 'b']) {
-      read += 1;
-      yield { id: id.repeat(64), messages: [assistant, user('No, too wordy.')] };
+      events.push(`yield ${id}`);
+      yield { id: id.repeat(64), messages: [assistant, watched(id, 'No, too wordy.')] };
     }
   }
   const result = findCorrections(sessions(), catalogue);
-  assert.equal(read, 2);
   assert.deepEqual([result.sessions, result.corrections, result.kinds[0].sessions], [2, 2, 2]);
+  assert.ok(events.indexOf('read a') > 0 && events.indexOf('read a') < events.indexOf('yield b'), events.join(', '));
+});
+
+test('round 5: a session holding only received excerpts is skipped', async t => {
+  const { dir, path } = ledgerWith([1, 2, 3].map(index => ({ turns: [['user', `Go ${index}.`], ['assistant', 'Pushed.'], ['user', "Don't push."]] })));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const database = new DatabaseSync(path);
+  const ids = database.prepare('SELECT id FROM sessions ORDER BY id').all().map(row => row.id);
+  assert.equal(ids.length, 3);
+  // As R1's receive marks a parcel's session: its stored neighbours need not have been neighbours.
+  const mark = database.prepare("INSERT INTO session_excerpts (session_id, received_at) VALUES (?, '2026-12-05T00:00:00.000Z')");
+  for (const id of ids.slice(0, 2)) mark.run(id);
+  database.close();
+  const result = JSON.parse((await run(path, ['--json'])).stdout);
+  assert.deepEqual([result.sessions, result.corrections, result.kinds[0].repeated], [1, 1, false]);
+});
+
+test('round 5: catalogue labels are escaped too, by the report line builder', () => {
+  const marked = checkCatalogue({ signals: { start: ['no'], anywhere: [] }, kinds: [{ id: 'k', label: 'K' + cp(0x202e) + cp(0x1b) + '[2J', home: 'rule', terms: ['push'] }] });
+  const s = id => ({ id: id.repeat(64), messages: [assistant, user('No, push.')] });
+  const report = correctionsReport(findCorrections([s('a'), s('b')], marked));
+  const points = new Set([...report].map(character => character.codePointAt(0)));
+  assert.ok(!points.has(0x202e) && !points.has(0x1b), report);
+  assert.match(report, /^k: K\\u202e\\u001b\[2J\./mu);
+});
+
+test('round 5: a wrapper counts after leading space, and the command opens the ledger read-only', async () => {
+  assert.equal(classify(user("  <command-name>/model</command-name> don't commit"), assistant, catalogue), undefined);
+  // The shared opener (P3c) opens with readOnly: true; its own tests show a write is refused.
+  const source = readFileSync(new URL('../../src/cli/commands/corrections.mjs', import.meta.url), 'utf8');
+  assert.match(source, /openCurrentStore\(ledgerDatabasePath\(\)/u);
+  assert.doesNotMatch(source, /openStore|DatabaseSync|readOnly: false/u);
 });
