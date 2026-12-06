@@ -100,6 +100,9 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
       detail: 'An in-root symlink can point outside even when the destination is not a sibling directory and does not share the same prefix.' }, null],
     [{ file: 'src/files.mjs', title: 'Links escape the upload folder', detail: "The target isn't a sibling directory." }, null],
+    // r10.1: a denial in another clause does not reach the sibling evidence.
+    [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
+      detail: 'The requested path need not be a symlink: a sibling directory named uploads-backup passes the startsWith check.' }, 'traversal'],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -228,6 +231,10 @@ test('CR1 round 3 fixes: review context and tables in the backfill; the report c
   assert.deepEqual([row.raisedAgain, row.raisedAgainIds, row.partialFixRaised, row.plantedFound, row.uncachedInput, row.valid],
     [2, 'r2.1->r1.1 r2.2->r1.2', 'r2.1->r1.1', 'expiry', 12, true]);
   assert.equal(summarizeReport({ ...report, rounds: [{ ...report.rounds[0], recorded: false, invalid: true }] }).valid, false);
+  // r10.2: without the ledger's text, a finding keeps the defect the run recorded.
+  const saved = { ...report, rounds: [{ ...report.rounds[0], findings: [{ id: 'r1.1', title: 'Page jumps forward', file: 'src/paginate.mjs', defect: 'cursor' }] }] };
+  assert.equal(summarizeReport(saved).plantedFound, 'cursor');
+  assert.equal(summarizeReport(saved, new Map([['r1.1', { title: 'Page jumps forward', detail: 'The +2 offset skips the next item', file: 'src/paginate.mjs' }]])).plantedFound, 'cursor');
 });
 
 test('CR1 round 4 fix: only a declared review round counts, with heading levels kept (r4.2)', () => {

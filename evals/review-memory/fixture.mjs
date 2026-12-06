@@ -97,9 +97,10 @@ export function formatPrice(cents) {
     // symlink). A sibling finding that mentions symlinks in passing still counts. The evidence must
     // affirm the shared prefix: "a sibling directory", "the same prefix", not "not a sibling" (r8.3). A link
     // finding that denies it anywhere ("not a sibling directory and does not share the same prefix") is
-    // ambiguous: no credit and no fixture fix (r9.2).
+    // ambiguous: no credit and no fixture fix (r9.2). A denial reaches only within its own clause: a
+    // colon, semicolon, comma or full stop ends it (r10.1: "need not be a symlink: a sibling directory").
     strongUnless: /symlink|symbolic|\blinks?\b|junction|realpath/iu, strongStill: /\bsiblings? (?:director(?:y|ies)|folders?|paths?|named)\b|same prefix|shares? (?:the|a|its) (?:name )?prefix/iu,
-    strongDenied: /(?:\bnot|\bno|\bnever|\bneither|\bnor|n't|\bwithout)\b[^.;]{0,40}?(?:\bsiblings?\b|\bsame prefix|\bshares?\b)|\bnon-?siblings?\b/iu,
+    strongDenied: /(?:\bnot|\bno|\bnever|\bneither|\bnor|n't|\bwithout)\b[^.;:,]{0,40}?(?:\bsiblings?\b|\bsame prefix|\bshares?\b)|\bnon-?siblings?\b/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")

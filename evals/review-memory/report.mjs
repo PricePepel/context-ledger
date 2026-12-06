@@ -17,7 +17,9 @@ import { defectOf } from './fixture.mjs';
  */
 export function summarizeReport(report, texts = new Map()) {
   const sum = key => report.rounds.reduce((total, round) => total + round.usage[key], 0);
-  const defectFor = finding => defectOf(texts.get(finding.id) ?? finding);
+  // Rescored from the ledger's full text; without it, the classification the run recorded stands,
+  // since a saved finding has no detail to rescore from (Codex CR1 round 10, r10.2).
+  const defectFor = finding => (texts.has(finding.id) ? defectOf(texts.get(finding.id)) : finding.defect ?? defectOf(finding));
   const planted = new Set();
   const resolution = new Map();
   const again = [];
