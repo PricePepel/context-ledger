@@ -65,7 +65,8 @@ export function checkCatalogue(value) {
       throw new Error(`Correction catalogue: ${kind.id} home must be check, agents, skill or rule.`);
     }
     const terms = stringList(kind.terms, `${kind.id}.terms`);
-    return { id: kind.id, label: kind.label, home: kind.home, patterns: terms.map(term => anywhere(term)) };
+    // Terms are kept for card F2's drafts.
+    return { id: kind.id, label: kind.label, home: kind.home, terms, patterns: terms.map(term => anywhere(term)) };
   });
   return {
     signals: [...start.map(atStart), ...everywhere.map(phrase => anywhere(phrase, 'giu'))],

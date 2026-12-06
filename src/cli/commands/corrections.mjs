@@ -1,9 +1,13 @@
 // Card F1: `ledger corrections [--project <slug>] [--json]`. Reads the ledger database
 // read-only (as handoff --sign does, P3c), so it needs no running ledger and writes nothing.
+// Card F2: `--draft <kind> --out <new folder>` writes drafts for one repeated kind there.
+import { lstatSync, statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { draftFiles, writeDraft } from '../../corrections-draft.mjs';
 import { correctionsReport, findCorrections, loadCatalogue } from '../../corrections.mjs';
 import { ledgerDatabasePath } from '../../sign.mjs';
-import { terminalJson } from '../../text.mjs';
+import { terminalJson, terminalLine } from '../../text.mjs';
 import { openCurrentStore } from '../common.mjs';
 import { usage } from '../usage.mjs';
 
@@ -33,12 +37,23 @@ export function* storedSessions(store, project) {
   }
 }
 
+// What a stat finds at path, or undefined when nothing is there, including when a folder on
+// the way is a file (ENOTDIR), so the command can say which in its own words.
+function entryAt(stat, path) {
+  try {
+    return stat(path, { throwIfNoEntry: false });
+  } catch (error) {
+    if (error.code === 'ENOTDIR') return undefined;
+    throw error;
+  }
+}
+
 export async function correctionsCommand(args) {
   let values;
   try {
     ({ values } = parseArgs({
       args,
-      options: { project: { type: 'string' }, json: { type: 'boolean', default: false } },
+      options: { project: { type: 'string' }, json: { type: 'boolean', default: false }, draft: { type: 'string' }, out: { type: 'string' } },
       allowPositionals: false,
       strict: true,
     }));
@@ -47,7 +62,21 @@ export async function correctionsCommand(args) {
   }
   const { isProjectSlug, projectSlugRule } = await import('../../store.mjs');
   if (values.project !== undefined && !isProjectSlug(values.project)) throw new Error('P' + projectSlugRule.slice(1));
+  // --draft and --out come together, and a draft prints a file list, not JSON.
+  if ((values.draft === undefined) !== (values.out === undefined) || (values.draft !== undefined && values.json)) throw new Error(usage);
   const catalogue = await loadCatalogue();
+  const catalogueKind = values.draft === undefined ? undefined : catalogue.kinds.find(kind => kind.id === values.draft);
+  let out;
+  if (values.draft !== undefined) {
+    // Everything that can be refused is refused before the ledger is read.
+    if (!catalogueKind) throw new Error(`No kind ${terminalLine(values.draft)} in the correction catalogue.`);
+    out = resolve(values.out);
+    // lstat, not exists: a link whose target is missing is still something at out (code-reviewer round).
+    if (entryAt(lstatSync, out)) throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
+    const parent = entryAt(statSync, dirname(out));
+    if (!parent) throw new Error(`The parent folder does not exist: ${terminalLine(dirname(out))}`);
+    if (!parent.isDirectory()) throw new Error(`The parent of the output folder is not a folder: ${terminalLine(dirname(out))}`);
+  }
   const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
   let result;
   try {
@@ -58,5 +87,16 @@ export async function correctionsCommand(args) {
   } finally {
     store.close();
   }
-  console.log(values.json ? terminalJson(result) : correctionsReport(result));
+  if (values.draft === undefined) {
+    console.log(values.json ? terminalJson(result) : correctionsReport(result));
+    return;
+  }
+  const kind = result.kinds.find(entry => entry.id === values.draft);
+  if (!kind) throw new Error(`No correction of kind ${values.draft} was found.`);
+  const sessions = `${kind.sessions} session${kind.sessions === 1 ? '' : 's'}`;
+  if (!kind.repeated) throw new Error(`Kind ${values.draft} was seen in ${sessions} only; only a kind seen in two or more can be drafted.`);
+  const files = draftFiles(kind, catalogueKind.terms);
+  writeDraft(out, files);
+  console.log(terminalLine(`corrections: drafted ${kind.id} (${kind.corrections} correction${kind.corrections === 1 ? '' : 's'} in ${sessions}) in ${out}`));
+  for (const path of files.keys()) console.log(terminalLine(`  ${path}`));
 }
