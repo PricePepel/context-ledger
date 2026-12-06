@@ -31,7 +31,7 @@ function skillProblems(folder, text) {
   if (!front) return ['no front matter'];
   const field = key => front.match(new RegExp(`^${key}: (.*)$`, 'mu'))?.[1];
   const problems = [];
-  if (field('name') !== folder || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(folder) || folder.length > 64) problems.push('name');
+  if (field('name') !== `"${folder}"` ||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(folder) || folder.length > 64) problems.push('name');
   // Valid YAML too (Codex round 1): a double-quoted value with no quote or backslash inside,
   // since a plain value holding ": " is not YAML.
   const quoted = /^"([^"\\]*)"$/u.exec(field('description') ?? '');
@@ -186,4 +186,55 @@ test('R2: a failed write leaves nothing at --out, and the same folder can be use
   assert.deepEqual(readdirSync(dir), [], 'no folder and no partial folder is left');
   writeDraft(out, files);
   assert.deepEqual(readdirSync(out, { recursive: true }).filter(name => name.endsWith('.md') || name.endsWith('.mjs')).sort(), [...files.keys()].map(path => path.split('/').join(sep)).sort());
+});
+
+// Codex round 2 regressions.
+test('R3: a kind whose terms have no visible character is refused', () => {
+  assert.throws(() => draftFiles(kindOf('unsafe-output', 'check'), [cp(0x200b), ' ']), /Kind unsafe-output has no term with a visible character; add one to rules\/correction-kinds\.json\./u);
+});
+
+test('R4: an ID that is an Object property gets the rule built from its label, in both homes', () => {
+  for (const home of ['agents', 'rule']) {
+    const files = draftFiles(kindOf('constructor', home), ['foo']);
+    const text = files.get(home === 'agents' ? 'AGENTS.addition.md' : 'rules.addition.md');
+    assert.match(text, /^- Unsafe text output: before handing work back, check it for foo, the words these corrections used, and fix what they point at\.$/mu, home);
+  }
+});
+
+test('R5: E4 proposes the catalogue rule word for word', () => {
+  assert.match(draftFiles(kindOf('plain-language', 'rule'), ['jargon']).get('rules.addition.md'), /^- Write short, plain sentences: no jargon, no filler, and no bold or dashes for emphasis\.$/mu);
+});
+
+test('R6: the skill name is quoted, so a slug such as true stays text', () => {
+  const text = draftFiles(kindOf('true', 'skill'), ['verify']).get('skills/true/SKILL.md');
+  assert.match(text, /^name: "true"$/mu);
+  assert.deepEqual(skillProblems('true', text), []);
+  assert.throws(() => draftFiles(kindOf('a'.repeat(65), 'skill'), ['x']), /longer than 64 characters/u, 'a skill name over 64 characters is refused, as the eval says');
+});
+
+test('R7: a folder that appears at --out while the draft is written is left alone', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
+  let writes = 0;
+  const racing = (...args) => {
+    writes += 1;
+    if (writes === 1) {
+      mkdirSync(out);
+      writeFileSync(join(out, 'theirs.txt'), 'theirs');
+    }
+    return writeFileSync(...args);
+  };
+  assert.throws(() => writeDraft(out, files, racing), /The output folder appeared while the draft was written/u);
+  assert.deepEqual(readdirSync(dir), ['draft'], 'no staging folder is left');
+  assert.deepEqual(readdirSync(out), ['theirs.txt']);
+});
+
+test('R8: the staging folder has a short name of its own beside --out', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'x'.repeat(200));
+  const seen = [];
+  writeDraft(out, draftFiles(kindOf('unsafe-output', 'rule'), terms), (path, ...rest) => { seen.push(path); return writeFileSync(path, ...rest); });
+  assert.ok(seen.every(path => dirname(dirname(path)) === dir || dirname(path).startsWith(join(dir, '.draft-'))), 'written under .draft-*');
+  assert.deepEqual(readdirSync(dir), ['x'.repeat(200)]);
 });

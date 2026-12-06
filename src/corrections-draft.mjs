@@ -3,7 +3,7 @@
 // at the paths they would take in the repository, so applying one is a copy and a reviewed
 // commit. A draft holds counts, the kind's catalogue terms and citations as session ID and
 // line only: no transcript text, so it can be committed as it is (AGENTS.md section 5).
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homes } from './corrections.mjs';
 
@@ -28,7 +28,7 @@ const known = {
   'ask-or-act': ['7. Working across agents', 'Act on clear, reversible steps without asking; ask first only before an outward-facing or hard-to-undo action.'],
   'plain-language': ['7. Working across agents','Write short, plain sentences: no jargon, no filler, and no bold or dashes for emphasis.'],
 };
-const proposal = (id, label, terms) => known[id] ?? ['6. Engineering invariants',
+const proposal = (id, label, terms) => (Object.hasOwn(known, id) ? known[id] : null) ?? ['6. Engineering invariants',
   `${label}: before handing work back, check it for ${terms.slice(0, 5).join(', ')}, the words these corrections used, and fix what they point at.`];
 
 function citationLines(kind) {
@@ -100,7 +100,7 @@ function skillFile(id, label, terms, why) {
   }
   const description = listed.length ? `${start}: ${listed.join(', ')}${end}` : `${start}${end}`;
   return [[`skills/${id}/SKILL.md`, `---
-name: ${id}
+name: "${id}"
 description: "${[...description.replace(/["\\]/gu, "'")].slice(0, longestDescription).join('')}"
 ---
 
@@ -128,7 +128,9 @@ const builders = { check: checkFiles, agents: agentsFile, skill: skillFile, rule
 /** The draft for one kind from F1's result ({ id, label, home, corrections, sessions, citations }): a Map of path -> text. */
 export function draftFiles(kind, catalogueTerms) {
   const label = plain(kind.label) || kind.id;
-  const terms = catalogueTerms.map(plain).filter(Boolean);
+  // Terms with no visible character are dropped; a kind needs one left (Codex round 2).
+  const terms = catalogueTerms.map(plain).filter(term => /[\p{L}\p{N}\p{P}\p{S}]/u.test(term));
+  if (terms.length === 0) throw new Error(`Kind ${kind.id} has no term with a visible character; add one to rules/correction-kinds.json.`);
   const why = `${plural(kind.corrections, 'correction')} in ${plural(kind.sessions, 'session')} were sorted into this kind.`;
   const drafted = builders[kind.home](kind.id, label, terms, why);
   const readme = `# Draft: ${label} (${kind.id})
@@ -151,20 +153,34 @@ ${drafted.map(([path, , what]) => `- \`${path}\`: ${what}`).join('\n')}
 }
 
 /**
- * Writes the files under out, which must not exist. They are written into a new sibling
- * folder first and it is renamed to out, so a failed write leaves nothing at out and the
- * same command can be run again (Codex round 1). Each file is created, never overwritten.
+ * Writes the files under out, which must not exist. They are written into a new folder
+ * beside it first (a short name, Codex round 2), so a failed write leaves nothing at out and
+ * the same command can be run again (Codex round 1). Then out is created exclusively, which
+ * fails if anything appeared there meanwhile, and the files are moved into it: a rename
+ * never replaces a folder someone else made (Codex round 2). Each file is created, never
+ * overwritten.
  */
 export function writeDraft(out, files, write = writeFileSync) {
-  const building = mkdtempSync(`${out}.partial-`);
+  const building = mkdtempSync(join(dirname(out), '.draft-'));
+  let created = false;
   try {
     for (const [path, text] of files) {
       mkdirSync(dirname(join(building, path)), { recursive: true });
       write(join(building, path), text, { flag: 'wx' });
     }
-    renameSync(building, out);
+    try {
+      mkdirSync(out);
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new Error('The output folder appeared while the draft was written; choose a new folder.');
+      throw error;
+    }
+    created = true;
+    for (const entry of readdirSync(building)) renameSync(join(building, entry), join(out, entry));
   } catch (error) {
-    rmSync(building, { recursive: true, force: true });
+    // Only what this call made is removed: the staging folder, and out if this call created it.
+    if (created) rmSync(out, { recursive: true, force: true });
     throw error;
+  } finally {
+    rmSync(building, { recursive: true, force: true });
   }
 }
