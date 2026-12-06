@@ -1,0 +1,233 @@
+// Card F3: regressions from Codex round 3, after the merge (docs/evals/F3.md, R21 to R29).
+// The earlier evals are in skills.test.mjs and skills-generate.test.mjs.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { trackedFiles } from '../../scripts/skills-files.mjs';
+import { checkSkills, generateSkills, parseSkill, skillProblems } from '../../scripts/skills.mjs';
+
+const execute = promisify(execFile);
+const skill = (name, description = 'Use when testing.', body = '\n# Steps\n') => `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
+const both = (name, rest, text) => ({ [`skills/${name}/${rest}`]: text, [`.claude/skills/${name}/${rest}`]: text, [`.agents/skills/${name}/${rest}`]: text });
+const copyRoots = ['.claude/skills', '.agents/skills'];
+const unsafe = /[\p{Cc}\p{Cf}]/u;
+function scratch(t, { git = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  if (git) execFileSync('git', ['init', '-q'], { cwd: root });
+  return { root, write, stage: (...paths) => execFileSync('git', ['add', '--', ...paths], { cwd: root }) };
+}
+const staging = root => copyRoots.flatMap(copyRoot => (existsSync(join(root, copyRoot)) ? readdirSync(join(root, copyRoot)) : []).filter(name => name.startsWith('.skills-new-')));
+
+test('R21 (Medium): front matter a YAML reader would type as something else, or refuse, is refused', () => {
+  const refused = [
+    '123', '-7', '1_000', '1.5', '.5', '1e3', '0x1f', '0o17', '0b101', '1:20', '.inf', '-.Inf', '.NaN',
+    '2026-12-05', '2026-12-05T10:00:00Z', '2026-12-05 10:00:00 +01:00',
+    'yes', 'No', 'on', 'OFF', 'y', 'Null', 'NULL', '<<', '=',
+    'Use when: done', 'Use when:', '"\\t"', '"a\\"b"', "'a'b'", '- x', '? x', ': x', '%x', '@x', '`x', ',x', ']', '}',
+  ];
+  for (const value of refused) {
+    const [problem] = skillProblems('review', skill('review', value));
+    assert.match(problem ?? '', /^description: /u, value);
+  }
+  assert.match(skillProblems('123', '---\nname: 123\ndescription: d\n---\n')[0], /^name: use text in quotes/u, 'a number is not a name');
+  const read = value => parseSkill(skill('review', value)).description;
+  assert.equal(read("'it''s done'"), "it's done", "'' is a quote inside single quotes");
+  assert.equal(read('"Use when: done"'), 'Use when: done');
+  assert.equal(read('"123"'), '123', 'a quoted number is text');
+  for (const value of ['Use for C#', '1.2.3', '-x', 'Use when done.', 'Use after 10:30', 'a:b']) assert.equal(read(value), value, value);
+  assert.match(skillProblems('review', skill('review', '"   "'))[0], /must not be empty/u, 'quoted whitespace is empty');
+});
+
+test('R22 (Medium): a failed swap reports the state each copy is actually in', async t => {
+  // The new copy is in place but its old copy cannot be removed: success, with a warning.
+  const first = scratch(t);
+  first.write('skills/review/SKILL.md', skill('review', 'New.'));
+  first.write('.claude/skills/review/SKILL.md', skill('review', 'Old.'));
+  const remove = (path, options) => { if (path.endsWith('.old')) throw new Error('locked'); return rmSync(path, options); };
+  const done = generateSkills(first.root, { remove });
+  assert.equal(readFileSync(join(first.root, '.claude/skills/review/SKILL.md'), 'utf8'), skill('review', 'New.'));
+  assert.deepEqual(done.swapped, ['.claude/skills/review', '.agents/skills/review'], 'the installed copy counts as updated');
+  assert.match(done.warning ?? '', /the old copy of \.claude\/skills\/review could not be removed and is at \.claude\/skills\/\.skills-new-[^/;]+\.old; delete it/u);
+
+  // The very first install fails: the message still says to run the generator again.
+  const second = scratch(t);
+  second.write('skills/review/SKILL.md', skill('review'));
+  const failing = () => { throw new Error('busy'); };
+  assert.throws(() => generateSkills(second.root, { rename: failing }), error => {
+    assert.match(error.message, /could not put \.claude\/skills\/review in place \(busy\); its old copy was kept; no other copy was changed and no stale copy was removed; run node scripts\/skills\.mjs again to finish/u);
+    return true;
+  });
+
+  // Putting the old copy back fails too: the message says the copy is missing and where the old one is.
+  const third = scratch(t);
+  third.write('skills/review/SKILL.md', skill('review', 'New.'));
+  third.write('.claude/skills/review/SKILL.md', skill('review', 'Old.'));
+  let calls = 0;
+  const rename = (from, to) => {
+    calls += 1;
+    if (calls >= 2) throw new Error('busy');
+    return renameSync(from, to);
+  };
+  assert.throws(() => generateSkills(third.root, { rename }), error => {
+    assert.match(error.message, /its old copy could not be put back and is at \.claude\/skills\/\.skills-new-[^/;]+\.old, so \.claude\/skills\/review is missing until the generator runs again; no other copy was changed and no stale copy was removed; run node scripts\/skills\.mjs again to finish/u);
+    return true;
+  });
+  assert.ok(!existsSync(join(third.root, '.claude/skills/review')));
+  await execute(process.execPath, ['scripts/skills.mjs', third.root]);
+  assert.equal(readFileSync(join(third.root, '.claude/skills/review/SKILL.md'), 'utf8'), skill('review', 'New.'), 'running it again restores the copy');
+});
+
+test('R23 (Medium): a tracked copy spelled in another case is not removed as stale after the swap', t => {
+  const { root, write, stage } = scratch(t, { git: true });
+  write('skills/review/SKILL.md', skill('review', 'New.'));
+  write('.claude/skills/Review/SKILL.md', skill('review', 'Old.'));
+  stage('.claude/skills');
+  const caseInsensitive = existsSync(join(root, '.claude/skills/REVIEW'));
+  const result = generateSkills(root);
+  assert.equal(readFileSync(join(root, '.claude/skills/review/SKILL.md'), 'utf8'), skill('review', 'New.'), 'the new copy is still there');
+  assert.ok(readdirSync(join(root, '.claude/skills')).includes('review'), 'spelled as its source');
+  if (caseInsensitive) assert.deepEqual(result.removed, [], 'Review was the live copy, not a stale one');
+  else assert.deepEqual(result.removed, ['.claude/skills/Review'], 'on a case-sensitive file system it is a separate, stale folder');
+});
+
+test('R24 (Medium): a tracked name that is not UTF-8 stops stale removal instead of matching an untracked file', t => {
+  const { root, write, stage } = scratch(t, { git: true });
+  write('skills/review/SKILL.md', skill('review'));
+  write('.claude/skills/old/SKILL.md', skill('old'));
+  stage('.claude/skills');
+  // A tracked name holding the byte 0xff, which decodes to U+FFFD; only the index holds it.
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: 'tracked' }).toString('utf8').trim();
+  const entry = Buffer.concat([Buffer.from(`100644 ${blob}\t.claude/skills/old/`), Buffer.from([0xff]), Buffer.from('.md'), Buffer.from([0])]);
+  execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: root, input: entry });
+  const untracked = `.claude/skills/old/${String.fromCodePoint(0xfffd)}.md`;
+  write(untracked, 'my own file');
+  const result = generateSkills(root);
+  assert.equal(readFileSync(join(root, untracked), 'utf8'), 'my own file', 'the untracked file stays');
+  assert.ok(existsSync(join(root, '.claude/skills/old/SKILL.md')), 'nothing in that root is removed');
+  assert.match(result.warning ?? '', /a tracked file name is not UTF-8 in \.claude\/skills, so no stale copy was removed there/u);
+  assert.deepEqual(trackedFiles(root, '.claude/skills'), { files: null, problem: 'a tracked file name is not UTF-8' });
+});
+
+test('R25 (Low): the CLI escapes any error or warning, and a failed staging write installs nothing', async t => {
+  const { root, write } = scratch(t);
+  write('skills/review/SKILL.md', skill('review'));
+  const { runCli } = await import('../../scripts/skills.mjs');
+  assert.equal(typeof runCli, 'function', 'the command line can be driven from a test');
+  const raw = `${String.fromCodePoint(0x1b)}[31m${String.fromCodePoint(0x202e)}`;
+  const printed = [];
+  const sink = { log: line => printed.push(line), error: line => printed.push(line) };
+  assert.equal(runCli(root, { ...sink, generate: () => { throw new Error(`EPERM: rename '${raw}x'`); } }), 1);
+  assert.equal(runCli(root, { ...sink, generate: () => ({ written: [], removed: [], warning: `kept ${raw}y` }) }), 0);
+  assert.equal(printed.length, 3);
+  for (const line of printed) assert.doesNotMatch(line, unsafe, line);
+  assert.match(printed[0], /EPERM: rename '\\u001b\[31m\\u202ex'/u);
+
+  // The fourth and last write (the second root's second skill) fails: no copy is installed.
+  const other = scratch(t);
+  other.write('skills/alpha/SKILL.md', skill('alpha', 'New.'));
+  other.write('skills/beta/SKILL.md', skill('beta', 'New.'));
+  for (const copyRoot of copyRoots) other.write(`${copyRoot}/alpha/SKILL.md`, skill('alpha', 'Old.'));
+  let writes = 0;
+  const writeFile = (path, bytes) => {
+    writes += 1;
+    if (writes === 4) throw new Error('disk full');
+    return writeFileSync(path, bytes);
+  };
+  assert.throws(() => generateSkills(other.root, { writeFile }), /could not build the new copies \(disk full\); nothing was changed/u);
+  for (const copyRoot of copyRoots) {
+    assert.equal(readFileSync(join(other.root, copyRoot, 'alpha/SKILL.md'), 'utf8'), skill('alpha', 'Old.'), copyRoot);
+    assert.deepEqual(readdirSync(join(other.root, copyRoot)), ['alpha'], `${copyRoot}: no beta and no staging folder`);
+  }
+});
+
+test('R26 (Low): a second run replaces no copy, and a changed source replaces only its copies', t => {
+  const { root, write, stage } = scratch(t, { git: true });
+  write('skills/alpha/SKILL.md', skill('alpha'));
+  write('skills/beta/SKILL.md', skill('beta'));
+  write('skills/beta/scripts/run.mjs', 'console.log(1);\n');
+  generateSkills(root);
+  stage('.');
+  let renames = 0;
+  const rename = (from, to) => { renames += 1; return renameSync(from, to); };
+  const mtime = statSync(join(root, '.claude/skills/alpha/SKILL.md')).mtimeMs;
+  const again = generateSkills(root, { rename });
+  assert.equal(renames, 0, 'nothing is moved');
+  assert.deepEqual(again.swapped, []);
+  assert.equal(statSync(join(root, '.claude/skills/alpha/SKILL.md')).mtimeMs, mtime);
+  write('skills/beta/scripts/run.mjs', 'console.log(2);\n');
+  mkdirSync(join(root, '.agents/skills/alpha/empty'));
+  assert.deepEqual(generateSkills(root, { rename }).swapped, ['.claude/skills/beta', '.agents/skills/alpha', '.agents/skills/beta'], 'a changed source, or a copy with an extra folder, is replaced');
+  assert.deepEqual(staging(root), []);
+});
+
+test('R27 (Low): the checker reports a file directly under skills/, and a file where a copy folder belongs', async t => {
+  const files = new Map(Object.entries({ ...both('review', 'SKILL.md', skill('review')), 'skills/README.md': 'notes', '.agents/skills/README.md': 'not a copy name' }));
+  files.delete('.claude/skills/review/SKILL.md');
+  files.set('.claude/skills/review', 'a file');
+  const found = checkSkills(files).map(({ path, rule, message }) => `${rule} ${path} ${message}`);
+  assert.ok(found.includes('skill skills/README.md each entry in skills must be a skill folder, not a file or link; move it into a skill folder or remove it'), found.join('\n'));
+  assert.ok(found.includes('skill-copy .claude/skills/review a file stands where the copy of skills/review belongs; remove it, then run node scripts/skills.mjs'), found.join('\n'));
+  assert.ok(!found.some(line => line.includes('.agents/skills/README.md')), 'another file under a copy root is not the generator\'s');
+  const { root, write, stage } = scratch(t, { git: true });
+  write('skills/review/SKILL.md', skill('review'));
+  for (const copyRoot of copyRoots) write(`${copyRoot}/review/SKILL.md`, skill('review'));
+  write('skills/README.md', 'notes');
+  stage('.');
+  const failed = await execute(process.execPath, ['scripts/check.mjs', root]).then(() => null, error => error);
+  assert.ok(failed, 'check exits nonzero');
+  assert.match(failed.stdout, /skills\/README\.md:1:1 {2}skill {2}each entry in skills must be a skill folder/u);
+});
+
+test('R28 (Low): a SKILL.md that is a folder or a link is refused before it is read', t => {
+  const { root, write } = scratch(t);
+  write('skills/review/notes.md', 'x');
+  mkdirSync(join(root, 'skills/review/SKILL.md'));
+  assert.throws(() => generateSkills(root), /skills: skills\/review\/SKILL\.md is not a plain file \(a link, folder or device is refused\); nothing was changed/u);
+  rmSync(join(root, 'skills/review/SKILL.md'), { recursive: true });
+  write('outside/SKILL.md', skill('review'));
+  try {
+    symlinkSync(join(root, 'outside/SKILL.md'), join(root, 'skills/review/SKILL.md'), 'file');
+  } catch (error) {
+    if (error.code === 'EPERM') return t.skip('this account cannot create file links');
+    throw error;
+  }
+  assert.throws(() => generateSkills(root), /skills\/review\/SKILL\.md is not a plain file/u);
+  assert.ok(!existsSync(join(root, '.claude')), 'nothing was started');
+});
+
+test('R28 (Low): a SKILL.md that is a FIFO does not block the run', { skip: process.platform === 'win32' && 'Windows has no FIFOs' }, async t => {
+  const { root } = scratch(t);
+  mkdirSync(join(root, 'skills/review'), { recursive: true });
+  execFileSync('mkfifo', [join(root, 'skills/review/SKILL.md')]);
+  const failed = await execute(process.execPath, ['scripts/skills.mjs', root], { timeout: 10_000 }).then(() => null, error => error);
+  assert.ok(failed && !failed.killed, 'the generator exits by itself');
+  assert.match(failed.stderr, /skills\/review\/SKILL\.md is not a plain file/u);
+});
+
+// The PowerShell parser, when a PowerShell is installed: [] means the text parses.
+function powershellErrors(text) {
+  const script = '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e.Count';
+  for (const shell of ['pwsh', 'powershell']) {
+    const run = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { input: text, encoding: 'utf8' });
+    if (!run.error && run.status === 0) return Number(run.stdout.trim());
+  }
+  return null;
+}
+
+test('R29 (Low): the review skill gives a stdin-closing launch for POSIX shells and one PowerShell parses', t => {
+  const step = readFileSync('skills/codex-review/SKILL.md', 'utf8').split('\n').find(line => line.startsWith('3. '));
+  const posix = step.match(/POSIX shell[^:]*: `([^`]+)`/u)?.[1];
+  const powershell = step.match(/In PowerShell[^:]*: `([^`]+)`/u)?.[1];
+  assert.equal(posix, 'codex exec --sandbox read-only --json -C . -- "$(cat prompt.txt)" < /dev/null > review.jsonl');
+  assert.equal(powershell, 'cmd /c "codex exec --sandbox read-only --json -C . - < prompt.txt > review.jsonl"');
+  const errors = powershellErrors(powershell);
+  if (errors === null) return t.skip('no PowerShell installed');
+  assert.equal(errors, 0, 'the PowerShell form parses');
+  assert.ok(powershellErrors(posix) > 0, 'the POSIX form does not, which is why both are given');
+});
