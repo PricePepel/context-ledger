@@ -2,10 +2,11 @@
 // Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { draftFiles, writeDraft } from '../../src/corrections-draft.mjs';
 import { cp, ledgerWith, run } from './corrections-fixtures.mjs';
@@ -69,7 +70,7 @@ test('E2: an agents kind drafts one AGENTS.md line and names its section', () =>
   assert.match(text, /^Section: 3. Branches and pull requests$/mu);
   assert.match(text, /^- Never commit or push on main/mu, "a proposed rule, not a TODO");
   assert.doesNotMatch(text, /TODO/u);
-  assert.match(draftFiles(kindOf("my-kind", "agents"), ["foo"]).get("AGENTS.addition.md"), /^- Unsafe text output: before handing work back, check it for foo/mu, "a kind the person added gets a rule from its label and terms");
+  assert.match(draftFiles(kindOf("my-kind", "agents"), ["foo"]).get("AGENTS.addition.md"), /^- Unsafe text output: before handing work back, check it for `foo`/mu, "a kind the person added gets a rule from its label and terms");
   assert.equal(text.split('\n').filter(line => line.startsWith('- ')).length, 1, 'one proposed line');
 });
 
@@ -197,7 +198,7 @@ test('R4: an ID that is an Object property gets the rule built from its label, i
   for (const home of ['agents', 'rule']) {
     const files = draftFiles(kindOf('constructor', home), ['foo']);
     const text = files.get(home === 'agents' ? 'AGENTS.addition.md' : 'rules.addition.md');
-    assert.match(text, /^- Unsafe text output: before handing work back, check it for foo, the words these corrections used, and fix what they point at\.$/mu, home);
+    assert.match(text, /^- Unsafe text output: before handing work back, check it for `foo`, the words these corrections used, and fix what they point at\.$/mu, home);
   }
 });
 
@@ -212,29 +213,121 @@ test('R6: the skill name is quoted, so a slug such as true stays text', () => {
   assert.throws(() => draftFiles(kindOf('a'.repeat(65), 'skill'), ['x']), /longer than 64 characters/u, 'a skill name over 64 characters is refused, as the eval says');
 });
 
-test('R7: a folder that appears at --out while the draft is written is left alone', t => {
+test('R7: a folder that appears at --out after the command checked is left alone', t => {
   const dir = scratch(t);
   const out = join(dir, 'draft');
-  const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
+  mkdirSync(out);
+  writeFileSync(join(out, 'theirs.txt'), 'theirs');
   let writes = 0;
-  const racing = (...args) => {
-    writes += 1;
-    if (writes === 1) {
-      mkdirSync(out);
-      writeFileSync(join(out, 'theirs.txt'), 'theirs');
-    }
-    return writeFileSync(...args);
-  };
-  assert.throws(() => writeDraft(out, files, racing), /The output folder appeared while the draft was written/u);
-  assert.deepEqual(readdirSync(dir), ['draft'], 'no staging folder is left');
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), (...args) => { writes += 1; return writeFileSync(...args); }), /The output folder appeared while the draft was written/u);
+  assert.equal(writes, 0, 'nothing is written');
+  assert.deepEqual(readdirSync(dir), ['draft']);
   assert.deepEqual(readdirSync(out), ['theirs.txt']);
 });
 
-test('R8: the staging folder has a short name of its own beside --out', t => {
+// Claude code-reviewer round regressions (commit 8dd0072).
+test('C1: files are written straight inside --out, so the parent never holds a staging folder', t => {
   const dir = scratch(t);
   const out = join(dir, 'x'.repeat(200));
+  const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
   const seen = [];
-  writeDraft(out, draftFiles(kindOf('unsafe-output', 'rule'), terms), (path, ...rest) => { seen.push(path); return writeFileSync(path, ...rest); });
-  assert.ok(seen.every(path => dirname(dirname(path)) === dir || dirname(path).startsWith(join(dir, '.draft-'))), 'written under .draft-*');
-  assert.deepEqual(readdirSync(dir), ['x'.repeat(200)]);
+  writeDraft(out, files, (path, ...rest) => {
+    assert.deepEqual(readdirSync(dir), [basename(out)], 'only --out is in the parent while writing');
+    seen.push(path);
+    return writeFileSync(path, ...rest);
+  });
+  assert.deepEqual(seen.sort(), [...files.keys()].map(path => join(out, path)).sort());
+});
+
+test('C1: a failed write or folder removes --out entirely and leaves the parent as it was', t => {
+  const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
+  for (const failAt of [1, 2, files.size]) {
+    const dir = scratch(t);
+    writeFileSync(join(dir, 'keep.txt'), 'keep');
+    let writes = 0;
+    const failing = (...args) => {
+      writes += 1;
+      if (writes === failAt) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+      return writeFileSync(...args);
+    };
+    assert.throws(() => writeDraft(join(dir, 'draft'), files, failing), /no space/u);
+    assert.deepEqual(readdirSync(dir), ['keep.txt'], `write ${failAt}`);
+  }
+  // A failure that is not the writer's: a folder cannot be made where a file was just written.
+  const dir = scratch(t);
+  assert.throws(() => writeDraft(join(dir, 'draft'), new Map([['a', 'x'], ['a/b', 'y']])), error => ['EEXIST', 'ENOTDIR'].includes(error.code));
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('C2: the generated stub reads bytes, matches whole words and counts columns on the original line', async t => {
+  const root = scratch(t);
+  writeAll(root, draftFiles(kindOf('unsafe-output', 'check'), ['line', 'innerhtml']));
+  const { findings } = await import(pathToFileURL(join(root, 'scripts/check-rules/unsafe-output.mjs')).href);
+  const found = findings('a.mjs', Buffer.from(`a deadline\nthe line\n${cp(0x130)} line\nInnerHTML`));
+  assert.deepEqual(found.map(({ line, column }) => [line, column]), [[2, 5], [3, 3], [4, 1]], '"deadline" is not a finding; the dotted capital I does not shift the column');
+  assert.equal(findings('a.mjs', new Uint8Array(Buffer.from('line'))).length, 1);
+  const { stdout } = await execute(process.execPath, ['--test', '--test-reporter=tap', 'tests/scripts/check-rules/unsafe-output.test.mjs'], { cwd: root, env: childEnv });
+  assert.match(stdout, /# pass 3/u);
+  assert.match(stdout, /# fail 0/u);
+});
+
+test('C3: terms are code spans and labels are escaped in every Markdown file', () => {
+  const label = '# Heading [x](http://e) <b>';
+  for (const home of ['check', 'agents', 'skill', 'rule']) {
+    const files = draftFiles(kindOf('my-kind', home, { label }), ['[x](http://e)', '<img src=x>', 'a`b']);
+    for (const [path, text] of files) {
+      if (!path.endsWith('.md')) continue;
+      const body = text.replace(/^---\n[\s\S]*?\n---\n/u, '');
+      assert.match(body, /`\[x\]\(http:\/\/e\)`, `<img src=x>`, `a'b`/u, `${home} ${path}: terms in code spans`);
+      const outside = body.replace(/`[^`\n]*`/gu, '');
+      assert.doesNotMatch(outside, /<img|<b>|(?<!\\)\[x|\]\(/u, `${home} ${path}: no link or tag outside code`);
+      assert.doesNotMatch(outside, /^(?:#+|-) +#/mu, `${home} ${path}: a label starting with # is not a heading`);
+      assert.match(body, /\\# Heading \\\[x\\\]\\\(http:\/\/e\\\) \\<b\\>/u, `${home} ${path}: the label is escaped`);
+    }
+  }
+});
+
+test('C4: a kind ID Windows reserves is refused where it would name a file', () => {
+  for (const id of ['con', 'NUL', 'com1', 'Lpt9', 'aux', 'prn']) {
+    for (const home of ['check', 'skill']) {
+      assert.throws(() => draftFiles(kindOf(id, home), ['x']), /reserves for a device.*rules\/correction-kinds\.json/u, `${id} ${home}`);
+    }
+  }
+  for (const id of ['com0', 'console', 'nul-check']) assert.ok(draftFiles(kindOf(id, 'check'), ['x']).size === 3, id);
+});
+
+test('C5: --out under a file is refused with its own message, and nothing is written', async t => {
+  const dir = scratch(t);
+  const file = join(dir, 'file.txt');
+  writeFileSync(file, 'keep');
+  const missing = join(dir, 'none.sqlite');
+  await assert.rejects(run(missing, ['--draft', 'scope', '--out', join(file, 'x')]), error => /The parent of the output folder is not a folder: .*file\.txt/u.test(error.stderr));
+  await assert.rejects(run(missing, ['--draft', 'scope', '--out', join(file, 'a', 'b')]), error => /parent folder does not exist|parent of the output folder is not a folder/u.test(error.stderr));
+  assert.deepEqual(readdirSync(dir), ['file.txt']);
+  assert.equal(readFileSync(file, 'utf8'), 'keep');
+});
+
+test('C6: the README says which command runs the generated test', () => {
+  assert.match(draftFiles(kindOf('unsafe-output', 'check'), terms).get('README.md'), /`node --test "tests\/\*\*\/\*\.test\.mjs"`/u);
+});
+
+test('C7: a link at --out whose target is missing is refused, nothing is written and the link is left alone', async t => {
+  const dir = scratch(t);
+  const target = join(dir, 'missing');
+  const out = join(dir, 'link');
+  let made = false;
+  for (const type of process.platform === 'win32' ? ['dir', 'junction'] : [undefined]) {
+    try {
+      symlinkSync(target, out, type);
+      made = true;
+      break;
+    } catch { /* try the next kind of link */ }
+  }
+  if (!made) return t.skip('neither a symbolic link nor a junction can be created here');
+  const link = readlinkSync(out);
+  await assert.rejects(run(join(dir, 'none.sqlite'), ['--draft', 'scope', '--out', out]), error => /already exists; choose a new folder/u.test(error.stderr));
+  assert.ok(lstatSync(out).isSymbolicLink(), 'the link is still there');
+  assert.equal(readlinkSync(out), link);
+  assert.ok(!existsSync(target), 'nothing was written through the link');
+  assert.deepEqual(readdirSync(dir).sort(), ['link']);
 });

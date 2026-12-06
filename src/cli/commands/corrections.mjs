@@ -2,7 +2,7 @@
 // read-only (as handoff --sign does, P3c), so it needs no running ledger and writes nothing.
 // Card F2: `--draft <kind> --out <new folder>` writes drafts for one repeated kind there.
 // Card F4: `--effect [--routes <file>]` reports whether each routed kind stopped coming back.
-import { existsSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -40,6 +40,17 @@ export function* storedSessions(store, project) {
   }
 }
 
+// What a stat finds at path, or undefined when nothing is there, including when a folder on
+// the way is a file (ENOTDIR), so the command can say which in its own words.
+function entryAt(stat, path) {
+  try {
+    return stat(path, { throwIfNoEntry: false });
+  } catch (error) {
+    if (error.code === 'ENOTDIR') return undefined;
+    throw error;
+  }
+}
+
 export async function correctionsCommand(args) {
   let values;
   try {
@@ -66,8 +77,11 @@ export async function correctionsCommand(args) {
     // Everything that can be refused is refused before the ledger is read.
     if (!catalogueKind) throw new Error(`No kind ${terminalLine(values.draft)} in the correction catalogue.`);
     out = resolve(values.out);
-    if (existsSync(out)) throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
-    if (!existsSync(dirname(out))) throw new Error(`The parent folder does not exist: ${terminalLine(dirname(out))}`);
+    // lstat, not exists: a link whose target is missing is still something at out (code-reviewer round).
+    if (entryAt(lstatSync, out)) throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
+    const parent = entryAt(statSync, dirname(out));
+    if (!parent) throw new Error(`The parent folder does not exist: ${terminalLine(dirname(out))}`);
+    if (!parent.isDirectory()) throw new Error(`The parent of the output folder is not a folder: ${terminalLine(dirname(out))}`);
   }
   const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
   let result;
