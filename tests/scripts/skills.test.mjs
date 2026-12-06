@@ -23,7 +23,8 @@ function scratch(t, { git = false } = {}) {
 }
 
 test('E1: front matter gives the name, the description and the body', () => {
-  assert.deepEqual(parseSkill(skill('review', 'Use when: a card is done.')), { name: 'review', description: 'Use when: a card is done.', body: '\n# Steps\n' });
+  // A colon and a space need quotes in YAML (Codex round 3: this fixture was unquoted).
+  assert.deepEqual(parseSkill(skill('review', '"Use when: a card is done."')), { name: 'review', description: 'Use when: a card is done.', body: '\n# Steps\n' });
   assert.match(parseSkill('# no front matter').error, /must start with/);
   assert.match(parseSkill('---\nname: x\n').error, /no closing/);
 });

@@ -2,11 +2,11 @@
 // scripts; Claude Code reads `.claude/skills/<name>/` and Codex reads `.agents/skills/<name>/`.
 // `node scripts/skills.mjs` writes both copies; scripts/check.mjs runs skillFindings on the
 // tracked files, so a copy that drifts from its source, or a bad name or description, fails.
-import { lstatSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
-import { filesUnder, refuseLinkAt, refuseLinks, removeTracked, sourceFolders, stageAll, swapAll, trackedFiles } from './skills-files.mjs';
+import { filesUnder, refuseLinkAt, refuseLinks, removeTracked, sameEntry, sourceFolders, stageAll, swapAll, trackedFiles } from './skills-files.mjs';
 
 export const sourceRoot = 'skills';
 export const copyRoots = ['.claude/skills', '.agents/skills'];
@@ -35,20 +35,42 @@ function sameBytes(value, path) {
 }
 const textOf = value => (typeof value === 'string' ? value : Buffer.from(value).toString('utf8'));
 
-// A plain one-line value, or one in matching quotes. Block scalars (| or >) are refused, since
-// only the marker would be read (Codex round 1).
-// Anything else YAML would read as something other than text is refused too: null, ~, a list,
-// a map, an anchor, an alias or a tag (Codex round 2).
+// What a YAML 1.1 or 1.2 reader types as something other than text when it is written plain:
+// null, a boolean, a number (sexagesimal 1:20 included), a date or time, or a merge key.
+const nonText = [
+  /^(?:null|~|<<|=)$/iu,
+  /^(?:true|false|yes|no|on|off|y|n)$/iu,
+  /^[-+]?(?:\.inf|\.nan)$/iu,
+  /^[-+]?(?:0b[01_]+|0o?[0-7_]+|0x[0-9a-f_]+|[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?)$/iu,
+  /^[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)(?:e[-+]?[0-9]+)?$/iu,
+  /^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:t|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:z|[-+][0-9]{1,2}(?::?[0-9]{2})?))?)?$/iu,
+];
+
+// One line of front matter text, read only when a YAML reader would read the same string; any
+// other value is refused with a message saying how to write it. This is an allow-list of the
+// forms YAML reads as a plain string (Codex rounds 1 and 2, the code-reviewer round and Codex
+// round 3 each found another form a deny-list missed).
 function scalar(raw) {
   if (/^[|>][0-9+-]*$/u.test(raw)) return { error: 'use a one-line value, not a | or > block' };
-  if (/^(?:null|~|true|false)$/iu.test(raw) || /^[[{&*!]/u.test(raw)) return { error: 'use plain text, or text in quotes' };
-  // A value that opens a quote must close it at the end; YAML refuses "abc (code-reviewer round).
-  if (/^["']/u.test(raw)) {
-    const quoted = raw.match(/^(["'])(.*)\1$/u);
-    return quoted ? { value: quoted[2] } : { error: 'close the quote at the end of the value, or leave it unquoted' };
+  // Single quotes: '' is a quote, and any other ' ends the value (Codex round 3).
+  if (raw.startsWith("'")) {
+    const quoted = raw.match(/^'((?:[^']|'')*)'$/u);
+    return quoted ? { value: quoted[1].replace(/''/gu, "'") } : { error: "close the quote at the end of the value (write '' for a quote inside it), or leave it unquoted" };
   }
+  // Double quotes: no backslash escapes, since "\t" would be read as a tab (Codex round 3).
+  if (raw.startsWith('"')) {
+    const quoted = raw.match(/^"([^"\\]*)"$/u);
+    if (quoted) return { value: quoted[1] };
+    return { error: /^"[^"]*"$/u.test(raw) ? 'no backslash escapes in quotes: write the text itself' : 'close the quote at the end of the value, or leave it unquoted' };
+  }
+  // A plain value may not start with a YAML indicator: a list, a map, an anchor, an alias, a tag,
+  // a directive or a reserved character (Codex round 2), or "- ", "? " or ": ".
+  if (/^(?:[[\]{},&*!%@`]|[-?:](?:\s|$))/u.test(raw)) return { error: 'use text in quotes: a value starting with this character is not plain text in YAML' };
   // YAML drops " # ..." from a plain value, so it would not be the text we read.
   if (/(?:^|\s)#/u.test(raw)) return { error: 'no trailing comments: remove the # part, or put the whole value in quotes' };
+  // "a: b" in a plain value is a YAML error (Codex round 3).
+  if (/:(?:\s|$)/u.test(raw)) return { error: 'use text in quotes: a colon followed by a space is not plain text in YAML' };
+  if (nonText.some(rule => rule.test(raw))) return { error: 'use text in quotes: YAML reads this value as a number, a date, a boolean or null' };
   return { value: raw };
 }
 
@@ -87,12 +109,13 @@ export function skillProblems(folder, text) {
   return problems;
 }
 
-// "skills/review/SKILL.md" -> { root: 'skills', name: 'review', rest: 'SKILL.md' }.
+// "skills/review/SKILL.md" -> { root: 'skills', name: 'review', rest: 'SKILL.md' }; an entry
+// directly under a root, such as "skills/README.md", has rest ''.
 function placeOf(path) {
   for (const root of [sourceRoot, ...copyRoots]) {
     if (path.startsWith(`${root}/`)) {
       const [name, ...rest] = path.slice(root.length + 1).split('/');
-      if (name && rest.length > 0) return { root, name, rest: rest.join('/') };
+      if (name) return { root, name, rest: rest.join('/') };
     }
   }
   return null;
@@ -106,14 +129,26 @@ export function checkSkills(files) {
   const findings = [];
   const add = (path, rule, message) => findings.push({ path, line: 1, column: 1, rule, message });
   const trees = new Map([[sourceRoot, new Map()], ...copyRoots.map(root => [root, new Map()])]);
+  const direct = [];
   for (const [path, value] of files) {
     const place = placeOf(path);
     if (!place) continue;
+    if (place.rest === '') {
+      direct.push(place);
+      continue;
+    }
     const tree = trees.get(place.root);
     if (!tree.has(place.name)) tree.set(place.name, new Map());
     tree.get(place.name).set(place.rest, value);
   }
   const sources = trees.get(sourceRoot);
+  // The generator refuses a file or link directly under skills/, and a file where a copy folder
+  // belongs blocks it, so the checker reports both (Codex round 3; the generator rule is R15).
+  for (const { root, name } of direct) {
+    const path = `${root}/${name}`;
+    if (root === sourceRoot) add(path, 'skill', `each entry in ${sourceRoot} must be a skill folder, not a file or link; move it into a skill folder or remove it`);
+    else if (sources.has(name)) add(path, 'skill-copy', `a file stands where the copy of ${shown(`${sourceRoot}/${name}`)} belongs; remove it, then ${regenerate}`);
+  }
   for (const [name, source] of sources) {
     if (!source.has('SKILL.md')) {
       add(`${sourceRoot}/${name}`, 'skill', 'a skill folder needs a SKILL.md');
@@ -149,12 +184,16 @@ export function skillFindings(loaded) {
 
 // The tracked copy folders under one copy root with no source, as a Map of name -> the tracked
 // files in it. Only folders that exist are listed; a tracked file directly under the copy root
-// is not a copy folder.
+// is not a copy folder. A folder that is a live copy on disk under another spelling (Review for
+// review on a case-insensitive file system) is not stale: removing its files would remove the
+// copy just written (Codex round 3).
 function staleCopies(root, copyRoot, files, names) {
   const stale = new Map();
+  const at = join(root, copyRoot);
   for (const path of files ?? []) {
     const [name, ...rest] = path.split('/');
-    if (names.includes(name) || rest.length === 0 || !lstatSync(join(root, copyRoot, name), { throwIfNoEntry: false })) continue;
+    if (names.includes(name) || rest.length === 0 || !lstatSync(join(at, name), { throwIfNoEntry: false })) continue;
+    if (names.some(live => sameEntry(join(at, name), join(at, live)))) continue;
     if (!stale.has(name)) stale.set(name, []);
     stale.get(name).push(rest.join('/'));
   }
@@ -166,23 +205,32 @@ function staleCopies(root, copyRoot, files, names) {
  * Every source and every destination is checked first, and every copy is built in a staging
  * folder of its own before any copy is touched, so a bad source, a link or a failed build
  * changes nothing (Codex rounds 1 and 2, code-reviewer round). The staged copies are then
- * swapped in one by one; if a swap fails, that copy keeps its old version and the error names
- * the copies already updated. Stale copies are removed last. Only `<copy root>/<name>/` folders
- * and the staging folders are touched; nothing else under .claude/ or .agents/ is changed.
+ * swapped in one by one, skipping any copy already up to date; if a swap fails, the error says
+ * what state that copy and the others are in. Stale copies are removed last. Only
+ * `<copy root>/<name>/` folders and the staging folders are touched; nothing else under
+ * .claude/ or .agents/ is changed. io replaces rename, remove or writeFile in tests.
  */
-export function generateSkills(root, { rename = renameSync } = {}) {
+export function generateSkills(root, { rename = renameSync, remove = rmSync, writeFile = writeFileSync } = {}) {
+  const io = { rename, remove, writeFile };
   refuseLinks(root, join(root, sourceRoot));
   const names = sourceFolders(root, sourceRoot);
   const plan = names.map(name => {
     const from = join(root, sourceRoot, name);
+    const skillFile = `${sourceRoot}/${name}/SKILL.md`;
+    // Checked before it is read: a link is not followed, and a FIFO, which would block the run,
+    // is never opened (Codex round 3).
+    const stat = lstatSync(join(from, 'SKILL.md'), { throwIfNoEntry: false });
+    if (!stat) throw new Error(`skills: ${shown(`${sourceRoot}/${name}`)} has no readable SKILL.md; nothing was changed`);
+    if (!stat.isFile()) throw new Error(`skills: ${shown(skillFile)} is not a plain file (a link, folder or device is refused); nothing was changed`);
+    const paths = filesUnder(from);
     let text;
     try { text = readFileSync(join(from, 'SKILL.md')); } catch { throw new Error(`skills: ${shown(`${sourceRoot}/${name}`)} has no readable SKILL.md; nothing was changed`); }
     const problems = skillProblems(name, text);
-    if (problems.length) throw new Error(`skills: ${shown(`${sourceRoot}/${name}/SKILL.md`)}: ${problems.join('; ')}; nothing was changed`);
-    return { name, files: filesUnder(from).map(file => ({ rest: relative(from, file), bytes: readFileSync(file), mode: statSync(file).mode })) };
+    if (problems.length) throw new Error(`skills: ${shown(skillFile)}: ${problems.join('; ')}; nothing was changed`);
+    return { name, files: paths.map(file => ({ rest: relative(from, file), bytes: readFileSync(file), mode: statSync(file).mode })) };
   });
   const tracked = new Map(copyRoots.map(copyRoot => [copyRoot, trackedFiles(root, copyRoot)]));
-  const stale = new Map(copyRoots.map(copyRoot => [copyRoot, staleCopies(root, copyRoot, tracked.get(copyRoot), names)]));
+  const stale = new Map(copyRoots.map(copyRoot => [copyRoot, staleCopies(root, copyRoot, tracked.get(copyRoot).files, names)]));
   for (const copyRoot of copyRoots) {
     refuseLinks(root, join(root, copyRoot));
     for (const name of [...names, ...stale.get(copyRoot).keys()]) refuseLinkAt(root, join(root, copyRoot, name));
@@ -190,7 +238,7 @@ export function generateSkills(root, { rename = renameSync } = {}) {
       for (const rest of rests) refuseLinks(root, dirname(join(root, copyRoot, name, rest)));
     }
   }
-  swapAll(stageAll(root, copyRoots, plan), rename, regenerate);
+  const { swapped, leftovers } = swapAll(stageAll(root, copyRoots, plan, io), io, regenerate);
   const removed = [];
   const kept = [];
   for (const copyRoot of copyRoots) {
@@ -198,24 +246,33 @@ export function generateSkills(root, { rename = renameSync } = {}) {
       (removeTracked(join(root, copyRoot, name), rests) ? removed : kept).push(`${copyRoot}/${name}`);
     }
   }
-  const unlisted = copyRoots.filter(copyRoot => tracked.get(copyRoot) === null);
+  const unlisted = new Map();
+  for (const copyRoot of copyRoots) {
+    const { problem } = tracked.get(copyRoot);
+    if (problem) unlisted.set(problem, [...(unlisted.get(problem) ?? []), copyRoot]);
+  }
   const warnings = [
-    ...(unlisted.length ? [`git could not list the tracked copies in ${unlisted.join(' and ')}, so no stale copy was removed there`] : []),
+    ...[...unlisted].map(([problem, where]) => `${problem} in ${where.join(' and ')}, so no stale copy was removed there`),
     ...kept.map(folder => `${folder} was kept with its tracked files removed, because it holds files git does not track`),
+    ...leftovers,
   ];
-  return { written: names, removed, kept, warning: warnings.length ? warnings.join('; ') : null };
+  return { written: names, swapped, removed, kept, warning: warnings.length ? warnings.join('; ') : null };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = resolve(process.argv[2] ?? join(fileURLToPath(new URL('.', import.meta.url)), '..'));
+/** The command line, for a root folder (default: this repository). Returns the exit code. */
+export function runCli(rootArgument, { log = console.log, error = console.error, generate = generateSkills } = {}) {
+  const root = resolve(rootArgument ?? join(fileURLToPath(new URL('.', import.meta.url)), '..'));
   try {
     if (!lstatSync(join(root, sourceRoot), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`skills: no ${sourceRoot} folder in ${shown(root)}`);
-    const { written, removed, warning } = generateSkills(root);
-    console.log(`skills: ${written.length} written to ${copyRoots.join(' and ')}${removed.length ? `, ${removed.length} stale removed` : ''}`);
-    if (warning) console.error(shown(`skills: ${warning}`));
-  } catch (error) {
+    const { written, removed, warning } = generate(root);
+    log(`skills: ${written.length} written to ${copyRoots.join(' and ')}${removed.length ? `, ${removed.length} stale removed` : ''}`);
+    if (warning) error(shown(`skills: ${warning}`));
+    return 0;
+  } catch (failure) {
     // A file system error can quote a stored path, so the whole message is escaped (Codex round 2).
-    console.error(shown(error.message));
-    process.exitCode = 1;
+    error(shown(failure.message));
+    return 1;
   }
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = runCli(process.argv[2]);
