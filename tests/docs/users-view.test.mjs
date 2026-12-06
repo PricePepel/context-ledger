@@ -207,7 +207,7 @@ function docsIndexIn(t, evals, { validCards = true } = {}) {
   for (const [path, text] of Object.entries(generated)) writeFileSync(join(root, path), text);
   const rebuild = docsIndex();
   const unchanged = Object.entries(generated).every(([path, text]) => readFileSync(join(root, path), 'utf8') === text);
-  return { status: check.status, stdout: check.stdout, rebuild: { status: rebuild.status, stdout: rebuild.stdout, unchanged } };
+  return { status: check.status, stdout: check.stdout, rebuild: { status: rebuild.status, stdout: rebuild.stdout, stderr: rebuild.stderr, unchanged } };
 }
 
 test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to rebuild, and prints stored names escaped', t => {
@@ -217,7 +217,9 @@ test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to re
   assert.equal(only.status, 1);
   assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index: docs/')), [message], 'the F5 problem is the only problem');
   assert.equal(only.rebuild.status, 1, 'a plain rebuild exits 1');
-  assert.ok(only.rebuild.stdout.split(/\r?\n/u).includes(message), 'and names the F5 problem');
+  // Its whole output is the F5 problem: no other problem, stale notice or error (Codex round 5).
+  assert.deepEqual(only.rebuild.stdout.split(/\r?\n/u).filter(Boolean), [message], 'and prints the F5 problem alone');
+  assert.equal(only.rebuild.stderr, '', 'and nothing on stderr');
   assert.ok(only.rebuild.unchanged, 'and leaves the generated parts as they were');
   const passing = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}\nUser's view: none. A test-only change.\n` });
   assert.equal(passing.status, 0, `the same tree with an opt-out passes: ${passing.stdout}`);
@@ -325,6 +327,29 @@ test('R24: the scan keeps line numbers, drops fence lines and blanks comment tex
     { number: 0, text: 'a           ' },
     { number: 4, text: 'd   x' },
   ]);
-  assert.deepEqual(visibleLines(`- ${fence}md\n### User's view\n${fence}\ne`), [{ number: 3, text: 'e' }], 'a fence may open on a list item line');
+  assert.deepEqual(visibleLines(`- ${fence}md\n  hidden\n  ${fence}\ne`), [{ number: 3, text: 'e' }], 'a fence may open on a list item line');
   assert.deepEqual(visibleLines(`${fence}\nnever closed`), [], 'an unclosed fence hides the rest');
+});
+
+// Codex round 5 regressions (commit 3327cfe).
+test('R25: a line four or more columns in neither opens nor closes a fence, except relative to a list item', () => {
+  assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n    ${fence}\nThe browser displays results\n`), /needs a "User's view" heading/u, 'indented code opens no fence');
+  assert.match(usersViewProblem('X1.md', evalText(`${fence}\n    ${fence}\n### User's view\n- Empty\n- Loaded\n${fence}`)), /needs/u, 'nor closes one');
+  assert.deepEqual(visibleLines(`    ${fence}\nshown`), [{ number: 0, text: `    ${fence}` }, { number: 1, text: 'shown' }]);
+  assert.deepEqual(visibleLines(`- a\n     ${fence}\n  hidden\n     ${fence}\nb`), [{ number: 0, text: '- a' }, { number: 4, text: 'b' }], 'three columns past the item content opens and closes');
+  assert.deepEqual(visibleLines(`- a\n      ${fence}\n  shown`), [{ number: 0, text: '- a' }, { number: 1, text: `      ${fence}` }, { number: 2, text: '  shown' }], 'four columns past it is indented code');
+});
+
+test('R26: a fence opened in a list item ends when the item ends', () => {
+  assert.equal(usersViewProblem('X1.md', evalText(`- ${fence}md\n  example\n${states}`)), null, 'opened on the item line');
+  assert.equal(usersViewProblem('X1.md', evalText(`- Notes\n  ${fence}\n  example\n\n${states}`)), null, 'opened on a continuation line');
+  assert.match(usersViewProblem('X1.md', evalText(`- Notes\n  ${fence}\n  ### User's view\n\n  - Empty\n  - Loaded\n  ${fence}`)), /needs/u, 'indented lines stay in the fence');
+});
+
+test('R27: a boundary line is one rule character repeated, or an all-= or all-- underline', () => {
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n- Empty\n-=*\n- Loaded")), null, 'mixed characters run on in the item');
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n- Empty\n=-=\n- Loaded")), null);
+  for (const rule of ['* * *', '___', '- - -', '===', '--']) {
+    assert.match(usersViewProblem('X1.md', evalText(`### User's view\n- Empty\n${rule}\n- Loaded`)), /needs/u, rule);
+  }
 });

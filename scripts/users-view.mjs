@@ -13,8 +13,9 @@ const apostrophe = `['${String.fromCodePoint(0x2019)}]`;
 // At column 0: two to four #, one space, "User's view", then anything.
 const heading = new RegExp(`^#{2,4} User${apostrophe}s view(?![\\p{L}\\p{N}_-])`, 'iu');
 const anyHeading = /^#{1,6}(?: |$)/u;
-// A column-0 line of three or more -, =, * or _ (spaces between allowed): a rule or a setext underline.
-const ruleLine = /^(?:[-=*_] *){3,}$/u;
+// A column-0 thematic break (three or more of one of -, * or _, spaces between allowed) or a
+// setext underline (all = or all -) (Codex round 5: mixed characters such as -=* are neither).
+const ruleLine = /^(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,}|=+ *|-+ *)$/u;
 // A list item: -, * or +, or digits and a dot, then a space. The first item must be -, *, + or 1.
 const listItem = /^(?:[-*+]|\d{1,9}\.) +(.*)$/u;
 const firstItem = /^(?:[-*+]|1\.) /u;
@@ -23,8 +24,16 @@ const none = new RegExp(`^User${apostrophe}s view: *none(?![\\p{L}\\p{N}_-])(.*)
 const hasLabel = /[\p{L}\p{N}]|(?!\p{ASCII})\p{S}/u;
 // An opt-out's reason: a letter or a digit.
 const hasWord = /[\p{L}\p{N}]/u;
-const fenceOpen = /^ *(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}|~{3,})(.*)$/u;
-const fenceClose = /^ *(`{3,}|~{3,}) *$/u;
+// A list marker up to three columns in; its length is the item's content column.
+const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/u;
+const fenceRun = /^(`{3,}|~{3,})(.*)$/u;
+const fenceClose = /^(`{3,}|~{3,}) *$/u;
+
+/** The fence run that `rest` (a line from its first non-space character) opens, or null; a backtick opener has no backtick after it. */
+function opener(rest) {
+  const match = fenceRun.exec(rest);
+  return match && !(match[1][0] === '`' && match[2].includes('`')) ? match[1] : null;
+}
 const byteOrderMark = String.fromCodePoint(0xfeff);
 
 /** The line with each tab expanded to the next multiple of four columns. */
@@ -61,19 +70,47 @@ export function visibleLines(text) {
   let lastClose = -1;
   lines.forEach((line, number) => { if (line.includes('-->')) lastClose = number; });
   const visible = [];
+  // The open fence as { run, item }: item is the content column of the list item it opened
+  // in, or null at the top level. item below is the content column of the list item the
+  // scan is in, or null.
   let fence = null;
+  let item = null;
   let comment = false;
   for (const [number, line] of lines.entries()) {
-    if (fence) {
-      const close = fenceClose.exec(line);
-      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
-      continue;
-    }
-    // A fence opens only on a line that starts outside a comment; a backtick opener has no backtick after it.
-    const open = comment ? null : fenceOpen.exec(line);
-    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
-      fence = open[1];
-      continue;
+    const indent = line.length - line.trimStart().length;
+    const nonBlank = indent < line.length;
+    // Fences and list items are read only on a line that starts outside a comment (a fence
+    // and a comment are never open together).
+    if (!comment) {
+      // A fence opened in a list item ends with the item, at a non-blank line indented less
+      // than the item's content; that line is then read as usual (Codex round 5).
+      if (fence && fence.item !== null && nonBlank && indent < fence.item) {
+        fence = null;
+        item = null;
+      }
+      if (fence) {
+        // The closer sits zero to three columns past the item's content, or past column 0 at
+        // the top level; four or more columns in, it is indented code (Codex round 5).
+        const base = fence.item ?? 0;
+        const close = indent >= base && indent - base <= 3 ? fenceClose.exec(line.slice(indent)) : null;
+        if (close && close[1][0] === fence.run[0] && close[1].length >= fence.run.length) fence = null;
+        continue;
+      }
+      const inner = item !== null && indent >= item ? listMarker.exec(line.slice(item)) : null;
+      const outer = inner ? null : listMarker.exec(line);
+      if (inner) item += inner[0].length;
+      else if (outer) item = outer[0].length;
+      else if (nonBlank && item !== null && indent < item) item = null;
+      // An opener on a list item's line, or zero to three columns past the item's content,
+      // or zero to three columns in at the top level.
+      let run = null;
+      if (inner || outer) run = opener(line.slice(item));
+      else if (item !== null) run = indent - item <= 3 ? opener(line.slice(indent)) : null;
+      else if (indent <= 3) run = opener(line.slice(indent));
+      if (run) {
+        fence = { run, item };
+        continue;
+      }
     }
     let out = '';
     let at = 0;
