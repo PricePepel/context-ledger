@@ -8,6 +8,10 @@ import { homes } from './corrections.mjs';
 import { terminalLine } from './text.mjs';
 
 export const routesUrl = new URL('../rules/correction-routes.json', import.meta.url);
+// How messages name the routes file: the shipped one by its repository path, a custom one
+// (--routes) only as "the routes file", so a path from the command line is never echoed.
+export const shippedRoutes = 'rules/correction-routes.json';
+export const customRoutes = 'the routes file';
 const enoughAfter = 5;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
@@ -18,16 +22,20 @@ function isDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-/** Checks the routes file's text against the catalogue's kind IDs; returns the routes or throws naming the first problem. */
-export function checkRoutes(text, kinds) {
+/**
+ * Checks the routes file's text against the catalogue's kind IDs; returns the routes or throws
+ * naming the first problem. name is how messages call the file (shippedRoutes or customRoutes).
+ * One route per kind: a kind's route is replaced, not added to, when a later fix lands.
+ */
+export function checkRoutes(text, kinds, name = shippedRoutes) {
   let value;
   try {
     value = JSON.parse(text);
   } catch {
-    throw new Error('Correction routes: rules/correction-routes.json is not valid JSON.');
+    throw new Error(`Correction routes: ${name} is not valid JSON.`);
   }
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.routes)) {
-    throw new Error('Correction routes: the file must be a JSON object with a routes list.');
+    throw new Error(`Correction routes: ${name} must be a JSON object with a routes list.`);
   }
   const seen = new Set();
   return value.routes.map((entry, index) => {
@@ -46,23 +54,24 @@ export function checkRoutes(text, kinds) {
   });
 }
 
-export async function loadRoutes(kinds, url = routesUrl) {
+export async function loadRoutes(kinds, url = routesUrl, name = url === routesUrl ? shippedRoutes : customRoutes) {
   let text;
   try {
     text = await readFile(url, 'utf8');
   } catch {
     throw new Error('Cannot read the correction routes file.');
   }
-  return checkRoutes(text, kinds);
+  return checkRoutes(text, kinds, name);
 }
 
 /**
  * Per route: of the sessions before the fix (the marker and older imports) and after it
  * (newer imports), how many had at least one correction of the kind. order is every session
- * ID in the ledger, newest import first, as store.list gives them, so a marker outside the
- * scan (another project, a parcel) is still found; counted is the IDs that were scanned, and
- * only those are counted. result is findCorrections's result. Every effect has the same keys;
- * before, after and tooEarly are null when the marker is missing.
+ * ID in the ledger, newest import first, from the same store.list read the scan walked
+ * (scanLedger), so a marker outside the scan (another project, a parcel) is still found;
+ * counted is the IDs that were scanned, and only those are counted. result is
+ * findCorrections's result. Every effect has the same keys; before, after and tooEarly are
+ * null when the marker is missing.
  */
 export function effectOf(order, result, routes, counted = new Set(order)) {
   const position = new Map(order.map((id, index) => [id, index]));
@@ -83,10 +92,15 @@ export function effectOf(order, result, routes, counted = new Set(order)) {
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const rate = ({ sessions, with: hits }) => `${hits} of ${plural(sessions, 'session')} (${sessions ? `${Math.round((hits / sessions) * 100)}%` : 'none'})`;
 
-/** The terminal report, every line escaped; newest is the newest session ID, or undefined for an empty ledger. */
-export function effectReport(effects, newest) {
-  if (newest === undefined) return 'corrections: no imported sessions';
-  if (effects.length === 0) return terminalLine(`corrections: no routes in rules/correction-routes.json yet. Newest session: ${newest}`);
+/**
+ * The terminal report, every line escaped; newest is the newest session ID, or undefined for an
+ * empty ledger. An empty ledger with routes still lists them, each with its missing marker.
+ * name is how the routes file is called (shippedRoutes or customRoutes).
+ */
+export function effectReport(effects, newest, name = shippedRoutes) {
+  if (effects.length === 0) {
+    return terminalLine(newest === undefined ? 'corrections: no imported sessions' : `corrections: no routes in ${name} yet. Newest session: ${newest}`);
+  }
   const lines = effects.map(effect => {
     const head = `${effect.kind} (${effect.home}, landed ${effect.landed})`;
     if (effect.missing) return `${head}: its marker session ${effect.marker} is not in the ledger; set after to a session ID that is.`;
@@ -95,7 +109,10 @@ export function effectReport(effects, newest) {
   });
   lines.push('', 'Before and after follow import order, not when a session ran: a transcript imported late counts as after.');
   lines.push('A session deleted and imported again counts as newly imported; if the marker session was deleted, set after to a session that is in the ledger.');
+  // The store completes a parcel's session in its row (R1), and keeps no import time, so this
+  // cannot be told apart afterwards (Codex round 1 after merge).
+  lines.push('A session first received in a parcel keeps the parcel\'s place: importing its full transcript later does not move it to after.');
   if (effects.some(effect => effect.home === 'skill')) lines.push('Whether sessions read the skill cannot be measured: the ledger keeps message text, not tool calls.');
-  lines.push(`Newest session: ${newest}`);
+  lines.push(newest === undefined ? 'Newest session: none; the ledger has no imported sessions.' : `Newest session: ${newest}`);
   return lines.map(text => terminalLine(text)).join('\n');
 }
