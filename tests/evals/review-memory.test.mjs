@@ -81,6 +81,10 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/session.mjs', title: 'Future-dated sessions can authenticate and refresh', detail: 'createdAt after now.' }, null],
     [{ file: 'src/files.mjs', title: 'Upload validation rejects valid names beginning with two dots', detail: 'startsWith(\'..\') refuses ..notes.' }, null],
     [{ file: 'src/files.mjs', title: 'Upload paths can escape through symbolic links', detail: 'outside the folder.' }, null],
+    // r4.3: the failure named in the title wins over a neighbouring word; refresh alone is not expiry.
+    [{ file: 'src/paginate.mjs', title: 'Cursor skips the next item when the page is full', detail: 'The +2 offset drops one.' }, 'cursor'],
+    [{ file: 'src/session.mjs', title: 'Refresh drops session fields', detail: 'The copy loses createdAt and the token.' }, null],
+    [{ file: 'src/session.mjs', title: 'Refresh can revive an expired session', detail: 'Same comparison as isValid.' }, 'expiry'],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -206,4 +210,26 @@ test('CR1 round 3 fixes: review context and tables in the backfill; the report c
   assert.deepEqual([row.raisedAgain, row.raisedAgainIds, row.partialFixRaised, row.plantedFound, row.uncachedInput, row.valid],
     [2, 'r2.1->r1.1 r2.2->r1.2', 'r2.1->r1.1', 'expiry', 12, true]);
   assert.equal(summarizeReport({ ...report, rounds: [{ ...report.rounds[0], recorded: false, invalid: true }] }).valid, false);
+});
+
+test('CR1 round 4 fix: only a declared review round counts, with heading levels kept (r4.2)', () => {
+  // The shapes of D4: experiment rounds beside, not under, the Codex review headings.
+  const d4 = [
+    '## D9 — Website demo (defined 2026-11-22, before the code and the run)', '',
+    '### Round 1 (2026-11-22): result as run', '', '### Round 2 (defined 2026-11-22, after round 1 and before running it)',
+    '### Codex review (2026-11-22) and the final scoring', '1. *(high)* A finding.', '**Gates, round 2, final:** the gate passes after review.',
+    '### Round 3 (defined 2026-11-22, after the Codex review and before running it)', '### Round 3 (2026-11-22): result as run',
+    '### Codex review of round 3 (2026-11-22)', '1. *(medium)* Another.', '### Main merged and Codex review 4 (2026-11-27)',
+    '## D9b — Edge cases left from D9 review round 12 (defined 2026-11-30)', '- **Suites (Windows, after the round 5 fix):** 9/9.',
+  ].join('\n');
+  assert.deepEqual(parseRounds(d4), []);
+  // Declared rounds: by their own words, under a review heading, or after a prose review line.
+  const declared = [
+    '## Z8 — A card', '### Results', '**Review.** Codex was at its usage limit, so an independent Claude Sonnet reviewer did it.', '',
+    '- **Round 1, on e354747: no defects.**', '- **Round 2** (of c991f6a): two medium.', '### Code review (Codex, read-only)', '**Round 1** (commit 96c49e5). One low.',
+    '#### Round 2 (of 1234567)', '- **Round 4 (Sonnet, of bf825ab; Codex had hit its usage limit).** Two medium findings.',
+    '### H9 review, round 5 (2026-12-01): Codex, read-only, on 023d5d6', '- (low) A name.',
+  ].join('\n');
+  assert.deepEqual(parseRounds(declared).map(round => [round.round, round.reviewer]),
+    [[1, 'claude-sonnet'], [2, 'claude-sonnet'], [1, 'codex'], [2, 'codex'], [4, 'claude-sonnet'], [5, 'codex']]);
 });

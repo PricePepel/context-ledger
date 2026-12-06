@@ -26,7 +26,8 @@ export function overlap(a, b) {
 const similarLimit = 3;
 const similarScore = 0.34;
 
-export function mountCodeReviews(database, { now = () => new Date().toISOString() } = {}) {
+// afterBriefRounds is a test seam: it runs between the brief's first and later reads.
+export function mountCodeReviews(database, { now = () => new Date().toISOString(), afterBriefRounds = () => {} } = {}) {
   const selectRounds = database.prepare(`SELECT id, round, reviewer, head_commit AS headCommit, base_commit AS baseCommit,
     summary, recorded_at AS recordedAt FROM code_review_rounds WHERE project = ? AND card = ? ORDER BY round`);
   const selectFindings = database.prepare(`SELECT r.round, f.round_id AS roundId, f.number, f.severity, f.title, f.detail,
@@ -69,6 +70,29 @@ export function mountCodeReviews(database, { now = () => new Date().toISOString(
     }
   };
 
+  /**
+   * Runs reads in one read transaction, so a brief's rounds, findings, events and version come from
+   * one snapshot even while another process writes (Codex CR1 round 4, r4.1). Inside a transaction
+   * the caller already holds one, so the reads run as they are.
+   */
+  const inReadTransaction = work => {
+    let began = false;
+    try {
+      database.exec('BEGIN');
+      began = true;
+    } catch (error) {
+      if (!/within a transaction/iu.test(error.message)) throw error;
+    }
+    try {
+      const result = work();
+      if (began) database.exec('COMMIT');
+      return result;
+    } catch (error) {
+      if (began) database.exec('ROLLBACK');
+      throw error;
+    }
+  };
+
   const findRow = (project, card, id) => {
     const [, round, number] = findingIdPattern.exec(id);
     return selectFinding.get(project, card, Number(round), Number(number));
@@ -77,17 +101,21 @@ export function mountCodeReviews(database, { now = () => new Date().toISOString(
   function brief(project, card) {
     checkProject(project);
     checkCard(card);
-    const rounds = selectRounds.all(project, card);
-    const state = projectState.get(project, project);
+    const { rounds, state, events, others, rows } = inReadTransaction(() => {
+      const rounds = selectRounds.all(project, card);
+      afterBriefRounds();
+      return { rounds, state: projectState.get(project, project), events: selectEvents.all(project, card),
+        others: selectOthers.all(project, card), rows: selectFindings.all(project, card) };
+    });
     const history = new Map();
-    for (const event of selectEvents.all(project, card)) {
+    for (const event of events) {
       const key = `${event.roundId}.${event.number}`;
       const { roundId, number, seq, ...rest } = event;
       for (const name of ['commit', 'note']) if (rest[name] === null) delete rest[name];
       history.set(key, [...(history.get(key) ?? []), rest]);
     }
-    const others = selectOthers.all(project, card).map(row => ({ ...row, words: titleWords(row.title) }));
-    const findings = selectFindings.all(project, card).map(row => {
+    const otherWords = others.map(row => ({ ...row, words: titleWords(row.title) }));
+    const findings = rows.map(row => {
       const events = history.get(`${row.roundId}.${row.number}`) ?? [];
       const finding = { id: findingId(row.round, row.number), round: row.round, severity: row.severity,
         status: events.at(-1)?.status ?? 'open', title: row.title };
@@ -101,7 +129,7 @@ export function mountCodeReviews(database, { now = () => new Date().toISOString(
     for (const finding of findings) {
       if (finding.status !== 'open') continue;
       const words = titleWords(finding.title);
-      const similar = others
+      const similar = otherWords
         .map(other => ({ other, ...overlap(words, other.words) }))
         .filter(({ shared, score }) => shared >= 2 && score >= similarScore)
         .sort((a, b) => b.score - a.score)

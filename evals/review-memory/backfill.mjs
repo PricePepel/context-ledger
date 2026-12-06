@@ -19,7 +19,12 @@ const findingLine = /^\s*[-*]\s+(?:\((?<s1>high|medium|low)\)|\*\*(?<s2>high|med
 const countWords = { no: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const countPattern = /\b(no|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s+(high|medium|low)s?\b/giu;
 
-const reviewerOf = text => (/codex/iu.test(text) ? 'codex' : /sonnet/iu.test(text) ? 'claude-sonnet' : /opus/iu.test(text) ? 'claude-opus'
+// Clauses that say a reviewer did not review ("Codex was at its usage limit") do not name it.
+const reviewerOf = whole => {
+  const kept = whole.split(/[.;,:]\s/u).filter(sentence => !/usage limit|could not|couldn't|unavailable/iu.test(sentence)).join(' ');
+  return reviewerIn(kept || whole);
+};
+const reviewerIn = text => (/codex/iu.test(text) ? 'codex' : /sonnet/iu.test(text) ? 'claude-sonnet' : /opus/iu.test(text) ? 'claude-opus'
   : /claude|subagent/iu.test(text) ? 'claude' : /human|ruslan/iu.test(text) ? 'human' : 'unknown');
 const firstSentence = text => {
   const plain = text.replace(/[`*_]/gu, '').replace(/\s+/gu, ' ').trim();
@@ -30,44 +35,82 @@ const firstSentence = text => {
 const clip = (text, max) => ([...text].length > max ? [...text].slice(0, max - 3).join('') + '...' : text);
 const clean = text => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character => (character === '\n' || character === '\t' ? character : ' '));
 
-// A round counts only in review context: its own text or its section heading names a review
-// or a reviewer (Codex CR1 round 3, r3.1: D4's experiment "Round 1" sections were counted).
-const reviewWords = /review|codex|claude|subagent|opus|sonnet/iu;
+const reviewWords = /review|codex|claude|subagent|opus|sonnet|fable/iu;
 const cells = row => row.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map(cell => cell.trim());
+// "after round 1", "of round 3", "from D4 review round 12": the round named is another one,
+// referred to, not declared here.
+const referenceBefore = /\b(?:after|before|from|since|until|during|following|of|in)\s+(?:the\s+)?(?:[\p{L}\p{N}-]+\s+){0,2}$/iu;
+// Clauses that refer to a review rather than hold one: "after the Codex review and before running it".
+const referenceClause = /\b(?:after|before|from|since|until|during|following)\b[^,;()]*/giu;
+const namesReview = text => reviewWords.test(text.replace(referenceClause, ' '));
+
+/**
+ * The review round a heading or bold lead-in declares, or null. A review round is declared by
+ * its own words ("H17 review, round 1", "Codex, round 2", "Round 3 (Sonnet, of abc1234)"), or
+ * by a bare "Round N" under a review heading (context, the nearest one, or null). A round that
+ * is only referred to ("Codex review of round 3", "after round 1") or that sits under an
+ * experiment heading is not one (Codex CR1 round 4, r4.2).
+ */
+export function roundDeclaration(text, context) {
+  for (const match of text.matchAll(/\bround\s+(\d+)\b/giu)) {
+    const before = text.slice(0, match.index);
+    if (referenceBefore.test(before)) continue;
+    const ownReviewer = reviewerOf(text.split(';')[0]);
+    if (namesReview(text)) return { round: Number(match[1]), reviewer: ownReviewer === 'unknown' && context ? reviewerOf(context) : ownReviewer };
+    if (context && !before.replace(/[\s\-—–:]/gu, '')) return { round: Number(match[1]), reviewer: ownReviewer === 'unknown' ? reviewerOf(context) : ownReviewer };
+    return null;
+  }
+  return null;
+}
 
 /**
  * The rounds of one evals file: { round, reviewer, commit, findings: [{severity, text}], counts, counted }.
- * Rounds come from headings, bold lead-ins and, in a review section, table rows with a Round
- * column and High, Medium and Low columns (A0's review table, r3.1).
+ * Rounds come from headings, bold lead-ins and, under a review heading, table rows with a Round
+ * column and High, Medium and Low columns (A0's review table, r3.1). Heading levels are kept, so
+ * only a true parent heading (a lower level) gives a heading its review context (r4.2).
  */
 export function parseRounds(markdown) {
   const rounds = [];
   let current = null;
-  let section = '';
   let table = null;
+  // The latest line of the section that names a review, or the reviewer of its last declared
+  // round: context for a bare "Round N" lead-in after a prose "Review." line or a series.
+  let lead = null;
+  const headings = [];
+  const reviewContext = list => [...list].reverse().find(entry => namesReview(entry.text))?.text ?? null;
   for (const raw of markdown.replace(/\r\n/gu, '\n').split('\n')) {
-    const heading = /^#{2,4}\s+(.*)$/u.exec(raw);
+    const heading = /^(#{1,6})\s+(.*)$/u.exec(raw);
+    if (heading) {
+      const level = heading[1].length;
+      while (headings.length && headings.at(-1).level >= level) headings.pop();
+      const start = level >= 2 && level <= 4 ? roundStart.exec(raw) : null;
+      const declared = start ? roundDeclaration(start.groups.heading, reviewContext(headings)) : null;
+      headings.push({ level, text: heading[2] });
+      table = null;
+      lead = null;
+      current = declared ? { ...declared, commit: /\b([a-f0-9]{7,40})\b/u.exec(heading[2])?.[1] ?? null, findings: [],
+        counts: { high: 0, medium: 0, low: 0 }, counted: false } : null;
+      if (current) rounds.push(current);
+      continue;
+    }
     const start = roundStart.exec(raw);
     if (start && !findingLine.test(raw)) {
-      const head = start.groups.heading ?? `${start.groups.bold}${start.groups.rest ?? ''}`;
-      if (reviewWords.test(head) || reviewWords.test(section)) {
-        current = { round: Number(start.groups.n1 ?? start.groups.n2), reviewer: reviewerOf(reviewWords.test(head) ? head : section),
-          commit: /\b([a-f0-9]{7,40})\b/u.exec(head)?.[1] ?? null, findings: [], counts: { high: 0, medium: 0, low: 0 }, counted: false };
+      // A bold lead-in declares a round by its bold words and a parenthesis right after them.
+      const aside = /^\s*(\([^)]*\))/u.exec(start.groups.rest ?? '')?.[1] ?? '';
+      const declared = roundDeclaration(`${start.groups.bold} ${aside}`, lead ?? reviewContext(headings));
+      if (declared) {
+        if (declared.reviewer !== 'unknown') lead = declared.reviewer;
+        current = { ...declared, commit: /\b([a-f0-9]{7,40})\b/u.exec(`${start.groups.bold}${start.groups.rest ?? ''}`)?.[1] ?? null,
+          findings: [], counts: { high: 0, medium: 0, low: 0 }, counted: false };
         rounds.push(current);
         table = null;
         // A bold lead-in often carries the counts on the same line.
         if (start.groups.rest) countInto(current, start.groups.rest);
         continue;
       }
-      if (!heading) continue;
     }
-    if (heading) {
-      section = heading[1];
-      current = null;
-      table = null;
-      continue;
-    }
-    if (reviewWords.test(section) && /^\s*\|/u.test(raw)) {
+    const section = headings.at(-1)?.text ?? '';
+    if (namesReview(section) && /^\s*\|/u.test(raw)) {
       const row = cells(raw);
       if (!table) {
         const names = row.map(cell => cell.toLowerCase());
@@ -87,11 +130,8 @@ export function parseRounds(markdown) {
       continue;
     }
     table = null;
+    if (raw.trim() && !/^\s*(?:[-*]|\d+\.)\s/u.test(raw) && namesReview(raw)) lead = raw;
     if (!current) continue;
-    if (/^#\s/u.test(raw)) {
-      current = null;
-      continue;
-    }
     const finding = findingLine.exec(raw);
     if (finding) {
       current.findings.push({ severity: (finding.groups.s1 ?? finding.groups.s2 ?? finding.groups.s3).toLowerCase(), text: finding.groups.text });

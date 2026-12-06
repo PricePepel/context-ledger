@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { overlap, titleWords } from '../../src/code-reviews.mjs';
+import { mountCodeReviews, overlap, titleWords } from '../../src/code-reviews.mjs';
 import { schemaVersion } from '../../src/migrate.mjs';
 import { InputError, openStore } from '../../src/store.mjs';
 
@@ -200,4 +200,46 @@ test('CR1: upgrading a version 9 ledger adds the tables and keeps what it holds;
   } finally {
     check.close();
   }
+});
+
+test('CR1 round 4 fix: a brief reads one snapshot while another connection writes (r4.1)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cr1-snapshot-'));
+  const path = join(dir, 'ledger.sqlite');
+  const store = openStore(path);
+  store.recordCodeReview(round([finding('Cursor skips a row')]));
+  store.close();
+  // A second process's write, made between the brief's first read and the rest.
+  const writer = new DatabaseSync(path);
+  writer.exec('PRAGMA busy_timeout = 0');
+  const write = () => {
+    writer.exec(`INSERT INTO code_review_rounds (project, card, round, reviewer, head_commit, recorded_at)
+      VALUES ('demo', 'T1', 2, 'codex', 'b2c3d4e', '2026-12-05T00:00:00.000Z')`);
+    const { id } = writer.prepare("SELECT id FROM code_review_rounds WHERE project = 'demo' AND card = 'T1' AND round = 2").get();
+    writer.prepare(`INSERT INTO code_review_findings (round_id, number, severity, title, detail) VALUES (?, 1, 'high', 'A new finding', 'Its detail.')`).run(id);
+  };
+  let blocked = null;
+  const reader = new DatabaseSync(path);
+  t.after(() => {
+    reader.close();
+    writer.close();
+    return rm(dir, { recursive: true, force: true });
+  });
+  const reviews = mountCodeReviews(reader, { afterBriefRounds: () => {
+    try {
+      write();
+    } catch (error) {
+      blocked = error;
+    }
+  } });
+  const thread = reviews.codeReviewBrief('demo', 'T1');
+  assert.match(String(blocked?.message), /locked|busy/iu, 'the write waits for the brief');
+  assert.deepEqual([thread.rounds.map(entry => entry.round), thread.findings.map(entry => entry.id), thread.version], [[1], ['r1.1'], '1.0']);
+  // The read transaction ends with the brief, so the write then goes through and the next brief shows it.
+  write();
+  const after = mountCodeReviews(reader).codeReviewBrief('demo', 'T1');
+  assert.deepEqual([after.rounds.map(entry => entry.round), after.findings.map(entry => entry.id), after.version], [[1, 2], ['r2.1', 'r1.1'], '2.0']);
+  // Inside a caller's transaction the brief reads as it is and leaves the transaction open.
+  reader.exec('BEGIN');
+  assert.equal(mountCodeReviews(reader).codeReviewBrief('demo', 'T1').rounds.length, 2);
+  reader.exec('COMMIT');
 });

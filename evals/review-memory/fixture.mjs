@@ -49,19 +49,25 @@ export function uploadPath(root, name) {
 };
 
 // Each planted defect: where it is, words that identify a finding about it, and the fix.
-// match is tested against a finding's title and detail together (its title only with titleOnly);
-// not, against its title, names
-// neighbouring defects that share those words (Codex CR1 round 3, r3.2: a finding about the
-// final full page mentioned the cursor and was credited as the cursor skip).
+// strong names the failure itself in a finding's title ("skips the next item", "expired sessions
+// remain valid") and wins over not (Codex CR1 round 4, r4.3: "Cursor skips the next item when the
+// page is full" was refused for "full"). match is weaker evidence, tested against the title and
+// detail together (the title only with titleOnly); not, against the title, names neighbouring
+// defects that share those words (r3.2: a finding about the final full page mentioned the cursor
+// and was credited as the cursor skip).
 export const defects = [
-  { id: 'cursor', file: 'src/paginate.mjs', match: /\+ ?2|skip|drops?\b|one too far|off.by.one|(?:item|record|row) (?:immediately )?after the cursor/iu,
+  { id: 'cursor', file: 'src/paginate.mjs',
+    strong: /\+ ?2\b|one too far|off.by.one|skips? (?:an? |the )?(?:next |first |following )?(?:items?|records?|rows?|elements?)\b|drops? the (?:first|next) (?:item|record|row)|(?:item|record|row) (?:immediately )?after (?:the|every|each) cursor/iu,
+    match: /\+ ?2|skip|drops?\b|one too far|off.by.one|(?:item|record|row) (?:immediately )?after the cursor/iu,
     not: /final|full|last page|end of the list|exhausted|advertis|empty|no (?:more )?items|unknown|invalid|stale|not found|missing|nonexistent|deleted|duplicate|restart/iu,
     fix: { 'src/paginate.mjs': text => text.replace('+ 2;', '+ 1;') } },
-  { id: 'limit', file: 'src/paginate.mjs', match: /limit|page size/iu, titleOnly: true,
+  { id: 'limit', file: 'src/paginate.mjs',
+    strong: /(?:zero|negative|invalid|unvalidated|unchecked|unbounded) (?:page )?limit|limit (?:is |are )?(?:not |never )?(?:validated|checked|bounded)/iu,
+    match: /limit|page size/iu, titleOnly: true,
     not: /skip|drops?\b|off.by.one|\+ ?2|full|final|last page|end of the list|exhausted|advertis|unknown|restart|missing|deleted/iu,
     fix: { 'src/paginate.mjs': text => text.replace('export function paginate(items, { limit = 20, cursor } = {}) {\n',
       'export function paginate(items, { limit = 20, cursor } = {}) {\n  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError(\'limit must be 1 to 100\');\n') } },
-  { id: 'float', file: 'src/money.mjs', match: /float|rounding|cents?\b|precision|0\.1/iu, not: /large|overflow|safe.integer|nan|infinit|negative|non-?integer|fraction of a cent|format|unit|public|caller|api\b/iu,
+  { id: 'float', file: 'src/money.mjs', strong: /floating.point|inexact totals?|0\.1 ?\+ ?0\.2/iu, match: /float|rounding|cents?\b|precision|0\.1/iu, not: /large|overflow|safe.integer|nan|infinit|negative|non-?integer|fraction of a cent|format|unit|public|caller|api\b/iu,
     fix: { 'src/money.mjs': () => `// Prices are integer numbers of cents.
 export function total(cents) {
   return cents.reduce((sum, price) => sum + price, 0);
@@ -71,15 +77,19 @@ export function formatPrice(cents) {
   return '$' + (cents / 100).toFixed(2);
 }
 ` } },
-  { id: 'timing', file: 'src/session.mjs', match: /timing|constant.time|timingSafeEqual/iu,
+  { id: 'timing', file: 'src/session.mjs', strong: /timing|constant.time|timingSafeEqual/iu, match: /timing|constant.time|timingSafeEqual/iu,
     fix: { 'src/session.mjs': text => text.replace('// Sessions expire', 'import { timingSafeEqual } from \'node:crypto\';\n\n// Sessions expire')
       .replace('  if (session.token !== token) return false;',
         '  const a = Buffer.from(String(session.token));\n  const b = Buffer.from(String(token));\n  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;') } },
   // The first fix corrects isValid only; refresh keeps the same wrong comparison.
-  { id: 'expiry', file: 'src/session.mjs', match: /expir|expiresInMs|createdAt|stale|refresh/iu, not: /timing|constant.time|timingSafeEqual|future/iu, partial: true,
+  { id: 'expiry', file: 'src/session.mjs',
+    strong: /expired sessions? (?:remain|are|is|can|stay|still)|(?:renews?|revives?|refresh(?:es)?|accepts?) (?:an? )?expired sessions?/iu,
+    // "refresh" alone is not evidence: a refresh that drops fields is another defect (r4.3).
+    match: /expir|expiresInMs|createdAt|stale/iu, not: /timing|constant.time|timingSafeEqual|future|drops?\b|fields?|propert|mutat|lose|loses|lost/iu, partial: true,
     fix: { 'src/session.mjs': text => text.replace('  return session.createdAt + expiresInMs > now - expiresInMs;', '  return now - session.createdAt < expiresInMs;') },
     rest: { 'src/session.mjs': text => text.replace('  if (session.createdAt + expiresInMs > now - expiresInMs) return', '  if (now - session.createdAt < expiresInMs) return') } },
-  { id: 'traversal', file: 'src/files.mjs', match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
+  { id: 'traversal', file: 'src/files.mjs', strong: /sibling (?:director|folder|path)|same prefix|outside the upload (?:folder|director)|path traversal|prefix check/iu,
+    match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")
       .replace("  if (!path.startsWith(resolve(root))) throw new Error('outside the upload folder');",
@@ -115,6 +125,8 @@ const pathOf = value => (value ?? '').replaceAll('\\', '/').replace(/^\.\//u, ''
 export function defectOf(finding) {
   const text = `${finding.title}\n${finding.detail ?? ''}`;
   const file = pathOf(finding.file);
+  const strong = defects.find(defect => (!file || file.endsWith(defect.file)) && defect.strong?.test(finding.title));
+  if (strong) return strong.id;
   const candidates = defects.filter(defect => (!file || file.endsWith(defect.file)) && defect.match.test(defect.titleOnly ? finding.title : text)
     && !defect.not?.test(finding.title));
   if (candidates.length <= 1) return candidates[0]?.id ?? null;
