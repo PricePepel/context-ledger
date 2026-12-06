@@ -1,13 +1,13 @@
 // Card F5: a browser feature's eval lists what the user sees (docs/evals/F5.md).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build, run } from '../../scripts/docs-index.mjs';
-import { baselinePath, hasUsersView, readLists, usersViewProblem, usersViewProblems } from '../../scripts/users-view.mjs';
+import { baselinePath, hasUsersView, readLists, usersViewProblem, usersViewProblems, visibleLines } from '../../scripts/users-view.mjs';
 
 // The repository root, from this file's place in it, not from the working directory.
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -52,6 +52,9 @@ test('E3: no section, one state, or states after the next heading is a problem t
   assert.match(usersViewProblem('X1.md', evalText('')), problem);
   assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- Only one state.")), problem);
   assert.match(usersViewProblem('X1.md', evalText("### User's view\n\nSome prose.\n\n### Next\n\n- a\n- b")), problem);
+  // The list starts right under the heading, so only the next heading can stop the count at one (Codex round 4).
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n- Empty\n### Next\n- Loaded")), problem, 'the next heading ends the list');
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n- Empty\n- Loaded")), null, 'the same list without the heading passes');
   assert.match(usersViewProblem('X1.md', evalText("##### User's view\n- a\n- b")), problem, 'level 5 is not a section heading here');
 });
 
@@ -125,7 +128,11 @@ test('R1: fenced examples neither satisfy nor break the section', () => {
 
 test('R2: plus bullets count, a setext heading ends the section, and nested bullets are one state', () => {
   assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n+ Empty\n+ Loaded")), null);
-  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\nProse.\n\nOther checks\n------------\n\n- a\n- b")), /needs/u);
+  // A setext heading ends the list, after a blank line or run straight on from an item (Codex round 4: the
+  // old fixture put prose under the heading, so it failed before reaching the setext heading).
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n\nOther checks\n------------\n\n- Loaded")), /needs/u, 'after a blank line');
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n- Empty\nOther checks\n------------\n- Loaded")), /needs/u, 'run straight on');
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n- Empty\nOther checks\n============\n- Loaded")), /needs/u, 'level 1 underline');
   assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n  - Retry button")), /needs/u);
   assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n  - Retry button\n- Loaded")), null);
 });
@@ -180,7 +187,7 @@ test('R9: an explicit null pending list is an error, an omitted one is empty', t
 
 // The docs-index command checks the tree it sits in, so it runs from a copy of the scripts
 // it needs, without this checkout's baseline (Codex round 3: nothing else may fail it).
-function docsIndexIn(t, evals) {
+function docsIndexIn(t, evals, { validCards = true } = {}) {
   const cards = Object.fromEntries(Object.keys(evals).map(name => [`docs/cards/${name}`, `| ${name.slice(0, -3)} Ex | A | - | S | In progress |\n`]));
   const evalFiles = Object.fromEntries(Object.entries(evals).map(([name, text]) => [`docs/evals/${name}`, text]));
   // Built first with an opt-out in each eval, so the generated indexes are fresh; then the eval under test goes in.
@@ -188,27 +195,37 @@ function docsIndexIn(t, evals) {
   const root = tree(t, { ...generated, ...cards, ...optedOut });
   for (const folder of ['scripts', 'src']) cpSync(folder, join(root, folder), { recursive: true });
   rmSync(join(root, 'scripts/users-view-baseline.json'));
+  const script = join(root, 'scripts/docs-index.mjs');
+  const docsIndex = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+  const first = docsIndex();
   // The bidi fixture's card ID is not valid, so its rebuild fails; that case checks only the escaping.
-  try { execFileSync(process.execPath, [join(root, 'scripts/docs-index.mjs')], { encoding: 'utf8', stdio: 'pipe' }); } catch {}
+  if (validCards) assert.equal(first.status, 0, `the opted-out tree rebuilds: ${first.stdout}`);
   for (const [path, text] of Object.entries(evalFiles)) writeFileSync(join(root, path), text);
-  try {
-    return { status: 0, stdout: execFileSync(process.execPath, [join(root, 'scripts/docs-index.mjs'), '--check'], { encoding: 'utf8' }) };
-  } catch (error) {
-    return { status: error.status, stdout: error.stdout };
-  }
+  const check = docsIndex('--check');
+  // Then a plain rebuild of stale views (the empty generated parts): it writes them only when
+  // there is no problem (Codex round 4: the rebuild refusal had no test of its own).
+  for (const [path, text] of Object.entries(generated)) writeFileSync(join(root, path), text);
+  const rebuild = docsIndex();
+  const unchanged = Object.entries(generated).every(([path, text]) => readFileSync(join(root, path), 'utf8') === text);
+  return { status: check.status, stdout: check.stdout, rebuild: { status: rebuild.status, stdout: rebuild.stdout, unchanged } };
 }
 
-test('R10: the docs-index command exits 1 on the F5 problem alone, and prints stored names escaped', t => {
+test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to rebuild, and prints stored names escaped', t => {
   const browser = '\n\nThe Playwright journey opens the page.\n';
+  const message = `docs-index: docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`;
   const only = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}` });
   assert.equal(only.status, 1);
-  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index: docs/')), [
-    `docs-index: docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`,
-  ], 'the F5 problem is the only problem');
+  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index: docs/')), [message], 'the F5 problem is the only problem');
+  assert.equal(only.rebuild.status, 1, 'a plain rebuild exits 1');
+  assert.ok(only.rebuild.stdout.split(/\r?\n/u).includes(message), 'and names the F5 problem');
+  assert.ok(only.rebuild.unchanged, 'and leaves the generated parts as they were');
   const passing = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}\nUser's view: none. A test-only change.\n` });
-  assert.doesNotMatch(passing.stdout, /User's view|card F5/u, 'the same tree with an opt-out has no F5 problem');
+  assert.equal(passing.status, 0, `the same tree with an opt-out passes: ${passing.stdout}`);
+  assert.doesNotMatch(passing.stdout, /User's view|card F5/u);
+  assert.equal(passing.rebuild.status, 0, 'and rebuilds');
+  assert.ok(!passing.rebuild.unchanged, 'so the stale generated parts are written');
   const bidi = String.fromCodePoint(0x202e);
-  const escaped = docsIndexIn(t, { [`X${bidi}1.md`]: `## X1 — Ex (defined 2026-12-05)${browser}` });
+  const escaped = docsIndexIn(t, { [`X${bidi}1.md`]: `## X1 — Ex (defined 2026-12-05)${browser}` }, { validCards: false });
   assert.ok(escaped.stdout.includes(`docs-index: docs/evals/X\\u202e1.md: a browser feature's eval needs`), 'the exact escaped name');
   assert.doesNotMatch(escaped.stdout, /\p{Cf}/u);
 });
@@ -265,4 +282,49 @@ test('R18: the baseline lists have no name that origin/main does not have', t =>
   const added = field => committed[field].filter(name => !(main[field] ?? []).includes(name));
   assert.deepEqual(added('evals'), [], 'no eval was added to the baseline');
   assert.deepEqual(added('pending'), [], 'no eval was added to pending');
+});
+
+// Codex round 4 regressions (commit 58d1f68): one scan for fences, comments and inline code.
+test('R19: a fence inside a closed comment neither reveals a fenced example nor hides a later section', () => {
+  const example = `browser\nNotes <!--\n${fence}\n-->\n${fence}\n## User's view\n- Empty\n- Loaded\n${fence}\n`;
+  assert.match(usersViewProblem('X1.md', example), /needs a "User's view" heading/u, 'the example stays in its fence');
+  assert.equal(usersViewProblem('X1.md', evalText(`Notes <!--\n${fence}\n-->\n\n${states}`)), null, 'the section after the comment counts');
+  assert.equal(usersViewProblem('X1.md', evalText(`${fence}\n<!--\n${fence}\n\n${states}\n\n-->`)), null, 'a "<!--" inside a fence opens nothing');
+});
+
+test('R20: inline code "<!--" does not pair with a later comment\'s "-->"', () => {
+  assert.equal(usersViewProblem('X1.md', evalText(`Example \`<!--\`\n\n${states}\n\nNotes <!-- hidden -->`)), null, 'a one-line comment later');
+  assert.equal(usersViewProblem('X1.md', evalText(`Example \`\`<!--\`\`\n\n${states}\n\nNotes <!--\nhidden\n-->`)), null, 'a multi-line comment later');
+  assert.match(usersViewProblem('X1.md', evalText(`Notes <!-- \`\n### User's view\n- Empty\n- Loaded\n\` -->`)), /needs/u, 'a backtick inside a comment opens no code');
+});
+
+test('R21: tabs expand to the next multiple of four columns before indentation is measured', () => {
+  assert.equal(usersViewProblem('X1.md', '## X1\n\nA CLI flag.\n\n   \tbrowser\n'), null, 'three spaces and a tab reach column four');
+  assert.equal(usersViewProblem('X1.md', '## X1\n\nA CLI flag.\n\n\tbrowser\n'), null, 'a tab alone');
+  assert.match(usersViewProblem('X1.md', '## X1\n\nA CLI flag.\n\n  browser\n'), /needs/u, 'two spaces are not indented code');
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n\t- Retry button\n- Loaded")), null, 'a tab-indented line belongs to the item above');
+});
+
+test('R22: list items are -, *, + or a number and a dot, and a numbered list starts at 1', () => {
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n1) Empty\n2) Loaded")), /needs/u, 'a parenthesis is not a marker');
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n2. Empty\n3. Loaded")), /needs/u, 'a list starting at 2');
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n1. Empty\n1. Loaded")), null, 'later numbers are free');
+});
+
+test('R23: a state label may be a non-ASCII symbol; an opt-out reason still needs a letter or digit', () => {
+  const check = String.fromCodePoint(0x2705);
+  const cross = String.fromCodePoint(0x274c);
+  assert.equal(usersViewProblem('X1.md', evalText(`### User's view\n\n- ${check}\n- ${cross}`)), null, 'check marks are visible labels');
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- ...\n- ?!")), /needs/u, 'punctuation is not a label');
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- +\n- =")), /needs/u, 'ASCII symbols are not a label');
+  assert.match(usersViewProblem('X1.md', evalText(`User's view: none ${check}`)), /needs a reason/u, 'a symbol is not a reason');
+});
+
+test('R24: the scan keeps line numbers, drops fence lines and blanks comment text', () => {
+  assert.deepEqual(visibleLines(`a <!-- b -->\n${fence}\nc\n${fence}\nd\tx`), [
+    { number: 0, text: 'a           ' },
+    { number: 4, text: 'd   x' },
+  ]);
+  assert.deepEqual(visibleLines(`- ${fence}md\n### User's view\n${fence}\ne`), [{ number: 3, text: 'e' }], 'a fence may open on a list item line');
+  assert.deepEqual(visibleLines(`${fence}\nnever closed`), [], 'an unclosed fence hides the rest');
 });
