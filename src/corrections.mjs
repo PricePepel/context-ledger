@@ -161,9 +161,9 @@ export function findCorrections(sessions, catalogue) {
   let unsorted = 0;
   let copies = 0;
   let seen = 0;
-  // Card F6: a forked or resumed session repeats its parent's messages with the same message keys,
-  // so a correction whose key was already counted in another session is a copy and counts once.
-  // Messages without a key are never copies; equal words in two sessions still count twice.
+  // Card F6: a forked or resumed session repeats its parent's records with the same UUIDs, so a
+  // correction whose u: key was already counted in another session is a copy and counts once.
+  // Other messages are never copies; equal words in two sessions still count twice.
   const firstSession = new Map();
   for (const session of sessions) {
     seen += 1;
@@ -171,7 +171,9 @@ export function findCorrections(sessions, catalogue) {
     messages.forEach((message, index) => {
       const kind = classify(message, messages[index - 1], catalogue);
       if (kind === undefined) return;
-      const key = typeof message.key === 'string' && message.key !== '' ? message.key : undefined;
+      // Only u: keys (a Claude record's UUID) name the same record in two sessions. h: keys hash the
+      // session ID in and legacy l: keys are line numbers, so equal ones mean nothing (Codex round 1).
+      const key = typeof message.key === 'string' && message.key.startsWith('u:') && message.key.length > 2 ? message.key : undefined;
       if (key !== undefined) {
         const first = firstSession.get(key);
         if (first !== undefined && first !== session.id) {

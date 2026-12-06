@@ -41,10 +41,9 @@
       "still hasn't",
       "still doesn't",
       "doesn't work",
+      "does not work",
       "not working",
-      "that's wrong",
-      "always run",
-      "always use"
+      "that's wrong"
     ],
     "exceptions": [
       "i don't",
@@ -129,10 +128,9 @@
       ],
       "signals": [
         "use my google chrome",
+        "use my googlechrome",
         "use my chrome",
-        "use claude in chrome",
-        "googlechrome",
-        "use my google"
+        "use claude in chrome"
       ]
     },
     {
