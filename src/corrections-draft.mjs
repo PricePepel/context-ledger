@@ -3,7 +3,7 @@
 // at the paths they would take in the repository, so applying one is a copy and a reviewed
 // commit. A draft holds counts, the kind's catalogue terms and citations as session ID and
 // line only: no transcript text, so it can be committed as it is (AGENTS.md section 5).
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homes } from './corrections.mjs';
 
@@ -15,12 +15,21 @@ const sessionId = /^[A-Za-z0-9-]+$/u;
 const longestSkillName = 64;
 const longestDescription = 1024;
 
-// AGENTS.md sections for the catalogue's agents kinds; any other kind is left to the person.
-const sections = {
-  'git-workflow': '3. Branches and pull requests',
-  'tests-and-evals': '4. Definition of done for a feature',
-  scope: '2. Claim work on the delivery board',
+// For the catalogue's own kinds: the AGENTS.md section and a proposed rule to edit (Codex
+// round 1: a draft proposes a rule, not a TODO). A kind the person added gets a rule built
+// from its label and terms, in section 6.
+const known = {
+  'unsafe-output': ['6. Engineering invariants', 'Escape stored text before it reaches a terminal or a page: use textContent, never innerHTML, and the escaping helpers for terminal output.'],
+  'secrets-and-data': ['5. Data and secrets', 'Never commit secrets, .env or .sqlite files, or real transcripts; tests and fixtures use synthetic data only.'],
+  'git-workflow': ['3. Branches and pull requests', 'Never commit or push on main or in a shared checkout: branch first, in a worktree, and land changes through a reviewed pull request.'],
+  'tests-and-evals': ['4. Definition of done for a feature', 'Write the eval and a failing test before the code, and run every suite before saying the work is done.'],
+  'verify-before-claiming': ['4. Definition of done for a feature', 'Before saying something works, run it and show the evidence: the command and its output, or a screenshot.'],
+  scope: ['2. Claim work on the delivery board', 'Change only what the card or request names; put anything else on the board as a new card.'],
+  'ask-or-act': ['7. Working across agents', 'Act on clear, reversible steps without asking; ask first only before an outward-facing or hard-to-undo action.'],
+  'plain-language': ['7. Working across agents','Write short, plain sentences: no jargon, no filler, and no bold or dashes for emphasis.'],
 };
+const proposal = (id, label, terms) => known[id] ?? ['6. Engineering invariants',
+  `${label}: before handing work back, check it for ${terms.slice(0, 5).join(', ')}, the words these corrections used, and fix what they point at.`];
 
 function citationLines(kind) {
   const shown = kind.citations.filter(citation => sessionId.test(String(citation.sessionId)));
@@ -54,7 +63,8 @@ import { test } from 'node:test';
 import { findings, terms } from '../../../scripts/check-rules/${id}.mjs';
 
 test('${id}: a line that mentions a term is found, an empty file has no finding', () => {
-  const found = findings('sample.mjs', \`first line\\nthis line mentions \${terms[0]}\\n\`);
+  // Line 1 is empty, so no other term can match there (Codex round 1).
+  const found = findings('sample.mjs', \`\\n\${terms[0]}\\n\`);
   assert.equal(found.length, 1);
   assert.equal(found[0].line, 2);
   assert.deepEqual(findings('sample.mjs', '\\n'), []);
@@ -67,14 +77,14 @@ test('${id}: a line that mentions a term is found, an empty file has no finding'
 }
 
 function agentsFile(id, label, terms, why) {
-  const section = sections[id] ?? 'choose the section it belongs in';
+  const [section, rule] = proposal(id, label, terms);
   return [['AGENTS.addition.md', `# Proposed AGENTS.md line: ${label}
 
 Section: ${section}
 
-${why} Rewrite the line below as one rule an agent can follow, then add it to that section.
+${why} The terms that marked them: ${terms.join(', ')}. Check the line below says what you want, edit it, then add it to that section.
 
-- ${label}: TODO one sentence saying what to do (terms that marked the corrections: ${terms.join(', ')}).
+- ${rule}
 `, 'one line for AGENTS.md']];
 }
 
@@ -91,7 +101,7 @@ function skillFile(id, label, terms, why) {
   const description = listed.length ? `${start}: ${listed.join(', ')}${end}` : `${start}${end}`;
   return [[`skills/${id}/SKILL.md`, `---
 name: ${id}
-description: ${[...description].slice(0, longestDescription).join('')}
+description: "${[...description.replace(/["\\]/gu, "'")].slice(0, longestDescription).join('')}"
 ---
 
 # ${label}
@@ -107,9 +117,9 @@ Draft from \`ledger corrections --draft ${id}\` (card F2). ${why} Replace these 
 function ruleFile(id, label, terms, why) {
   return [['rules.addition.md', `# Proposed always-on rule: ${label}
 
-${why} Add the line below to the rules file your agents always load (CLAUDE.md, AGENTS.md or your agent's own), then rewrite it.
+${why} The terms that marked them: ${terms.join(', ')}. Check the line below says what you want, edit it, then add it to the rules file your agents always load (CLAUDE.md, AGENTS.md or your agent's own).
 
-- ${label}: TODO one short sentence (terms that marked the corrections: ${terms.join(', ')}).
+- ${proposal(id, label, terms)[1]}
 `, 'one always-on rule line']];
 }
 
@@ -123,7 +133,7 @@ export function draftFiles(kind, catalogueTerms) {
   const drafted = builders[kind.home](kind.id, label, terms, why);
   const readme = `# Draft: ${label} (${kind.id})
 
-Written by \`ledger corrections --draft ${kind.id}\` (card F2). Nothing in the repository was changed. Review each file, edit it, and copy it to the path it has here, on a branch of your own; it lands only through a reviewed pull request.
+Written by \`ledger corrections --draft ${kind.id}\` (card F2). Nothing outside this folder was changed. Review each file, edit it, and copy it to the path it has here, on a branch of your own; it lands only through a reviewed pull request.
 
 ${why} Suggested home: ${homes[kind.home]}.
 
@@ -140,11 +150,21 @@ ${drafted.map(([path, , what]) => `- \`${path}\`: ${what}`).join('\n')}
   return new Map([['README.md', readme], ...drafted.map(([path, text]) => [path, text])]);
 }
 
-/** Writes the files under out, which must not exist; each file is created, never overwritten. */
-export function writeDraft(out, files) {
-  mkdirSync(out);
-  for (const [path, text] of files) {
-    mkdirSync(dirname(join(out, path)), { recursive: true });
-    writeFileSync(join(out, path), text, { flag: 'wx' });
+/**
+ * Writes the files under out, which must not exist. They are written into a new sibling
+ * folder first and it is renamed to out, so a failed write leaves nothing at out and the
+ * same command can be run again (Codex round 1). Each file is created, never overwritten.
+ */
+export function writeDraft(out, files, write = writeFileSync) {
+  const building = mkdtempSync(`${out}.partial-`);
+  try {
+    for (const [path, text] of files) {
+      mkdirSync(dirname(join(building, path)), { recursive: true });
+      write(join(building, path), text, { flag: 'wx' });
+    }
+    renameSync(building, out);
+  } catch (error) {
+    rmSync(building, { recursive: true, force: true });
+    throw error;
   }
 }

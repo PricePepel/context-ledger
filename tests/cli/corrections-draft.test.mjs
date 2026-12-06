@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { draftFiles } from '../../src/corrections-draft.mjs';
+import { draftFiles, writeDraft } from '../../src/corrections-draft.mjs';
 import { cp, ledgerWith, run } from './corrections-fixtures.mjs';
 
 const execute = promisify(execFile);
@@ -32,8 +32,12 @@ function skillProblems(folder, text) {
   const field = key => front.match(new RegExp(`^${key}: (.*)$`, 'mu'))?.[1];
   const problems = [];
   if (field('name') !== folder || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(folder) || folder.length > 64) problems.push('name');
-  const description = field('description') ?? '';
-  if (!description.trim() || [...description].length > 1024 || /^[|>]/u.test(description)) problems.push('description');
+  // Valid YAML too (Codex round 1): a double-quoted value with no quote or backslash inside,
+  // since a plain value holding ": " is not YAML.
+  const quoted = /^"([^"\\]*)"$/u.exec(field('description') ?? '');
+  if (!quoted) return [...problems, 'description must be a double-quoted YAML value'];
+  const description = quoted[1];
+  if (!description.trim() || [...description].length > 1024) problems.push('description');
   return problems;
 }
 const scratch = t => {
@@ -62,7 +66,10 @@ test('E2: an agents kind drafts one AGENTS.md line and names its section', () =>
   const files = draftFiles(kindOf('git-workflow', 'agents'), ['commit']);
   assert.deepEqual([...files.keys()].sort(), ['AGENTS.addition.md', 'README.md']);
   const text = files.get('AGENTS.addition.md');
-  assert.match(text, /^Section: /mu);
+  assert.match(text, /^Section: 3. Branches and pull requests$/mu);
+  assert.match(text, /^- Never commit or push on main/mu, "a proposed rule, not a TODO");
+  assert.doesNotMatch(text, /TODO/u);
+  assert.match(draftFiles(kindOf("my-kind", "agents"), ["foo"]).get("AGENTS.addition.md"), /^- Unsafe text output: before handing work back, check it for foo/mu, "a kind the person added gets a rule from its label and terms");
   assert.equal(text.split('\n').filter(line => line.startsWith('- ')).length, 1, 'one proposed line');
 });
 
@@ -78,7 +85,8 @@ test('E3: a skill kind drafts a SKILL.md that passes card F3\'s rules', () => {
 test('E4: a rule kind drafts one always-on rule line', () => {
   const files = draftFiles(kindOf('plain-language', 'rule'), ['jargon']);
   assert.deepEqual([...files.keys()].sort(), ['README.md', 'rules.addition.md']);
-  assert.equal(files.get('rules.addition.md').split('\n').filter(line => line.startsWith('- ')).length, 1);
+  assert.doesNotMatch(files.get("rules.addition.md"), /TODO/u);
+  assert.equal(files.get("rules.addition.md").split('\n').filter(line => line.startsWith('- ')).length, 1);
 });
 
 test('E5: drafts hold counts, terms and citations, never excerpt text, and stored values are made plain', () => {
@@ -94,7 +102,8 @@ test('E5: drafts hold counts, terms and citations, never excerpt text, and store
     assert.match(readme, /fedcba987654 line 9/u);
     assert.doesNotMatch(readme, /bad|;rm/u, `${home}: a session ID with other characters is left out`);
     assert.match(readme, /1 citation left out/u);
-    assert.match(readme, /Nothing in the repository was changed/u);
+    assert.match(readme, /Nothing outside this folder was changed/u);
+    for (const [path, text] of files) if (!path.endsWith(".test.mjs")) assert.match(text, /inner html/u, `${home}: ${path} names the terms`);
   }
   const stub = draftFiles(hostile, ['a"b\\c']).get('scripts/check-rules/unsafe-output.mjs');
   assert.match(stub, /\["a\\"b\\\\c"\]/u, 'terms are written as JSON');
@@ -108,10 +117,14 @@ test('E6: the command writes the drafts to a new folder and nothing else', async
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, 'draft');
   const before = readdirSync(dir).sort();
+  const ledgerBytes = readFileSync(path);
   const { stdout } = await run(path, ['--draft', 'unsafe-output', '--out', out]);
-  assert.match(stdout, /^corrections: drafted unsafe-output \(2 corrections in 2 sessions\) in /u);
-  assert.match(stdout, /scripts\/check-rules\/unsafe-output\.mjs/u);
+  assert.deepEqual(stdout.trimEnd().split(/\r?\n/u), [
+    `corrections: drafted unsafe-output (2 corrections in 2 sessions) in ${out}`,
+    '  README.md', '  scripts/check-rules/unsafe-output.mjs', '  tests/scripts/check-rules/unsafe-output.test.mjs',
+  ], 'the destination and every file are printed');
   assert.deepEqual(readdirSync(dir).sort(), [...before, 'draft'].sort(), 'only the new folder appears');
+  assert.ok(readFileSync(path).equals(ledgerBytes), 'the ledger is unchanged');
   assert.ok(existsSync(join(out, 'tests/scripts/check-rules/unsafe-output.test.mjs')));
   const all = readdirSync(out, { recursive: true }).filter(name => name.endsWith('.md') || name.endsWith('.mjs')).map(name => readFileSync(join(out, name), 'utf8')).join('\n');
   assert.doesNotMatch(all, /escape the label first|You forgot/u, 'no transcript text');
@@ -147,4 +160,30 @@ test('E8: --out must be new with an existing parent, and --draft needs --out and
   await assert.rejects(run(missing, ['--out', join(dir, 'x')]), error => /Usage:/u.test(error.stderr));
   await assert.rejects(run(missing, ['--draft', 'scope', '--out', join(dir, 'x'), '--json']), error => /Usage:/u.test(error.stderr));
   assert.ok(!existsSync(join(dir, 'x')) && !existsSync(join(dir, 'no')));
+});
+
+// Codex round 1 regressions.
+test('R1: the generated check test passes whatever the first term is', async t => {
+  for (const first of ['line', 'e', 'mentions']) {
+    const root = scratch(t);
+    writeAll(root, draftFiles(kindOf('unsafe-output', 'check'), [first, 'first']));
+    const { stdout } = await execute(process.execPath, ['--test', '--test-reporter=tap', 'tests/scripts/check-rules/unsafe-output.test.mjs'], { cwd: root, env: childEnv });
+    assert.match(stdout, /# fail 0/u, first);
+  }
+});
+
+test('R2: a failed write leaves nothing at --out, and the same folder can be used again', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
+  let writes = 0;
+  const failing = (...args) => {
+    writes += 1;
+    if (writes === 2) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+    return writeFileSync(...args);
+  };
+  assert.throws(() => writeDraft(out, files, failing), /no space/u);
+  assert.deepEqual(readdirSync(dir), [], 'no folder and no partial folder is left');
+  writeDraft(out, files);
+  assert.deepEqual(readdirSync(out, { recursive: true }).filter(name => name.endsWith('.md') || name.endsWith('.mjs')).sort(), [...files.keys()].map(path => path.split('/').join(sep)).sort());
 });
