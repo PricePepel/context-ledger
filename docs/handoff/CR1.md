@@ -12,9 +12,12 @@ What the evals showed:
 - The ledger arm raised fewer closed findings again in total.
 - It costs more total input tokens than a prompt hand-off, about the same uncached input, and the same defects found. Each tool call is an extra model turn.
 - The prompt-size criterion failed at round 2.
+- This card's own review ran 14 Codex rounds through the memory: 48 findings, 47 fixed and 1 disputed. It stopped for convergence with the stop rule not met. No finding has touched shipped code since round 9; rounds 10 to 14 found only eval-harness scorer and runner issues. See "Review outcome" in the eval.
+- The eval runner now pauses a trial when the scorer cannot place a finding. Resume it with `node evals/review-memory/run.mjs --arm <arm> --out <dir> --label <label> --resume --decide rN.M=<defect|none>`.
 
 Next owner:
 
+- Run one more Codex round on the round-14 fixes (commit 15c8e9b) once the Codex usage limit resets: `node scripts/review-round.mjs round --card CR1 --base 129da59 --db .context-ledger/cr1-review.sqlite`. Round 15 failed on the limit before reading anything.
 - Schema step 10 may clash with another card that adds a schema step (A6). Renumber at merge time if one lands first.
 - Follow-ups, not started:
   - embedding hints for "similar on an earlier card" (word overlap found 5 matches in 844 real findings, 4 of them the same defect);

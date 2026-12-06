@@ -22,7 +22,7 @@
 
 ### Results (2026-12-05)
 
-**Evals 1 and 2 (synthetic): pass.** `tests/store/code-reviews.test.mjs` (8 tests), `tests/server/code-reviews.test.mjs` (5) and `tests/evals/review-memory.test.mjs` (10). The full Node suite ran 1,194 tests with no failures, and `scripts/check.mjs` reported nothing.
+**Evals 1 and 2 (synthetic): pass.** `tests/store/code-reviews.test.mjs`, `tests/server/code-reviews.test.mjs`, and the harness tests in `tests/evals/review-memory.test.mjs` and `tests/evals/review-memory-adjudication.test.mjs`. After round 14 the full Node suite ran 1,203 tests with no failures (14 skipped), and `scripts/check.mjs` reported nothing.
 
 **Eval 3 (synthetic loop, real Codex CLI): does not pass as written.** Three seeds per arm, plus one ledger run offered only the three review tools ("lean"). Codex ran read-only, at most three rounds each.
 
@@ -63,7 +63,26 @@ Many of the findings raised again were justified. The author script disputes eve
 
 **Eval 4b (this card's own Codex review rounds through the review memory).** Codex called `code_review_brief` and then `code_review_record` in every round, with no approval prompt, through `scripts/review-round.mjs`.
 
-ROUNDS_TABLE
+"In shipped code" counts findings in `src/`, the MCP adapter and `scripts/`. The rest were in the eval harness (`evals/review-memory/`) or this document. Every round's tool calls were `code_review_brief` and `code_review_record`. From round 7 on, Codex read the brief twice.
+
+| Round | Medium | Low | In shipped code | Input tokens (cached) | Output | Minutes |
+|---|---|---|---|---|---|---|
+| 1 | 7 | 2 | 7 | 883,072 (802,048) | 3,414 | not recorded |
+| 2 | 4 | 1 | 1 | 542,348 (484,736) | 1,755 | 1.9 |
+| 3 | 4 | 1 | 1 | 750,599 (688,128) | 2,415 | 2.7 |
+| 4 | 3 | 1 | 1 | 1,350,664 (1,278,080) | 2,580 | 2.9 |
+| 5 | 3 | 1 | 2 | 1,003,316 (938,624) | 2,464 | 1.8 |
+| 6 | 3 | 0 | 1 | 567,267 (507,776) | 1,569 | 1.3 |
+| 7 | 3 | 0 | 2 | 773,226 (701,056) | 1,956 | 1.4 |
+| 8 | 3 | 0 | 1 | 744,549 (691,840) | 1,684 | 1.4 |
+| 9 | 2 | 0 | 1 | 1,042,916 (967,552) | 2,183 | 1.7 |
+| 10 | 1 | 1 | 0 | 705,071 (632,576) | 1,882 | 1.4 |
+| 11 | 1 | 1 | 0 | 835,698 (745,600) | 1,668 | 1.4 |
+| 12 | 1 | 0 | 0 | 630,770 (581,760) | 1,545 | 1.3 |
+| 13 | 2 | 0 | 0 | 601,195 (535,936) | 1,433 | 1.3 |
+| 14 | 3 | 0 | 0 | 668,408 (595,072) | 2,065 | 1.6 |
+
+No round found a high-severity defect.
 
 Each finding was fixed with a regression test or disputed with a note, through `node scripts/review-round.mjs resolve`. The one dispute was r1.4: like every route of the server, the code-review routes take the person's signed-in browser session as well as the token. Eval 2 now says so.
 
@@ -71,4 +90,11 @@ One limit showed in round 1. Finding r1.5's detail lost its text after a `passwo
 
 Rounds 5 and 6 found that a short secret (under the shared redactor's six-character copy search) stayed in another field of the same write. A review write now also masks a recognised value of 2 to 5 characters, holding a letter or digit, wherever it stands alone in the write (round 7 added values with punctuation, such as `a!`). Because a marker is longer than the value it replaces, every field is checked against the page bound again after redaction, and a write that outgrows it is refused (r7.1). A one-character value is left as is. In the review text of `docs/evals`, every short value the detector found was prose read as a value: `**`, `…`, `<a`, and `a` in "password=a". A first version refused writes holding a one-character copy, and it refused a real review during the backfill.
 
-**Review outcome.** REVIEW_OUTCOME
+Rounds 5 to 14 kept finding inputs for two heuristics. One was the masking of short secrets, closed in round 9 by masking any recognised short value standing alone. The other was the eval's keyword scorer for the sibling-folder defect, which took 10 of the 25 findings in rounds 5 to 14. That scorer classifies model prose by keywords, so it can always be shown one more misread sentence. Rounds 12 to 14 therefore stopped adding wording rules. A finding the scorer cannot place is now held, and the trial pauses until a person records a decision (`run.mjs --resume --decide`).
+
+**Review outcome: stopped for convergence after round 14, with the stop rule not met.** All 48 findings are resolved: 47 fixed with a regression test, and 1 disputed (r1.4). The stop rule itself (a last round with no high or medium finding) was never met. It was stopped because:
+
+- No finding has touched shipped code since round 9. Rounds 10 to 14 found problems only in the synthetic eval's own scorer and runner, which affect how eval 3 is scored, not what the ledger stores or shows.
+- The eval 3 table above holds: re-scoring the saved runs with each round's scorer changed no finding's classification. The one finding the scorer cannot place is decided by a person and recorded in the run's report.
+
+Round 15 was meant as a final check of the round-14 fixes. It could not run: the Codex CLI reported its usage limit before reading anything. The round-14 fixes are covered by their tests (pause, refused overrides, an interrupted resume run through `runTrial` with a real ledger), but no independent Codex round has read them yet. That round should run when the limit resets.
