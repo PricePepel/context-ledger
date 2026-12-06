@@ -8,9 +8,9 @@ import { extname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
 import { structureFindings } from './check-structure.mjs';
+import { skillFindings } from './skills.mjs';
 
-// Cards H16 and H18 (re-exported for the tests).
-export { lineCount, repeatedHeadings, sectionHeadings, sizeBudget, sizeFinding } from './check-structure.mjs';
+export { lineCount, repeatedHeadings, sectionHeadings, sizeBudget, sizeFinding } from './check-structure.mjs'; // Cards H16, H18: for tests.
 
 const binaryExtensions = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
@@ -433,7 +433,7 @@ export function checkTree(root) {
   for (const [path, bytes] of loaded) {
     for (const finding of checkFile(path, bytes, { browser: browser.has(path) })) findings.push(finding);
   }
-  return { files: files.length, findings };
+  return { files: files.length, findings: [...findings, ...skillFindings(loaded)] }; // Card F3: skill sources and copies.
 }
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
