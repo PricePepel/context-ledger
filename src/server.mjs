@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { codeReviewRoutes } from './code-review-routes.mjs';
 import { maxBundleGraphs } from './export.mjs';
 import { terminalJson } from './text.mjs';
 import { createServer } from 'node:http';
@@ -326,6 +327,8 @@ const routes = [
     const room = store.decide(id, input);
     return room ? { room } : undefined;
   } },
+  // Card CR1: code-review threads, read and written by agents with the token.
+  ...codeReviewRoutes(store, readJson),
 ];
 
 /** The captured groups when the route matches this path, otherwise null. */
