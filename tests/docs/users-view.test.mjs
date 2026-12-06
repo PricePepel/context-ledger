@@ -1,7 +1,7 @@
 // Card F5: a browser feature's eval lists what the user sees (docs/evals/F5.md).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -13,6 +13,9 @@ const originalEvals = ["A0.md","A1.md","A4.md","C3.md","C10.md","C11.md","C12.md
 const originalPending = ['A6.md', 'CR1.md', 'W2.md'];
 const committed = readLists(process.cwd());
 const fence = '`'.repeat(3);
+const generated = Object.fromEntries([['delivery-board', 'board'], ['evals', 'evals'], ['handoff', 'handoff']].map(([file, name]) => [
+  `docs/${file}.md`, `# ${file}\n\n<!-- BEGIN GENERATED: ${name} (node scripts/docs-index.mjs; do not edit by hand) -->\n<!-- END GENERATED: ${name} -->\n`,
+]));
 function tree(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'ledger-f5-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -80,14 +83,12 @@ test('E6: the repository passes docs-index --check --base, and the baseline only
 
 test('E6b: docs-index reports a new browser eval without the section, in a tree with its own (or no) baseline', t => {
   const root = tree(t, {
-    ...Object.fromEntries([['delivery-board', 'board'], ['evals', 'evals'], ['handoff', 'handoff']].map(([file, name]) => [
-      `docs/${file}.md`, `# ${file}\n\n<!-- BEGIN GENERATED: ${name} (node scripts/docs-index.mjs; do not edit by hand) -->\n<!-- END GENERATED: ${name} -->\n`,
-    ])),
+    ...generated,
     'docs/cards/X1.md': '| X1 Ex | A | - | S | In progress |\n',
     'docs/evals/X1.md': '## X1 — Ex (defined 2026-12-05)\n\nThe Playwright journey opens the page.\n',
   });
   const { problems } = run(root, { check: true });
-  assert.deepEqual(problems.filter(problem => /User's view|baseline/u.test(problem)), [
+  assert.deepEqual(problems, [
     `docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`,
   ], 'nothing inherited from this checkout\'s baseline');
 });
@@ -140,4 +141,46 @@ test('R4: a broken baseline file gives one fixed, escaped message', t => {
     assert.deepEqual(readLists(root), { problem: `scripts/users-view-baseline.json: ${message}` }, text);
   }
   assert.deepEqual(readLists(tree(t, {})), { evals: [], pending: [] }, 'no file, empty lists');
+});
+
+// Codex round 2 regressions.
+test('R5: an opt-out needs a visible reason, and a section with states wins over a bare opt-out', () => {
+  assert.match(usersViewProblem('X1.md', evalText("User's view: none <!-- -->")), /needs a reason/u);
+  assert.equal(usersViewProblem('X1.md', evalText(`User's view: none\n\n${states}`)), null);
+});
+
+test('R6: indented code, thematic breaks and comment-only items are not states', () => {
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n    - Empty\n    - Loaded")), /needs/u);
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n\n- - -")), /needs/u);
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- <!-- one -->\n- <!-- two -->")), /needs/u);
+});
+
+test('R7: a thematic break under the heading and a heading inside an item do not end the section', () => {
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n---\n- Empty\n- Loaded")), null);
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n  #### Details\n- Loaded")), null);
+});
+
+test('R8: the browser named only in a comment or a fence does not make it a browser feature', () => {
+  assert.equal(usersViewProblem('X1.md', '## X1\n\nA CLI flag.\n<!-- browser -->\n'), null);
+  assert.equal(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${fence}\nplaywright test\n${fence}\n`), null);
+});
+
+test('R9: an explicit null pending list is an error, an omitted one is empty', t => {
+  assert.deepEqual(readLists(tree(t, { 'scripts/users-view-baseline.json': '{"evals": [], "pending": null}' })), { problem: 'scripts/users-view-baseline.json: pending must be a list of eval file names' });
+  assert.deepEqual(readLists(tree(t, { 'scripts/users-view-baseline.json': '{"evals": []}' })), { evals: [], pending: [] });
+});
+
+test('R10: the docs-index command exits nonzero and prints the F5 problem escaped', t => {
+  const bidi = String.fromCodePoint(0x202e);
+  const root = tree(t, {
+    ...generated,
+    [`docs/cards/X${bidi}1.md`]: `| X${bidi}1 Ex | A | - | S | In progress |\n`,
+    [`docs/evals/X${bidi}1.md`]: `## X${bidi}1 — Ex (defined 2026-12-05)\n\nThe Playwright journey opens the page.\n`,
+  });
+  // The command checks the tree it sits in, so it runs from a copy of the scripts it needs.
+  for (const folder of ['scripts', 'src']) cpSync(folder, join(root, folder), { recursive: true });
+  const failed = (() => { try { execFileSync(process.execPath, [join(root, 'scripts/docs-index.mjs'), '--check'], { encoding: 'utf8' }); return null; } catch (error) { return error; } })();
+  assert.ok(failed && failed.status === 1, 'exits 1');
+  assert.match(failed.stdout, /docs-index: docs\/evals\/X.*1\.md: a browser feature's eval needs a "User's view" heading/u);
+  assert.doesNotMatch(failed.stdout, /\p{Cf}/u, 'the file name is escaped');
 });
