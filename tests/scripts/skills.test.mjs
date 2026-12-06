@@ -1,13 +1,13 @@
 // Card F3: one skill source, two generated copies (docs/evals/F3.md).
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { checkTree } from '../../scripts/check.mjs';
-import { checkSkills, parseSkill, skillProblems } from '../../scripts/skills.mjs';
+import { checkSkills, generateSkills, parseSkill, skillProblems } from '../../scripts/skills.mjs';
 
 const execute = promisify(execFile);
 const skill = (name, description = 'Use when testing.', body = '\n# Steps\n') => `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
@@ -192,4 +192,75 @@ test('R6: the review prompt accepts any card that has a card file', async () => 
   for (const card of ['Z99', '../AGENTS', 'F3/../F3']) {
     await assert.rejects(execute(process.execPath, ['skills/codex-review/scripts/review-prompt.mjs', card, '1']), /usage/, card);
   }
+});
+
+// Codex round 2 regressions.
+test('R7: each skill\'s commands match the CLI, and the review skill carries section 4', () => {
+  const usage = readFileSync('src/cli/usage.mjs', 'utf8');
+  const dogfood = readFileSync('skills/dogfood-import/SKILL.md', 'utf8');
+  assert.match(usage, /import --provider claude\|codex <file\.jsonl>/u, 'the CLI asks for --provider');
+  assert.match(dogfood, /npm run ledger -- import --provider claude <file\.jsonl>/u);
+  const review = readFileSync('skills/codex-review/SKILL.md', 'utf8');
+  for (const rule of [/A High or Medium finding outside the card's files still blocks/u, /Check each finding for a repeat/u, /add a `scripts\/check\.mjs` rule or change the API/u, /each Low finding from that last round goes to a Backlog card/u, /< \/dev\/null/u]) assert.match(review, rule);
+});
+
+test('R8: a folder that only looks like a staging folder is never touched', async t => {
+  const { root, write } = scratch(t);
+  write('skills/review/SKILL.md', skill('review'));
+  write('.claude/skills/.review.building/keep.txt', 'mine');
+  write('.claude/skills/.skills-new-x/keep.txt', 'mine too');
+  await execute(process.execPath, ['scripts/skills.mjs', root]);
+  assert.equal(readFileSync(join(root, '.claude/skills/.review.building/keep.txt'), 'utf8'), 'mine');
+  assert.equal(readFileSync(join(root, '.claude/skills/.skills-new-x/keep.txt'), 'utf8'), 'mine too');
+  assert.deepEqual(readdirSync(join(root, '.claude/skills')).sort(), ['.review.building', '.skills-new-x', 'review'], 'no staging folder of its own is left');
+});
+
+test('R9: a failed rename puts the old copy back', t => {
+  const { root, write } = scratch(t);
+  write('skills/review/SKILL.md', skill('review', 'New.'));
+  write('.claude/skills/review/SKILL.md', skill('review', 'Old.'));
+  let calls = 0;
+  const rename = (from, to) => {
+    calls += 1;
+    // The first call moves the old copy aside; the second, putting the new one in, fails.
+    if (calls === 2) throw Object.assign(new Error('busy'), { code: 'EPERM' });
+    return renameSync(from, to);
+  };
+  assert.throws(() => generateSkills(root, { rename }), /busy/u);
+  assert.equal(readFileSync(join(root, '.claude/skills/review/SKILL.md'), 'utf8'), skill('review', 'Old.'));
+  assert.deepEqual(readdirSync(join(root, '.claude/skills')), ['review'], 'nothing staged is left behind');
+});
+
+test('R10: front matter must be top-level text', () => {
+  for (const value of ['null', '~', '[]', '{}', '|2', '>-', '&anchor x', '*alias', '!tag x', 'true']) {
+    assert.match(skillProblems('review', `---\nname: review\ndescription: ${value}\n---\n`)[0], /description: use/u, value);
+  }
+  assert.match(skillProblems('review', '---\nname: review\nmetadata:\n  description: nested\n---\n')[0], /must not be empty/u, 'a nested description is not the description');
+  assert.match(skillProblems('review', '---\nname: review\ndescription: a\ndescription: b\n---\n')[0], /description appears twice/u);
+});
+
+test('R11: a destination copy that is a link is refused before anything changes', t => {
+  const { root, write } = scratch(t);
+  write('skills/review/SKILL.md', skill('review'));
+  write('outside/SKILL.md', 'not ours');
+  mkdirSync(join(root, '.claude/skills'), { recursive: true });
+  symlinkSync(join(root, 'outside'), join(root, '.claude/skills/review'), 'junction');
+  assert.throws(() => generateSkills(root), /\.claude[\\/]skills[\\/]review is not a plain folder; nothing was changed/u);
+  assert.equal(readFileSync(join(root, 'outside/SKILL.md'), 'utf8'), 'not ours');
+  assert.ok(!existsSync(join(root, '.agents')));
+});
+
+test('R12: when git cannot list tracked copies, nothing stale is removed and the generator says so', async t => {
+  const { root, write } = scratch(t);
+  write('skills/review/SKILL.md', skill('review'));
+  write('.claude/skills/old/SKILL.md', skill('old'));
+  const { stdout, stderr } = await execute(process.execPath, ['scripts/skills.mjs', root]);
+  assert.match(stdout, /^skills: 1 written/u);
+  assert.match(stderr, /git could not list the tracked copies in \.claude\/skills and \.agents\/skills, so no stale copy was removed there/u);
+  assert.ok(existsSync(join(root, '.claude/skills/old/SKILL.md')));
+});
+
+test('R13: bytes that decode to the same replacement character still differ', () => {
+  const files = tree({ ...both('review', 'SKILL.md', skill('review')), 'skills/review/data.bin': Buffer.from([0x80]), '.claude/skills/review/data.bin': Buffer.from([0x81]), '.agents/skills/review/data.bin': Buffer.from([0x80]) });
+  assert.deepEqual(checkSkills(files).map(finding => finding.path), ['.claude/skills/review/data.bin']);
 });

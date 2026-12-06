@@ -3,7 +3,7 @@
 // `node scripts/skills.mjs` writes both copies; scripts/check.mjs runs skillFindings on the
 // tracked files, so a copy that drifts from its source, or a bad name or description, fails.
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
@@ -31,8 +31,11 @@ const textOf = value => (typeof value === 'string' ? value : Buffer.from(value).
 
 // A plain one-line value, or one in matching quotes. Block scalars (| or >) are refused, since
 // only the marker would be read (Codex round 1).
+// Anything else YAML would read as something other than text is refused too: null, ~, a list,
+// a map, an anchor, an alias or a tag (Codex round 2).
 function scalar(raw) {
-  if (/^[|>][+-]?$/u.test(raw)) return { error: 'use a one-line value, not a | or > block' };
+  if (/^[|>][0-9+-]*$/u.test(raw)) return { error: 'use a one-line value, not a | or > block' };
+  if (/^(?:null|~|true|false)$/iu.test(raw) || /^[[{&*!]/u.test(raw)) return { error: 'use plain text, or text in quotes' };
   const quoted = raw.match(/^(["'])(.*)\1$/u);
   return { value: quoted ? quoted[2] : raw };
 }
@@ -46,8 +49,10 @@ export function parseSkill(text) {
   const fields = {};
   for (const line of lines.slice(1, end)) {
     const colon = line.indexOf(':');
-    if (colon <= 0) continue;
+    // Only top-level keys: an indented line belongs to a nested value (Codex round 2).
+    if (colon <= 0 || /^\s/u.test(line)) continue;
     const key = line.slice(0, colon).trim();
+    if (Object.hasOwn(fields, key) && (key === 'name' || key === 'description')) return { error: `${key} appears twice` };
     const parsed = scalar(line.slice(colon + 1).trim());
     if (parsed.error && (key === 'name' || key === 'description')) return { error: `${key}: ${parsed.error}` };
     fields[key] = parsed.value;
@@ -161,22 +166,46 @@ function refuseLinks(root, path) {
 }
 
 // Copy folders git tracks; an untracked folder under a copy root is someone's own and is kept.
+// When git cannot list them (not a repository, or git refuses it), nothing is removed and the
+// caller says so (Codex round 2: a silent empty list hid stale copies).
 function trackedCopies(root, copyRoot) {
   try {
     const listed = execFileSync('git', ['ls-files', '-z', '--', copyRoot], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     return new Set(listed.split('\0').filter(Boolean).map(path => path.slice(copyRoot.length + 1).split('/')[0]));
   } catch {
-    return new Set();
+    return null;
   }
+}
+
+// A copy folder itself must not be a link either (Codex round 2: R1 covered only its parents).
+function refuseLinkAt(root, path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new Error(`skills: ${shown(relative(root, path))} is not a plain folder; nothing was changed`);
+}
+
+// Puts the built folder at to. The old copy is moved aside first and moved back if the new one
+// cannot be put in place, so a failed rename never leaves the skill missing (Codex round 2).
+function swapIn(building, to, rename) {
+  const aside = `${building}.old`;
+  const hadOld = lstatSync(to, { throwIfNoEntry: false }) !== undefined;
+  if (hadOld) rename(to, aside);
+  try {
+    rename(building, to);
+  } catch (error) {
+    if (hadOld) rename(aside, to);
+    throw error;
+  }
+  if (hadOld) rmSync(aside, { recursive: true, force: true });
 }
 
 /**
  * Writes every copy from the sources under root and removes tracked copies with no source.
- * Every source is checked first, and each copy is built beside its old one and swapped in,
- * so a bad source changes nothing (Codex round 1). Only `<copy root>/<name>/` folders are
- * touched; nothing else under .claude/ or .agents/ is read or changed.
+ * Every source and every destination is checked first, so a bad source or a link changes
+ * nothing (Codex rounds 1 and 2). Each copy is built in a new staging folder of its own and
+ * swapped in. Only `<copy root>/<name>/` folders and the staging folders are touched;
+ * nothing else under .claude/ or .agents/ is read or changed.
  */
-export function generateSkills(root) {
+export function generateSkills(root, { rename = renameSync } = {}) {
   refuseLinks(root, join(root, sourceRoot));
   const names = folders(join(root, sourceRoot));
   const plan = names.map(name => {
@@ -187,43 +216,47 @@ export function generateSkills(root) {
     if (problems.length) throw new Error(`skills: ${shown(`${sourceRoot}/${name}/SKILL.md`)}: ${problems.join('; ')}; nothing was changed`);
     return { name, files: filesUnder(from).map(file => [relative(from, file), readFileSync(file)]) };
   });
-  const removed = [];
-  for (const copyRoot of copyRoots) refuseLinks(root, join(root, copyRoot));
+  const tracked = new Map(copyRoots.map(copyRoot => [copyRoot, trackedCopies(root, copyRoot)]));
+  const stale = copyRoot => folders(join(root, copyRoot)).filter(name => !names.includes(name) && tracked.get(copyRoot)?.has(name));
   for (const copyRoot of copyRoots) {
-    const tracked = trackedCopies(root, copyRoot);
-    for (const name of folders(join(root, copyRoot))) {
-      if (!names.includes(name) && tracked.has(name)) {
-        rmSync(join(root, copyRoot, name), { recursive: true, force: true });
-        removed.push(`${copyRoot}/${name}`);
-      }
+    refuseLinks(root, join(root, copyRoot));
+    for (const name of [...names, ...stale(copyRoot)]) refuseLinkAt(root, join(root, copyRoot, name));
+  }
+  const removed = [];
+  for (const copyRoot of copyRoots) {
+    for (const name of stale(copyRoot)) {
+      rmSync(join(root, copyRoot, name), { recursive: true, force: true });
+      removed.push(`${copyRoot}/${name}`);
     }
+    mkdirSync(join(root, copyRoot), { recursive: true });
     for (const { name, files } of plan) {
-      const to = join(root, copyRoot, name);
-      const building = join(root, copyRoot, `.${name}.building`);
-      rmSync(building, { recursive: true, force: true });
+      // A new folder of its own: an existing folder with any name is never reused or removed.
+      const building = mkdtempSync(join(root, copyRoot, '.skills-new-'));
       try {
         for (const [rest, bytes] of files) {
           mkdirSync(dirname(join(building, rest)), { recursive: true });
           writeFileSync(join(building, rest), bytes);
         }
-        rmSync(to, { recursive: true, force: true });
-        renameSync(building, to);
+        swapIn(building, join(root, copyRoot, name), rename);
       } finally {
         rmSync(building, { recursive: true, force: true });
       }
     }
   }
-  return { written: names, removed };
+  const unlisted = copyRoots.filter(copyRoot => tracked.get(copyRoot) === null);
+  return { written: names, removed, warning: unlisted.length ? `git could not list the tracked copies in ${unlisted.join(' and ')}, so no stale copy was removed there` : null };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(process.argv[2] ?? join(fileURLToPath(new URL('.', import.meta.url)), '..'));
   try {
     if (!lstatSync(join(root, sourceRoot), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`skills: no ${sourceRoot} folder in ${shown(root)}`);
-    const { written, removed } = generateSkills(root);
+    const { written, removed, warning } = generateSkills(root);
     console.log(`skills: ${written.length} written to ${copyRoots.join(' and ')}${removed.length ? `, ${removed.length} stale removed` : ''}`);
+    if (warning) console.error(`skills: ${warning}`);
   } catch (error) {
-    console.error(error.message);
+    // A file system error can quote a stored path, so the whole message is escaped (Codex round 2).
+    console.error(shown(error.message));
     process.exitCode = 1;
   }
 }
