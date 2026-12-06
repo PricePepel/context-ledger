@@ -1,57 +1,15 @@
 // Card F2: `ledger corrections --draft <kind> --out <new folder>` (docs/evals/F2.md).
 // Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
+// Card F3's own validator, not an imitation of it (Codex round 3).
+import { skillProblems } from '../../scripts/skills.mjs';
 import { draftFiles, writeDraft } from '../../src/corrections-draft.mjs';
+import { childEnv, execute, kindOf, marker, scratch, terms, writeAll } from './corrections-draft-fixtures.mjs';
 import { cp, ledgerWith, run } from './corrections-fixtures.mjs';
-
-const execute = promisify(execFile);
-const marker = 'SECRET-EXCERPT-TEXT';
-const kindOf = (id, home, extra = {}) => ({
-  id, label: 'Unsafe text output', home, repeated: true, corrections: 3, sessions: 2,
-  citations: [
-    { sessionId: 'abcdef0123456789', key: 'k1', line: 4, excerpt: `${marker} one` },
-    { sessionId: 'fedcba9876543210', key: 'k2', line: 9, excerpt: `${marker} two` },
-    { sessionId: `bad${cp(0x1b)}id;rm`, key: 'k3', line: 2, excerpt: `${marker} three` },
-  ],
-  ...extra,
-});
-const terms = ['innerhtml', 'escape'];
-// A nested node --test reports to the parent runner unless this is cleared.
-const { NODE_TEST_CONTEXT: _parent, ...childEnv } = process.env;
-// Card F3's SKILL.md rules (scripts/skills.mjs on its branch): a slug name matching the folder,
-// at most 64 characters, and a one-line description of 1 to 1,024 characters.
-function skillProblems(folder, text) {
-  const [, front] = text.match(/^---\n([\s\S]*?)\n---\n/u) ?? [];
-  if (!front) return ['no front matter'];
-  const field = key => front.match(new RegExp(`^${key}: (.*)$`, 'mu'))?.[1];
-  const problems = [];
-  if (field('name') !== `"${folder}"` ||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(folder) || folder.length > 64) problems.push('name');
-  // Valid YAML too (Codex round 1): a double-quoted value with no quote or backslash inside,
-  // since a plain value holding ": " is not YAML.
-  const quoted = /^"([^"\\]*)"$/u.exec(field('description') ?? '');
-  if (!quoted) return [...problems, 'description must be a double-quoted YAML value'];
-  const description = quoted[1];
-  if (!description.trim() || [...description].length > 1024) problems.push('description');
-  return problems;
-}
-const scratch = t => {
-  const dir = mkdtempSync(join(tmpdir(), 'ledger-f2-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-};
-const writeAll = (root, files) => {
-  for (const [path, text] of files) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-};
 
 test('E1: a check kind drafts a rule stub and a test that runs and passes', async t => {
   const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
@@ -104,10 +62,11 @@ test('E5: drafts hold counts, terms and citations, never excerpt text, and store
     assert.doesNotMatch(readme, /bad|;rm/u, `${home}: a session ID with other characters is left out`);
     assert.match(readme, /1 citation left out/u);
     assert.match(readme, /Nothing outside this folder was changed/u);
-    for (const [path, text] of files) if (!path.endsWith(".test.mjs")) assert.match(text, /inner html/u, `${home}: ${path} names the terms`);
+    // The term is kept as F1 matched it; the character that does not print is shown by its code (Codex round 3).
+    for (const [path, text] of files) if (!path.endsWith('.mjs')) assert.match(text, /inner\{U\+2028\}html/u, `${home}: ${path} names the terms`);
   }
-  const stub = draftFiles(hostile, ['a"b\\c']).get('scripts/check-rules/unsafe-output.mjs');
-  assert.match(stub, /\["a\\"b\\\\c"\]/u, 'terms are written as JSON');
+  const stub = draftFiles(hostile, ['a"b\\c', `inner${cp(0x2028)}html`, `del${cp(0x7f)}`]).get('scripts/check-rules/unsafe-output.mjs');
+  assert.match(stub, /\["a\\"b\\\\c","inner\\u2028html","del\\u007f"\]/u, 'terms are written as JSON with invisible characters escaped');
 });
 
 test('E6: the command writes the drafts to a new folder and nothing else', async t => {
@@ -133,12 +92,15 @@ test('E6: the command writes the drafts to a new folder and nothing else', async
 
 test('E7: an unknown, missing or once-only kind is refused and nothing is written', async t => {
   const { dir, path } = ledgerWith([
-    { turns: [['user', 'Make the list.'], ['assistant', 'Done.'], ['user', 'No, escape the label first.']] },
+    // Two corrections of one kind in one session: still once-only (Codex round 3).
+    { turns: [['user', 'Make the list.'], ['assistant', 'Done.'], ['user', 'No, escape the label first.'], ['assistant', 'Done.'], ['user', 'Wrong, escape the title too.']] },
     { turns: [['user', 'Make it.'], ['assistant', 'Done.'], ['user', 'Wrong, add a test.']] },
     { turns: [['user', 'Again.'], ['assistant', 'Done.'], ['user', 'You forgot the test again.']] },
   ]);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, 'draft');
+  const unsafe = JSON.parse((await run(path, ['--json'])).stdout).kinds.find(kind => kind.id === 'unsafe-output');
+  assert.deepEqual([unsafe.corrections, unsafe.sessions], [2, 1], 'the fixture has two corrections in one session');
   await assert.rejects(run(path, ['--draft', 'no-such-kind', '--out', out]), error => /No kind no-such-kind in the correction catalogue\./u.test(error.stderr));
   await assert.rejects(run(path, ['--draft', 'Bad Kind', '--out', out]), error => /No kind Bad Kind in the correction catalogue\./u.test(error.stderr));
   await assert.rejects(run(path, ['--draft', 'scope', '--out', out]), error => /No correction of kind scope was found\./u.test(error.stderr));
@@ -191,7 +153,7 @@ test('R2: a failed write leaves nothing at --out, and the same folder can be use
 
 // Codex round 2 regressions.
 test('R3: a kind whose terms have no visible character is refused', () => {
-  assert.throws(() => draftFiles(kindOf('unsafe-output', 'check'), [cp(0x200b), ' ']), /Kind unsafe-output has no term with a visible character; add one to rules\/correction-kinds\.json\./u);
+  assert.throws(() => draftFiles(kindOf('unsafe-output', 'check'), [cp(0x200b), ' ']), /Kind unsafe-output has a term with no visible character; change it in rules\/correction-kinds\.json\./u);
 });
 
 test('R4: an ID that is an Object property gets the rule built from its label, in both homes', () => {
@@ -236,7 +198,8 @@ test('C1: files are written straight inside --out, so the parent never holds a s
     seen.push(path);
     return writeFileSync(path, ...rest);
   });
-  assert.deepEqual(seen.sort(), [...files.keys()].map(path => join(out, path)).sort());
+  assert.deepEqual(seen.sort(), ['DRAFT-NOT-FINISHED.txt', ...files.keys()].map(path => join(out, path)).sort());
+  assert.ok(!existsSync(join(out, 'DRAFT-NOT-FINISHED.txt')), 'the marker is removed once the draft is complete');
 });
 
 test('C1: a failed write or folder removes --out entirely and leaves the parent as it was', t => {
