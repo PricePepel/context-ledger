@@ -244,13 +244,17 @@ test('CR1 round 7 fixes: a short value with punctuation is masked; a field that 
     const latest = store.codeReviewBrief('demo', 'T1').findings.at(-1);
     assert.equal(latest.title, "A title quoting '[REDACTED assigned-secret]' here", tail);
   }
+  // r9.1: any separator may stand before a value that starts with a letter; only a longer word may not.
+  const odd = ['a', '.', '!'].join('');
+  store.recordCodeReview(round([finding(`The fallback is=${odd} here, not ba.! or xa.!`)], { summary: `The setup sets pwd=${odd} too.` }));
+  assert.equal(store.codeReviewBrief('demo', 'T1').findings.at(-1).title, 'The fallback is=[REDACTED assigned-secret] here, not ba.! or xa.!');
   // r7.1: 1,333 copies of a two-character value fit before redaction and not after; nothing is stored.
   const short = ['q', '9'].join('');
   const detail = `${Array(1333).fill(short).join(' ')} z`;
   assert.ok([...detail].length <= 4000);
   assert.throws(() => store.recordCodeReview(round([finding('Many copies', { detail })], { summary: `pwd=${short}` })),
     error => error instanceof InputError && error.message === "Once its secrets are replaced by markers, A finding's detail is too long to show on a review page; shorten it.");
-  assert.equal(store.codeReviewBrief('demo', 'T1').rounds.length, 3);
+  assert.equal(store.codeReviewBrief('demo', 'T1').rounds.length, 4);
 });
 
 test('CR1 round 4 fix: a brief reads one snapshot while another connection writes (r4.1)', async t => {

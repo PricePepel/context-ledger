@@ -120,18 +120,15 @@ function redactTogether(values) {
  * The shared redactor searches for copies of values six characters or longer only, so a short
  * value found after "password:" in one field stayed bare in another (Codex CR1 round 5, r5.1).
  * A review write is a few short fields, so here the value right after the name (the first word
- * of each direct finding, exactly as detected and without closing punctuation), when it is 2 to 5 characters long, is also replaced where it stands
- * as a whole word in any field of the write (r6.1: a two-character value stayed). The value keeps
- * its own punctuation (r7.2: "a!"), losing only quotes and closing marks around it, and must hold a
- * letter or digit; one of letters and digits only is matched on word edges, any other between
- * spaces, quotes and brackets. A one-character value is left: in the review text of
- * docs/evals every one was the detector reading prose ("password=a" in a test's description),
- * and masking or refusing it cut ordinary words or refused real reviews.
+ * of each direct finding, exactly as detected, and again without closing punctuation), when it
+ * is 2 to 5 characters long and holds a letter or digit, is also replaced wherever it stands in
+ * the write and is not part of a longer word: a letter or digit at its edge may not touch
+ * another (rounds 6 to 9: "x7", "a!", "a." and "=a.!" stayed). A one-character value is left: in
+ * the review text of docs/evals every one was the detector reading prose ("password=a" in a
+ * test's description), and masking or refusing it cut ordinary words or refused real reviews.
  */
+const wordCharacter = /[\p{L}\p{N}_]/u;
 const wordEdge = '[\\p{L}\\p{N}_]';
-const wordEdges = [`(?<!${wordEdge})`, `(?!${wordEdge})`];
-// Before: start, a space, a quote or an opening bracket. After: end, a space, a quote, a closing mark.
-const spaceEdges = ['(?<![^\\s"\'`(\\[{<])', '(?![^\\s"\'`,.;:)\\]}>])'];
 function maskShortCopies(originals, out, at) {
   const values = new Map();
   for (const text of originals) {
@@ -146,15 +143,13 @@ function maskShortCopies(originals, out, at) {
   }
   if (!values.size) return out;
   const escape = value => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  return out.map((text, index) => {
-    if (!at.includes(index)) return text;
-    let masked = text;
-    for (const [value, kind] of values) {
-      const [before, after] = /^[\p{L}\p{N}]+$/u.test(value) ? wordEdges : spaceEdges;
-      masked = masked.replace(new RegExp(before + escape(value) + after, 'gu'), `[REDACTED ${kind}]`);
-    }
-    return masked;
+  // Longest first, so "a.!" is masked whole before "a." could be.
+  const ordered = [...values].sort(([a], [b]) => b.length - a.length).map(([value, kind]) => {
+    const before = wordCharacter.test(value[0]) ? `(?<!${wordEdge})` : '';
+    const after = wordCharacter.test(value.at(-1)) ? `(?!${wordEdge})` : '';
+    return [new RegExp(before + escape(value) + after, 'gu'), `[REDACTED ${kind}]`];
   });
+  return out.map((text, index) => (at.includes(index) ? ordered.reduce((masked, [copy, marker]) => masked.replace(copy, marker), text) : text));
 }
 
 /** A finding as a reviewer writes it, checked; repeats is checked against the thread later. */

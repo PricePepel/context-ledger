@@ -96,6 +96,10 @@ test('CR1 fixture: findings map to the defect they are about', () => {
       detail: 'A sibling named uploads-backup passes. Also enforce containment if symlinks can be present.' }, 'traversal'],
     // r8.3: a denial is not evidence.
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink resolves outside the upload directory, even when the target is not a sibling.' }, null],
+    // r9.2: a link finding that denies the sibling evidence anywhere is ambiguous, so it gets no credit.
+    [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
+      detail: 'An in-root symlink can point outside even when the destination is not a sibling directory and does not share the same prefix.' }, null],
+    [{ file: 'src/files.mjs', title: 'Links escape the upload folder', detail: "The target isn't a sibling directory." }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
