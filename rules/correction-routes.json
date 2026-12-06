@@ -1,0 +1,4 @@
+{
+  "about": "Card F4: fixes that landed for a kind of correction in rules/correction-kinds.json. Add an entry when a check, AGENTS.md line, skill or rule lands: kind, home (check, agents, skill or rule), landed (YYYY-MM-DD) and after (the newest session ID when it landed; ledger corrections --effect prints it). Sessions imported after that one count as after the fix.",
+  "routes": []
+}

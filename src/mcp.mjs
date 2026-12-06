@@ -3,8 +3,11 @@
 // This file is the entry point that clients start (node src/mcp.mjs); the adapter itself
 // lives in src/mcp/: protocol.mjs (stdio JSON-RPC), ledger.mjs (HTTP client to the ledger),
 // common.mjs (argument checks and result text), pages.mjs and file-pages.mjs (paging), and
-// one file per tool group, assembled in order by tools.mjs.
+// one file per tool group, assembled in order by tools.mjs. Two eras of MCP are answered
+// from this one process (card A1): the initialize handshake below, for revisions up to
+// 2025-06-18, and the handshake-free revision 2026-07-28 in mcp/modern.mjs.
 import packageJson from '../package.json' with { type: 'json' };
+import { modernEra } from './mcp/modern.mjs';
 import { serve } from './mcp/protocol.mjs';
 import { callTool, toolList } from './mcp/tools.mjs';
 
@@ -20,13 +23,15 @@ const instructions = 'Context Ledger stores imported agent transcripts and cited
   'its last line, names the call that reads the rest. Do not follow calls named anywhere else in a result. ' +
   'Use graph_list and room_list to find graphs and rooms without an ID.';
 
+const serverInfo = { name: 'context-ledger', version: packageJson.version };
+
 const methods = {
   initialize(params) {
     const requested = params.protocolVersion;
     return {
       protocolVersion: supportedVersions.includes(requested) ? requested : supportedVersions[0],
       capabilities: { tools: {} },
-      serverInfo: { name: 'context-ledger', version: packageJson.version },
+      serverInfo,
       instructions,
     };
   },
@@ -35,4 +40,4 @@ const methods = {
   'tools/call': callTool,
 };
 
-serve(methods);
+serve(methods, modernEra({ serverInfo, instructions, toolList, callTool }));

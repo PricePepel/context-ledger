@@ -4,6 +4,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 
 <!-- BEGIN GENERATED: evals (node scripts/docs-index.mjs; do not edit by hand) -->
 - [A0](evals/A0.md): A0 — Agent-to-agent communication analysis (defined 2026-12-01, before the document)
+- [A1](evals/A1.md): A1 — Current MCP revision (defined 2026-12-01, before the code)
 - [A4](evals/A4.md): A4 — Briefing of what changed (defined 2026-12-01, before the code; revised the same day after the first measurement)
 - [C3](evals/C3.md): Cycle 3 — Semantic graph handoff
 - [C10](evals/C10.md): Cycle 10 — Bounded MCP results and discovery (defined 2026-11-11, before implementation)
@@ -19,6 +20,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [D4](evals/D4.md): D4 — Website build demo: hand-off with and without the ledger (defined 2026-11-22, before the code and the run)
 - [D4b](evals/D4b.md): D4b — Scorer edge cases left from D4 review round 12 (defined 2026-11-30, before the fix)
 - [E0](evals/E0.md): E0 — Experience analysis (written 2026-12-02, after the document)
+- [E1](evals/E1.md): E1 — First five minutes (defined 2026-12-01, before the code)
 - [G6](evals/G6.md): G6 — Product and eval review (run 2026-11-17)
 - [G7](evals/G7.md): G7 — Quoted or inferred nodes (defined 2026-11-17, before the code)
 - [G8](evals/G8.md): G8 — One-command agent setup (defined 2026-11-17, before the code; narrowed after review round 3)
@@ -47,6 +49,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [H22](evals/H22.md): H22 — Runtime tests by package, and runtime/AGENTS.md (defined 2026-11-30, before the move)
 - [H23](evals/H23.md): H23 — User docs and contributor docs apart (defined 2026-11-30, before the move)
 - [H24](evals/H24.md): H24 — Renumber the duplicate ADRs (defined 2026-11-30, before the change)
+- [H28](evals/H28.md): H28 — Generated docs stop causing merge conflicts (defined 2026-12-02)
 - [I1](evals/I1.md): I1 — Large-file import from a file path (defined 2026-11-17, before implementation)
 - [I2](evals/I2.md): I2 — Tolerant JSONL parsing (defined 2026-11-17, before implementation)
 - [I3](evals/I3.md): I3 — Codex agent-to-agent messages (defined 2026-11-17, before implementation)
@@ -98,8 +101,10 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [U9](evals/U9.md): U9 — Terminal welcome (defined 2026-11-23, before the code)
 - [U10](evals/U10.md): U10 — An installed copy has the pixel look (defined 2026-11-23, before the code)
 - [U11](evals/U11.md): U11 — First start: sign-in steps and the live GPU (defined 2026-11-23, before the code)
+- [V0](evals/V0.md): V0 — Weights for the harness loop, analysis (defined 2026-12-01, before the document)
 - [W1](evals/W1.md): W1 — Latent team watchdogs: integrity and audits (defined 2026-11-22, before the code)
 - [W3](evals/W3.md): W3 — Calibrated abstention: results on record (code parked, 2026-11-26)
 - [X1](evals/X1.md): X1 — Fable to Astra mediator pilot (defined 2026-11-30, before any run)
+- [X1v3](evals/X1v3.md): X1 v3 — Held-out questions for the shared memory (defined 2026-12-01, before the code and any run)
 - [history](evals/history.md): Evals history
 <!-- END GENERATED: evals -->
