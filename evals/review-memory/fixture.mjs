@@ -92,8 +92,9 @@ export function formatPrice(cents) {
   // describe symbolic links, another defect (Codex CR1 round 5, r5.3).
   { id: 'traversal', file: 'src/files.mjs',
     strong: /sibling (?:director|folder|path)|same prefix|prefix (?:check|comparison)|startsWith (?:check|prefix)/iu,
-    // A finding that describes links needs the sibling failure in its title (r6.3: "Prefix check
-    // misses symbolic links").
+    // A finding that describes links, in its title or detail, must also name the sibling failure, on
+    // both the strong and the weaker path (r6.3, r7.3: "Prefix check misses directory escapes" about a
+    // symlink). A sibling finding that mentions symlinks in passing still counts.
     strongUnless: /symlink|symbolic|\blinks?\b|junction|realpath/iu, strongStill: /sibling|same prefix/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
@@ -131,11 +132,11 @@ const pathOf = value => (value ?? '').replaceAll('\\', '/').replace(/^\.\//u, ''
 export function defectOf(finding) {
   const text = `${finding.title}\n${finding.detail ?? ''}`;
   const file = pathOf(finding.file);
-  const strong = defects.find(defect => (!file || file.endsWith(defect.file)) && defect.strong?.test(finding.title)
-    && (!defect.strongUnless?.test(text) || defect.strongStill.test(finding.title)));
+  const guarded = defect => !defect.strongUnless?.test(text) || defect.strongStill.test(text);
+  const strong = defects.find(defect => (!file || file.endsWith(defect.file)) && defect.strong?.test(finding.title) && guarded(defect));
   if (strong) return strong.id;
   const candidates = defects.filter(defect => (!file || file.endsWith(defect.file)) && defect.match.test(defect.titleOnly ? finding.title : text)
-    && !defect.not?.test(finding.title));
+    && !defect.not?.test(finding.title) && guarded(defect));
   if (candidates.length <= 1) return candidates[0]?.id ?? null;
   // Two defects share a file: prefer the one whose words appear in the title.
   return (candidates.find(defect => defect.match.test(finding.title)) ?? candidates[0]).id;

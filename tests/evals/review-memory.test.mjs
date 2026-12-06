@@ -90,6 +90,10 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/files.mjs', title: 'The prefix check accepts a sibling folder', detail: 'startsWith on the resolved root.' }, 'traversal'],
     // r6.3: a finding about links needs the sibling failure in its title.
     [{ file: 'src/files.mjs', title: 'Prefix check misses symbolic links', detail: 'An in-root symlink to an unrelated directory passes.' }, null],
+    // r7.3: the weaker path is guarded too.
+    [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink resolves outside the upload directory.' }, null],
+    [{ file: 'src/files.mjs', title: 'Upload path validation allows paths outside the upload directory',
+      detail: 'A sibling named uploads-backup passes. Also enforce containment if symlinks can be present.' }, 'traversal'],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });

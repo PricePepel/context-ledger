@@ -55,6 +55,15 @@ const fitsPage = (value, name, max) => {
   return value;
 };
 
+// The same bound on what is stored: a marker is longer than the value it replaces, so a field
+// that fitted before redaction can outgrow a page after it (Codex CR1 round 7, r7.1).
+const fitsAfterRedaction = (value, name, max) => {
+  if (value !== null && resultSize(terminalJson(value)) > max * 4 + 4) {
+    throw new InputError(`Once its secrets are replaced by markers, ${name} is too long to show on a review page; shorten it.`);
+  }
+  return value;
+};
+
 const line = (value, name, max, { optional = false } = {}) => {
   if (value === undefined && optional) return null;
   if (typeof value !== 'string' || !value.isWellFormed() || length(value) < 1 || length(value) > max
@@ -112,19 +121,24 @@ function redactTogether(values) {
  * value found after "password:" in one field stayed bare in another (Codex CR1 round 5, r5.1).
  * A review write is a few short fields, so here the value right after the name (the first word
  * of each direct finding), when it is 2 to 5 characters long, is also replaced where it stands
- * as a whole word in any field of the write (r6.1: a two-character value stayed). The value is
- * trimmed to its letters and digits. A one-character value is left: in the review text of
+ * as a whole word in any field of the write (r6.1: a two-character value stayed). The value keeps
+ * its own punctuation (r7.2: "a!"), losing only quotes and closing marks around it, and must hold a
+ * letter or digit; one of letters and digits only is matched on word edges, any other between
+ * spaces, quotes and brackets. A one-character value is left: in the review text of
  * docs/evals every one was the detector reading prose ("password=a" in a test's description),
  * and masking or refusing it cut ordinary words or refused real reviews.
  */
 const wordEdge = '[\\p{L}\\p{N}_]';
+const wordEdges = [`(?<!${wordEdge})`, `(?!${wordEdge})`];
+// Before: start, a space, a quote or an opening bracket. After: end, a space, a quote, a closing mark.
+const spaceEdges = ['(?<![^\\s"\'`(\\[{<])', '(?![^\\s"\'`,.;:)\\]}>])'];
 function maskShortCopies(originals, out, at) {
   const values = new Map();
   for (const text of originals) {
     for (const span of findSecrets(text)) {
       const first = /^\S+/u.exec(text.slice(span.start, span.end))?.[0] ?? '';
-      const value = first.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, '');
-      if (value.length >= 2 && value.length < 6 && !values.has(value)) values.set(value, span.kind);
+      const value = first.replace(/^["'`(\[{<]+/u, '').replace(/["'`,.;:)\]}>]+$/u, '');
+      if (value.length >= 2 && value.length < 6 && /[\p{L}\p{N}]/u.test(value) && !values.has(value)) values.set(value, span.kind);
     }
   }
   if (!values.size) return out;
@@ -133,7 +147,8 @@ function maskShortCopies(originals, out, at) {
     if (!at.includes(index)) return text;
     let masked = text;
     for (const [value, kind] of values) {
-      masked = masked.replace(new RegExp(`(?<!${wordEdge})${escape(value)}(?!${wordEdge})`, 'gu'), `[REDACTED ${kind}]`);
+      const [before, after] = /^[\p{L}\p{N}]+$/u.test(value) ? wordEdges : spaceEdges;
+      masked = masked.replace(new RegExp(before + escape(value) + after, 'gu'), `[REDACTED ${kind}]`);
     }
     return masked;
   });
@@ -179,6 +194,13 @@ export function checkRound(input) {
   const redacted = redactTogether([round.reviewer, round.summary, ...round.findings.flatMap(finding => texts.map(name => finding[name]))]);
   [round.reviewer, round.summary] = redacted;
   round.findings.forEach((finding, index) => texts.forEach((name, offset) => { finding[name] = redacted[2 + index * texts.length + offset]; }));
+  fitsAfterRedaction(round.reviewer, 'reviewer', 64);
+  fitsAfterRedaction(round.summary, 'summary', 2000);
+  for (const finding of round.findings) {
+    fitsAfterRedaction(finding.title, 'A finding\'s title', 200);
+    fitsAfterRedaction(finding.detail, 'A finding\'s detail', 4000);
+    fitsAfterRedaction(finding.file, 'A finding\'s file', 300);
+  }
   return round;
 }
 
@@ -199,5 +221,7 @@ export function checkResolution(input) {
     by: actor(input.by, 'by'),
   };
   [resolution.note, resolution.by] = redactTogether([resolution.note, resolution.by]);
+  fitsAfterRedaction(resolution.note, 'note', 2000);
+  fitsAfterRedaction(resolution.by, 'by', 64);
   return resolution;
 }
