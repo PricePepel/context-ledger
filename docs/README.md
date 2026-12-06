@@ -71,6 +71,7 @@ Since card H17 each card has three files: its board row in `cards/<ID>.md`, its 
 - [Agent-to-agent communication](a2a-communication.md) (A0): a survey of A2A, MCP, ACP, AGNTCY, ANP, two coding agents and four agent frameworks, where the ledger stands against them, and cards A1 to A9.
 
 - [Experience analysis: one memory, three lanes](experience-analysis.md) (E0): what a new user meets, what the evidence supports, and cards E1 to E9.
+- [Weights for the harness loop](harness-weights.md) (V0): what "weights" can mean for card E10 (weighting traces and memories, or changing a local model's weights), what the ledger already stores, the risks, and cards V1 to V6.
 - Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
 
 ### Brand and video
