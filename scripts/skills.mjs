@@ -82,11 +82,18 @@ export function parseSkill(text) {
   const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/u.test(line));
   if (end === -1) return { error: 'SKILL.md front matter has no closing --- line' };
   const fields = {};
+  let last = null;
   for (const line of lines.slice(1, end)) {
+    // Blank lines and comment lines at column 0 are not part of any value.
+    if (line.trim() === '' || line.startsWith('#')) continue;
     const colon = line.indexOf(':');
+    // A line after name or description that is not a new key continues that value in YAML,
+    // which would read a longer text than the one checked, so it is refused (Codex round 4).
+    if ((last === 'name' || last === 'description') && (colon <= 0 || /^\s/u.test(line))) return { error: `${last}: keep the value on one line; a next line that is indented or not a key continues it in YAML` };
     // Only top-level keys: an indented line belongs to a nested value (Codex round 2).
     if (colon <= 0 || /^\s/u.test(line)) continue;
     const key = line.slice(0, colon).trim();
+    last = key;
     if (Object.hasOwn(fields, key) && (key === 'name' || key === 'description')) return { error: `${key} appears twice` };
     const parsed = scalar(line.slice(colon + 1).trim());
     if (parsed.error && (key === 'name' || key === 'description')) return { error: `${key}: ${parsed.error}` };
@@ -147,7 +154,12 @@ export function checkSkills(files) {
   for (const { root, name } of direct) {
     const path = `${root}/${name}`;
     if (root === sourceRoot) add(path, 'skill', `each entry in ${sourceRoot} must be a skill folder, not a file or link; move it into a skill folder or remove it`);
-    else if (sources.has(name)) add(path, 'skill-copy', `a file stands where the copy of ${shown(`${sourceRoot}/${name}`)} belongs; remove it, then ${regenerate}`);
+    else {
+      // Compared without case: on a case-insensitive checkout a file named Review blocks the
+      // review copy just the same (Codex round 4; R23 is the generator's side).
+      const blocked = [...sources.keys()].find(source => source.toLowerCase() === name.toLowerCase());
+      if (blocked !== undefined) add(path, 'skill-copy', `a file stands where the copy of ${shown(`${sourceRoot}/${blocked}`)} belongs (names that differ only in case are one entry on Windows and macOS); remove it, then ${regenerate}`);
+    }
   }
   for (const [name, source] of sources) {
     if (!source.has('SKILL.md')) {

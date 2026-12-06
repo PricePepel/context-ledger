@@ -177,6 +177,9 @@ function swapIn(building, to, io) {
   } catch (error) {
     if (hadOld) {
       try { io.rename(aside, to); } catch { error.oldAt = aside; }
+    } else {
+      // There was no old copy to keep (Codex round 4).
+      error.noOld = true;
     }
     throw error;
   }
@@ -207,9 +210,9 @@ export function swapAll(staged, io, regenerate) {
       for (const unused of staged.slice(index)) {
         try { rmSync(unused.building, { recursive: true, force: true }); } catch { /* a leftover staging folder is ignored by git (R17) */ }
       }
-      const old = error.oldAt
-        ? `its old copy could not be put back and is at ${shownPath(root, error.oldAt)}, so ${label} is missing until the generator runs again`
-        : 'its old copy was kept';
+      let old = 'its old copy was kept';
+      if (error.oldAt) old = `its old copy could not be put back and is at ${shownPath(root, error.oldAt)}, so ${label} is missing until the generator runs again`;
+      else if (error.noOld) old = `it had no old copy, so ${label} is missing until the generator runs again`;
       const others = done.length ? `${done.join(', ')} ${done.length === 1 ? 'was' : 'were'} already updated` : 'no other copy was changed';
       const extra = leftovers.length ? `; ${leftovers.join('; ')}` : '';
       throw new Error(`skills: could not put ${label} in place (${shown(error.message)}); ${old}; ${others} and no stale copy was removed; ${regenerate} again to finish${extra}`);

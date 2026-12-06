@@ -55,14 +55,20 @@ test('R22 (Medium): a failed swap reports the state each copy is actually in', a
   assert.deepEqual(done.swapped, ['.claude/skills/review', '.agents/skills/review'], 'the installed copy counts as updated');
   assert.match(done.warning ?? '', /the old copy of \.claude\/skills\/review could not be removed and is at \.claude\/skills\/\.skills-new-[^/;]+\.old; delete it/u);
 
-  // The very first install fails: the message still says to run the generator again.
+  // The very first install fails: there was no old copy, and the message says so and says to
+  // run the generator again (Codex round 4: this fixture expected "its old copy was kept").
   const second = scratch(t);
   second.write('skills/review/SKILL.md', skill('review'));
   const failing = () => { throw new Error('busy'); };
   assert.throws(() => generateSkills(second.root, { rename: failing }), error => {
-    assert.match(error.message, /could not put \.claude\/skills\/review in place \(busy\); its old copy was kept; no other copy was changed and no stale copy was removed; run node scripts\/skills\.mjs again to finish/u);
+    assert.match(error.message, /could not put \.claude\/skills\/review in place \(busy\); it had no old copy, so \.claude\/skills\/review is missing until the generator runs again; no other copy was changed and no stale copy was removed; run node scripts\/skills\.mjs again to finish/u);
+    assert.doesNotMatch(error.message, /old copy was kept/u);
     return true;
   });
+  // An old copy that cannot even be moved aside is still in place, and the message says that.
+  second.write('.claude/skills/review/SKILL.md', skill('review', 'Old.'));
+  assert.throws(() => generateSkills(second.root, { rename: failing }), /its old copy was kept/u);
+  assert.equal(readFileSync(join(second.root, '.claude/skills/review/SKILL.md'), 'utf8'), skill('review', 'Old.'));
 
   // Putting the old copy back fails too: the message says the copy is missing and where the old one is.
   const third = scratch(t);
@@ -114,7 +120,11 @@ test('R24 (Medium): a tracked name that is not UTF-8 stops stale removal instead
   assert.deepEqual(trackedFiles(root, '.claude/skills'), { files: null, problem: 'a tracked file name is not UTF-8' });
 });
 
-test('R25 (Low): the CLI escapes any error or warning, and a failed staging write installs nothing', async t => {
+// R25 guards behaviour main already had, so neither half finds a bug there (Codex round 4).
+// R25a fails on main only because runCli was not exported; it would fail if the CLI stopped
+// escaping. R25b fails on main only because main had no writeFile hook; it would fail if a copy
+// were installed before every staging write had succeeded.
+test('R25a (Low): the CLI escapes any error or warning it prints', async t => {
   const { root, write } = scratch(t);
   write('skills/review/SKILL.md', skill('review'));
   const { runCli } = await import('../../scripts/skills.mjs');
@@ -127,7 +137,10 @@ test('R25 (Low): the CLI escapes any error or warning, and a failed staging writ
   assert.equal(printed.length, 3);
   for (const line of printed) assert.doesNotMatch(line, unsafe, line);
   assert.match(printed[0], /EPERM: rename '\\u001b\[31m\\u202ex'/u);
+  assert.match(printed[2], /kept \\u001b\[31m\\u202ey/u);
+});
 
+test('R25b (Low): a staging write that fails after other copies were staged installs nothing', t => {
   // The fourth and last write (the second root's second skill) fails: no copy is installed.
   const other = scratch(t);
   other.write('skills/alpha/SKILL.md', skill('alpha', 'New.'));
@@ -172,7 +185,7 @@ test('R27 (Low): the checker reports a file directly under skills/, and a file w
   files.set('.claude/skills/review', 'a file');
   const found = checkSkills(files).map(({ path, rule, message }) => `${rule} ${path} ${message}`);
   assert.ok(found.includes('skill skills/README.md each entry in skills must be a skill folder, not a file or link; move it into a skill folder or remove it'), found.join('\n'));
-  assert.ok(found.includes('skill-copy .claude/skills/review a file stands where the copy of skills/review belongs; remove it, then run node scripts/skills.mjs'), found.join('\n'));
+  assert.ok(found.includes('skill-copy .claude/skills/review a file stands where the copy of skills/review belongs (names that differ only in case are one entry on Windows and macOS); remove it, then run node scripts/skills.mjs'), found.join('\n'));
   assert.ok(!found.some(line => line.includes('.agents/skills/README.md')), 'another file under a copy root is not the generator\'s');
   const { root, write, stage } = scratch(t, { git: true });
   write('skills/review/SKILL.md', skill('review'));
@@ -210,15 +223,32 @@ test('R28 (Low): a SKILL.md that is a FIFO does not block the run', { skip: proc
   assert.match(failed.stderr, /skills\/review\/SKILL\.md is not a plain file/u);
 });
 
-// The PowerShell parser, when a PowerShell is installed: [] means the text parses.
+// The number of parse errors from a PowerShell run of parserScript, or null when the run gives
+// no success marker: no PowerShell, or a parser it may not call, as in Constrained Language
+// mode, where the call fails on stderr and the old helper read the bare "0" as success (Codex
+// round 4). Errors stop the script, so the marker is printed only once ParseInput has returned.
+const parserScript = "$ErrorActionPreference = 'Stop'; try { $t = $null; $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$t, [ref]$e); 'parsed:' + @($e).Count } catch { 'unavailable' }";
+function parserResult(run) {
+  if (!run || run.error || run.status !== 0) return null;
+  const marker = String(run.stdout ?? '').match(/^parsed:(\d+)\r?$/mu);
+  return marker ? Number(marker[1]) : null;
+}
 function powershellErrors(text) {
-  const script = '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e.Count';
   for (const shell of ['pwsh', 'powershell']) {
-    const run = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { input: text, encoding: 'utf8' });
-    if (!run.error && run.status === 0) return Number(run.stdout.trim());
+    const result = parserResult(spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', parserScript], { input: text, encoding: 'utf8' }));
+    if (result !== null) return result;
   }
   return null;
 }
+
+test('R29b (Low): a parser run with no success marker counts as unavailable, not as a clean parse', () => {
+  assert.equal(parserResult({ status: 0, stdout: '0\r\n', stderr: 'Cannot invoke method. Method invocation is supported only on core types in this language mode.' }), null, 'Constrained Language mode');
+  assert.equal(parserResult({ status: 0, stdout: 'unavailable\r\n' }), null);
+  assert.equal(parserResult({ error: new Error('ENOENT') }), null, 'no PowerShell');
+  assert.equal(parserResult({ status: 1, stdout: 'parsed:0\n' }), null, 'a failed run');
+  assert.equal(parserResult({ status: 0, stdout: 'parsed:0\r\n' }), 0);
+  assert.equal(parserResult({ status: 0, stdout: 'parsed:2\n' }), 2);
+});
 
 test('R29 (Low): the review skill gives a stdin-closing launch for POSIX shells and one PowerShell parses', t => {
   const step = readFileSync('skills/codex-review/SKILL.md', 'utf8').split('\n').find(line => line.startsWith('3. '));
@@ -227,7 +257,54 @@ test('R29 (Low): the review skill gives a stdin-closing launch for POSIX shells 
   assert.equal(posix, 'codex exec --sandbox read-only --json -C . -- "$(cat prompt.txt)" < /dev/null > review.jsonl');
   assert.equal(powershell, 'cmd /c "codex exec --sandbox read-only --json -C . - < prompt.txt > review.jsonl"');
   const errors = powershellErrors(powershell);
-  if (errors === null) return t.skip('no PowerShell installed');
+  if (errors === null) return t.skip("no PowerShell whose parser this test may call (none installed, or Constrained Language mode)");
   assert.equal(errors, 0, 'the PowerShell form parses');
   assert.ok(powershellErrors(posix) > 0, 'the POSIX form does not, which is why both are given');
+});
+
+// Codex round 4 regressions (R30 to R34; R22, R25 and R29 above were changed in that round too).
+test('R30 (Medium): a front matter value continued on the next line is refused', () => {
+  const long = 'x'.repeat(1024);
+  for (const text of [
+    `---\nname: review\ndescription: first\n  ${long}\n---\n`,
+    `---\nname: review\ndescription: first\n\n  ${long}\n---\n`,
+    `---\nname: review\ndescription: first\n${long}\n---\n`,
+    '---\nname: review\n  more\ndescription: d\n---\n',
+  ]) {
+    assert.match(skillProblems('review', text)[0] ?? '', /^(?:name|description): keep the value on one line/u, text.slice(0, 60));
+  }
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\n# a comment\nmetadata:\n  nested: x\n---\n'), [], 'a comment and a nested value under another key are fine');
+});
+
+test('R32 (Medium): the F3 eval opts out of the User\'s view rule with a reason', async () => {
+  const { usersViewProblem } = await import('../../scripts/users-view.mjs');
+  assert.equal(usersViewProblem('F3.md', readFileSync('docs/evals/F3.md', 'utf8')) ?? null, null);
+});
+
+test('R33 (Low): a tracked file under a copy root that differs from a source name only in case is reported', () => {
+  const files = new Map(Object.entries(both('review', 'SKILL.md', skill('review'))));
+  files.delete('.claude/skills/review/SKILL.md');
+  files.set('.claude/skills/Review', 'a file');
+  const found = checkSkills(files).filter(finding => finding.path === '.claude/skills/Review').map(finding => finding.message);
+  assert.deepEqual(found, ['a file stands where the copy of skills/review belongs (names that differ only in case are one entry on Windows and macOS); remove it, then run node scripts/skills.mjs']);
+});
+
+test('R34 (Low): the PowerShell form of step 2 writes the prompt as the script\'s own UTF-8 bytes', t => {
+  const step = readFileSync('skills/codex-review/SKILL.md', 'utf8').split('\n').find(line => line.startsWith('2. '));
+  const posix = step.match(/POSIX shell[^:]*: `([^`]+)`/u)?.[1];
+  const powershell = step.match(/In PowerShell[^:]*: `([^`]+)`/u)?.[1];
+  assert.equal(posix, 'node skills/codex-review/scripts/review-prompt.mjs <card> <round> > prompt.txt');
+  assert.equal(powershell, 'cmd /c "node skills/codex-review/scripts/review-prompt.mjs <card> <round> > prompt.txt"');
+  if (process.platform !== 'win32') return t.skip('cmd and Windows PowerShell are Windows-only');
+  const folder = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const out = join(folder, 'prompt.txt');
+  const command = powershell.replace('<card> <round>', 'F3 2').replace('> prompt.txt', `> ${out}`);
+  const run = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' });
+  if (run.error || run.status !== 0 || !existsSync(out)) return t.skip(`Windows PowerShell could not run the line (${run.error?.message ?? run.stderr?.trim() ?? run.status})`);
+  const written = readFileSync(out);
+  const expected = execFileSync(process.execPath, ['skills/codex-review/scripts/review-prompt.mjs', 'F3', '2']);
+  assert.ok(!written.includes(0), 'no NUL bytes, so not UTF-16');
+  assert.notDeepEqual([...written.subarray(0, 2)], [0xff, 0xfe], 'no UTF-16 byte order mark');
+  assert.ok(written.equals(expected), 'the same bytes the script prints');
 });
