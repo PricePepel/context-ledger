@@ -5,13 +5,17 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { build, run } from '../../scripts/docs-index.mjs';
-import { hasUsersView, readLists, usersViewProblem, usersViewProblems } from '../../scripts/users-view.mjs';
+import { baselinePath, hasUsersView, readLists, usersViewProblem, usersViewProblems } from '../../scripts/users-view.mjs';
+
+// The repository root, from this file's place in it, not from the working directory.
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 // The baseline as F5 committed it: the lists may shrink, never grow (Codex round 1).
 const originalEvals = ["A0.md","A1.md","A4.md","C3.md","C10.md","C11.md","C12.md","C15.md","D2.md","D3.md","D4.md","D4b.md","E0.md","E1.md","G7.md","G11.md","G12.md","H9.md","H11.md","H12.md","H14.md","H18.md","H19.md","H23.md","I1.md","I2.md","I3.md","K1.md","K2.md","L2.md","L3.md","L4.md","L5.md","O1.md","P1b.md","P1c.md","P1d.md","P1e.md","P1f.md","P2a.md","P2b.md","P2c.md","P3.md","P3b.md","P4b.md","P4e.md","P5a.md","P5b.md","P5e.md","R1.md","R2.md","R3.md","S1.md","S1b.md","T1a.md","U1.md","U2.md","U3.md","U4.md","U4b.md","U6.md","U7.md","U8.md","U9.md","U10.md","U11.md","V0.md"];
 const originalPending = ['A6.md', 'CR1.md', 'W2.md'];
-const committed = readLists(process.cwd());
+const committed = readLists(repoRoot);
 const fence = '`'.repeat(3);
 const generated = Object.fromEntries([['delivery-board', 'board'], ['evals', 'evals'], ['handoff', 'handoff']].map(([file, name]) => [
   `docs/${file}.md`, `# ${file}\n\n<!-- BEGIN GENERATED: ${name} (node scripts/docs-index.mjs; do not edit by hand) -->\n<!-- END GENERATED: ${name} -->\n`,
@@ -31,7 +35,7 @@ const states = "### User's view\n\n- Empty: the page says no sessions yet.\n- Lo
 
 test('E1: an eval that does not name the browser needs nothing', () => {
   assert.equal(usersViewProblem('X1.md', '## X1\n\nA CLI flag.'), null);
-  assert.equal(usersViewProblem('X1.md', '## X1\n\nbrowsers and playwrights are words inside other words? no: browserish, playwrighting.'), null);
+  assert.equal(usersViewProblem('X1.md', '## X1\n\nWords that only contain them: browserish, playwrighting.'), null);
 });
 
 test('E2: a heading with two or more states passes, with either apostrophe', () => {
@@ -76,6 +80,8 @@ test('E6: the repository passes docs-index --check --base, and the baseline only
   const out = execFileSync(process.execPath, ['scripts/docs-index.mjs', '--check', '--base', '0'.repeat(40)], { encoding: 'utf8' });
   assert.doesNotMatch(out, /User's view|users-view-baseline/u);
   assert.equal(committed.problem, undefined);
+  // pending empties as its pull requests close, so only evals shows the file was found.
+  assert.ok(committed.evals.length > 0, 'the lists were read from the repository root');
   assert.ok(committed.evals.every(name => originalEvals.includes(name)), 'no eval was added to the baseline');
   assert.ok(committed.pending.every(name => originalPending.includes(name)), 'no eval was added to pending');
   assert.ok(!committed.evals.includes('F5.md'), 'F5 follows its own rule');
@@ -224,4 +230,37 @@ test('R13: only column-0 items are states, setext lines inside an item stay in i
 test('R14: any opt-out with a reason passes, and punctuation is not a reason', () => {
   assert.equal(usersViewProblem('X1.md', evalText("User's view: none\n\nUser's view: none. CLI only.")), null);
   assert.match(usersViewProblem('X1.md', evalText("User's view: none ()")), /needs a reason/u);
+});
+
+// Claude code-reviewer round regressions (commit 93428a7).
+test('R15: an unclosed "<!--" in inline code or a fence does not hide the section after it', () => {
+  assert.equal(usersViewProblem('X1.md', evalText(`The check ignores \`<!--\` comments.\n\n${states}`)), null, 'inline code');
+  assert.equal(usersViewProblem('X1.md', evalText(`${fence}html\n<!-- x\n${fence}\n\n${states}`)), null, 'fenced block');
+  assert.match(usersViewProblem('X1.md', evalText(`<!-- an unclosed comment block\n\n${states}`)), /needs/u, 'one that starts a line still hides the rest');
+});
+
+test('R16: "browsers" names the browser too', () => {
+  assert.match(usersViewProblem('X1.md', '## X1\n\nWorks in all browsers.\n'), /needs a "User's view" heading/u);
+  assert.match(usersViewProblem('X1.md', '## X1\n\nBROWSERS differ.\n'), /needs/u);
+});
+
+test('R17: "User\'s view-based" and "User\'s view_x" are not the section heading', () => {
+  const items = '\n\n- Empty: nothing.\n- Loaded: a list.';
+  assert.match(usersViewProblem('X1.md', evalText(`### User's view-based checks${items}`)), /needs/u);
+  assert.match(usersViewProblem('X1.md', evalText(`### User's view_x${items}`)), /needs/u);
+  assert.equal(usersViewProblem('X1.md', evalText(`### User's view: the panel${items}`)), null, 'punctuation after it is fine');
+});
+
+test('R18: the baseline lists have no name that origin/main does not have', t => {
+  let text;
+  try {
+    text = execFileSync('git', ['show', `origin/main:${baselinePath}`], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    t.skip(`git or ${baselinePath} at origin/main is unavailable (before F5 merges, the hard-coded lists in E6 are the check)`);
+    return;
+  }
+  const main = JSON.parse(text);
+  const added = field => committed[field].filter(name => !(main[field] ?? []).includes(name));
+  assert.deepEqual(added('evals'), [], 'no eval was added to the baseline');
+  assert.deepEqual(added('pending'), [], 'no eval was added to pending');
 });

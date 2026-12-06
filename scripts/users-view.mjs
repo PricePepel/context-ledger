@@ -9,26 +9,32 @@ export const baselinePath = 'scripts/users-view-baseline.json';
 
 // The section is read in one fixed format, not as all of Markdown (eval clarification, after
 // Codex round 3: reading every Markdown container by hand kept missing cases).
-const browserFeature = /\b(?:playwright|browser)\b/iu;
+const browserFeature = /\b(?:playwright|browsers?)\b/iu;
 const apostrophe = `['${String.fromCodePoint(0x2019)}]`;
 // At column 0: two to four #, one space, "User's view", then anything.
-const heading = new RegExp(`^#{2,4} User${apostrophe}s view(?![\\p{L}\\p{N}])`, 'iu');
+const heading = new RegExp(`^#{2,4} User${apostrophe}s view(?![\\p{L}\\p{N}_-])`, 'iu');
 const anyHeading = /^#{1,6}(?: |$)/u;
 const listItem = /^(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)$/u;
 const none = new RegExp(`^User${apostrophe}s view:[ \\t]*none(?![\\p{L}\\p{N}_-])(.*)$`, 'iu');
 const hasWord = /[\p{L}\p{N}]/u;
 
-// The text with every HTML comment, on one line or several, blanked out (newlines kept so
-// line numbers hold), then the lines outside code fences (H17's shared scan).
+// The lines outside code fences and comment blocks that start a line (H17's shared scan),
+// then with every remaining closed HTML comment, on one line or several, blanked out
+// (newlines kept so line numbers hold). Fences go first, so a "<!--" inside one cannot hide
+// the rest of the file. An unclosed "<!--" counts only where it starts a line (a CommonMark
+// HTML block, which proseLines already drops); elsewhere, as in inline code `<!--`, the line
+// is left as it is (Claude code-reviewer round).
 function readable(text) {
-  const uncommented = text.replace(/<!--[\s\S]*?(?:-->|$)/gu, comment => comment.replace(/[^\n]/gu, ' '));
-  return proseLines(uncommented).map(({ number, bare }) => ({ number, bare }));
+  const prose = proseLines(text);
+  const joined = prose.map(line => line.bare).join('\n');
+  const uncommented = joined.replace(/<!--[\s\S]*?-->/gu, comment => comment.replace(/[^\n]/gu, ' ')).split('\n');
+  return prose.map(({ number }, at) => ({ number, bare: uncommented[at] }));
 }
 
 const blank = line => line.bare.trim() === '';
 const indented = line => /^[ \t]/u.test(line.bare);
 
-/** The number of states (column-0 list items with visible text) under the first User's view heading that has any. */
+/** The number of states (column-0 list items with visible text) under the User's view heading at start; every such heading is checked. */
 function stateCount(lines, start) {
   let at = start + 1;
   while (at < lines.length && blank(lines[at])) at += 1;
