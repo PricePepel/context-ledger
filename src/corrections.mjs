@@ -48,9 +48,11 @@ export function checkCatalogue(value) {
   // Either signal list may be empty, but not both (Codex round 2: the eval asks for lists, not non-empty ones).
   const start = stringList(signals.start, 'signals.start', { required: false });
   const everywhere = stringList(signals.anywhere, 'signals.anywhere', { required: false });
-  if (start.length + everywhere.length === 0) throw new Error('Correction catalogue: signals needs at least one start or anywhere phrase.');
   // Optional: phrases that only look like a correction ("i don't", "no thanks"). A signal inside one does not count.
   const exceptions = signals.exceptions === undefined ? [] : stringList(signals.exceptions, 'signals.exceptions', { required: false });
+  // Optional (card F6): start phrases that do not count when the agent's turn ended with a question
+  // mark, because then "no" answers the question rather than correcting the work.
+  const unlessAsked = signals.startUnlessAsked === undefined ? [] : stringList(signals.startUnlessAsked, 'signals.startUnlessAsked', { required: false });
   if (!Array.isArray(value.kinds) || value.kinds.length === 0) throw new Error('Correction catalogue: kinds must be a non-empty list.');
   const seen = new Set();
   const kinds = value.kinds.map((kind, index) => {
@@ -65,11 +67,20 @@ export function checkCatalogue(value) {
       throw new Error(`Correction catalogue: ${kind.id} home must be check, agents, skill or rule.`);
     }
     const terms = stringList(kind.terms, `${kind.id}.terms`);
-    // Terms are kept for card F2's drafts.
-    return { id: kind.id, label: kind.label, home: kind.home, terms, patterns: terms.map(term => anywhere(term)) };
+    // Optional (card F6): phrases that mark a correction on their own and sort it into this kind
+    // ("make it my voice" is one without any "no" or "don't").
+    const own = kind.signals === undefined ? [] : stringList(kind.signals, `${kind.id}.signals`, { required: false });
+    // Terms are kept for card F2's drafts. A kind's own signals sort into it as its terms do.
+    return { id: kind.id, label: kind.label, home: kind.home, terms, signals: own, patterns: [...terms, ...own].map(term => anywhere(term)) };
   });
+  const own = kinds.flatMap(kind => kind.signals);
+  // Any signal list may be empty, but not all of them (Codex round 2: the eval asks for lists, not non-empty ones).
+  if (start.length + everywhere.length + unlessAsked.length + own.length === 0) {
+    throw new Error('Correction catalogue: signals needs at least one start or anywhere phrase.');
+  }
   return {
-    signals: [...start.map(atStart), ...everywhere.map(phrase => anywhere(phrase, 'giu'))],
+    signals: [...start.map(atStart), ...everywhere.map(phrase => anywhere(phrase, 'giu')), ...own.map(phrase => anywhere(phrase, 'giu'))],
+    unlessAsked: unlessAsked.map(atStart),
     exceptions: exceptions.map(phrase => anywhere(phrase, 'giu')),
     kinds,
   };
@@ -129,7 +140,10 @@ export function classify(message, previous, catalogue) {
   const plain = straightApostrophes(message.text);
   // The whole message is matched, so no word is cut by the window (Codex round 1).
   const exceptions = spansOf(plain, catalogue.exceptions);
-  if (!catalogue.signals.some(pattern => signalled(plain, pattern, exceptions))) return undefined;
+  // Card F6: after a question, "no" answers it, so the startUnlessAsked phrases are left out.
+  const asked = typeof previous.text === 'string' && previous.text.trimEnd().endsWith('?');
+  const signals = asked ? catalogue.signals : [...catalogue.signals, ...(catalogue.unlessAsked ?? [])];
+  if (!signals.some(pattern => signalled(plain, pattern, exceptions))) return undefined;
   const kind = catalogue.kinds.find(entry => entry.patterns.some(pattern => pattern.test(plain)));
   return kind ? kind.id : null;
 }
@@ -145,13 +159,27 @@ export function findCorrections(sessions, catalogue) {
   const found = new Map(catalogue.kinds.map(kind => [kind.id, { kind, citations: [], sessions: new Set() }]));
   let corrections = 0;
   let unsorted = 0;
+  let copies = 0;
   let seen = 0;
+  // Card F6: a forked or resumed session repeats its parent's messages with the same message keys,
+  // so a correction whose key was already counted in another session is a copy and counts once.
+  // Messages without a key are never copies; equal words in two sessions still count twice.
+  const firstSession = new Map();
   for (const session of sessions) {
     seen += 1;
     const messages = session.messages ?? [];
     messages.forEach((message, index) => {
       const kind = classify(message, messages[index - 1], catalogue);
       if (kind === undefined) return;
+      const key = typeof message.key === 'string' && message.key !== '' ? message.key : undefined;
+      if (key !== undefined) {
+        const first = firstSession.get(key);
+        if (first !== undefined && first !== session.id) {
+          copies += 1;
+          return;
+        }
+        firstSession.set(key, session.id);
+      }
       corrections += 1;
       if (kind === null) {
         unsorted += 1;
@@ -169,7 +197,7 @@ export function findCorrections(sessions, catalogue) {
       corrections: citations.length, sessions: ids.size, citations,
     }))
     .sort((a, b) => b.sessions - a.sessions || b.corrections - a.corrections || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { sessions: seen, corrections, unsorted, kinds };
+  return { sessions: seen, corrections, unsorted, copies, kinds };
 }
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -181,7 +209,8 @@ const line = (strings, ...values) => strings.reduce((out, text, index) => out + 
 export function correctionsReport(result) {
   if (result.sessions === 0) return 'corrections: no imported sessions';
   if (result.corrections === 0) return line`corrections: none found in ${plural(result.sessions, 'session')}`;
-  const lines = [line`corrections: ${result.corrections} in ${plural(result.sessions, 'session')} (${result.unsorted} not sorted)`];
+  const copies = result.copies > 0 ? `, ${Number(result.copies)} ${result.copies === 1 ? 'copy' : 'copies'} from forked sessions left out` : '';
+  const lines = [line`corrections: ${result.corrections} in ${plural(result.sessions, 'session')} (${result.unsorted} not sorted${copies})`];
   const repeated = result.kinds.filter(kind => kind.repeated);
   if (repeated.length === 0) lines.push('No kind came back in a second session yet.');
   for (const kind of repeated) {
