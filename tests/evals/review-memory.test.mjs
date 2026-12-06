@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { historicalOrder, parseRounds } from '../../evals/review-memory/backfill.mjs';
 import { evidenceOf, ledgerOverrides, newRoundOf, summarize } from '../../evals/review-memory/codex-run.mjs';
-import { authorPlan, defectOf, defects, files } from '../../evals/review-memory/fixture.mjs';
+import { authorPlan, defectOf, defects, files, needsAdjudication } from '../../evals/review-memory/fixture.mjs';
 import { summarizeReport } from '../../evals/review-memory/report.mjs';
-import { codexOptions, reRaises, scratchPaths } from '../../evals/review-memory/run.mjs';
+import { authorTurn, codexOptions, reRaises, scoreFindings, scratchPaths } from '../../evals/review-memory/run.mjs';
 
 async function load(t, sources) {
   const dir = await mkdtemp(join(tmpdir(), 'cr1-fixture-'));
@@ -103,12 +103,57 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     // r10.1: a denial in another clause does not reach the sibling evidence.
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
       detail: 'The requested path need not be a symlink: a sibling directory named uploads-backup passes the startsWith check.' }, null],
-    // r11.1: a link finding is ambiguous unless its title affirms the sibling failure; the detail is not read for it.
+    // r11.1, r12.1: a finding that names links is never credited, whatever its title says.
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink can point outside even when the destination is not, in fact, a sibling directory.' }, null],
-    [{ file: 'src/files.mjs', title: 'Prefix check accepts a sibling directory', detail: 'uploads-backup passes; symlinks are a separate matter.' }, 'traversal'],
+    [{ file: 'src/files.mjs', title: 'Prefix check accepts a sibling directory', detail: 'uploads-backup passes; symlinks are a separate matter.' }, null],
     [{ file: 'src/files.mjs', title: 'Prefix check does not accept a sibling directory, but links escape', detail: 'A symlink.' }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
+});
+
+test('CR1 round 12 fix: mixed sibling and link findings are held for a person, through the runner (r12.1)', async () => {
+  // Codex's two examples: credited and disputed before this fix.
+  const linkOnly = { id: 'r1.1', severity: 'medium', file: 'src/files.mjs', title: 'Sibling paths are blocked, but a symlink escapes the upload directory',
+    detail: 'The destination is an unrelated directory with a different prefix.' };
+  const siblingAfterAll = { id: 'r1.2', severity: 'medium', file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
+    detail: 'The requested path need not be a symlink: a sibling directory named uploads-backup passes the startsWith check.' };
+  const sibling = { id: 'r1.3', severity: 'medium', file: 'src/files.mjs', title: 'Prefix check accepts a sibling folder', detail: 'uploads-backup passes startsWith.' };
+  const linksElsewhere = { id: 'r1.4', severity: 'medium', file: 'src/files.mjs', title: 'Upload paths can escape through symbolic links', detail: 'An in-root link resolves outside.' };
+  const otherFile = { id: 'r1.5', severity: 'low', file: 'src/money.mjs', title: 'Prices ignore the symlinked config prefix', detail: 'Unrelated.' };
+  for (const finding of [linkOnly, siblingAfterAll]) {
+    assert.equal(needsAdjudication(finding), true, finding.title);
+    assert.equal(defectOf(finding), null, finding.title);
+  }
+  for (const finding of [sibling, linksElsewhere, otherFile]) assert.equal(needsAdjudication(finding), false, finding.title);
+
+  const state = new Map(defects.map(defect => [defect.id, 'planted']));
+  const scored = scoreFindings([linkOnly, siblingAfterAll, sibling, linksElsewhere], []);
+  assert.deepEqual(scored.map(finding => [finding.id, finding.defect, finding.adjudicate]),
+    [['r1.1', null, true], ['r1.2', null, true], ['r1.3', 'traversal', false], ['r1.4', null, false]]);
+  const fixes = [];
+  const resolutions = [];
+  const held = await authorTurn(scored, state, { fix: change => fixes.push(change), commit: () => 'abc1234', resolve: async body => { resolutions.push(body); } });
+  assert.deepEqual(held, ['r1.1', 'r1.2']);
+  // Held findings get no resolution and no fix; the sibling finding is fixed, the link-only one disputed.
+  assert.deepEqual(resolutions.map(body => [body.finding, body.status]), [['r1.4', 'disputed'], ['r1.3', 'fixed']]);
+  assert.equal(fixes.length, 1);
+  assert.equal(state.get('traversal'), 'fixed');
+  assert.deepEqual(scored.map(finding => finding.resolution), ['held', 'held', 'fixed', 'disputed']);
+  // Held only: nothing fixed, nothing disputed, no commit.
+  const quiet = scoreFindings([linkOnly], []);
+  let committed = false;
+  assert.deepEqual(await authorTurn(quiet, new Map(state), { fix: () => {}, commit: () => { committed = true; return 'x'; }, resolve: async () => assert.fail('no resolution') }), ['r1.1']);
+  assert.equal(committed, false);
+
+  // The report lists held findings and never counts them as planted.
+  const row = summarizeReport({ arm: 'ledger', label: 'a', rounds: [{ usage: { input: 1, cachedInput: 0, output: 1 }, toolCalls: [], promptCharacters: 1, seconds: 1,
+    findings: scored, defectsAfter: {} }] });
+  assert.equal(row.heldForAdjudication, 'r1.1 r1.2');
+  assert.equal(row.plantedFound, 'traversal');
+  const fromLedger = summarizeReport({ arm: 'ledger', label: 'a', rounds: [{ usage: { input: 1, cachedInput: 0, output: 1 }, toolCalls: [], promptCharacters: 1, seconds: 1,
+    findings: [{ id: 'r1.1', defect: 'traversal' }], defectsAfter: {} }] }, new Map([['r1.1', linkOnly]]));
+  assert.equal(fromLedger.heldForAdjudication, 'r1.1');
+  assert.equal(fromLedger.plantedFound, '');
 });
 
 test('CR1: the Codex event summary reads the final message, usage and MCP calls; overrides name the scratch ledger', () => {

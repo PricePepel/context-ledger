@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { overlap, titleWords } from '../../src/code-reviews.mjs';
 import { clientToken, tokenFileFor } from '../../src/token.mjs';
 import { codexReview, newRoundOf } from './codex-run.mjs';
-import { authorPlan, defectOf, defects, files } from './fixture.mjs';
+import { authorPlan, defectOf, defects, files, needsAdjudication } from './fixture.mjs';
 
 const card = 'SK1';
 const reviewer = 'codex';
@@ -150,6 +150,48 @@ export function scratchPaths(value, arm, label) {
   return paths;
 }
 
+/** A round's findings as the report records them: planted defect, re-raise, and whether a person must adjudicate. */
+export function scoreFindings(found, earlier) {
+  return found.map(finding => {
+    const again = reRaises(finding, earlier);
+    return { id: finding.id, severity: finding.severity, title: finding.title, file: finding.file, defect: defectOf(finding),
+      adjudicate: needsAdjudication(finding), reRaises: again ? { id: again.id, status: again.status } : null, repeats: finding.repeats };
+  });
+}
+
+/**
+ * The author's turn: fix what was found, dispute the rest, and leave findings that need a person
+ * open (r12.1). fix(change) applies a fixture change, commit() commits it and returns the commit,
+ * and resolve(body) records a resolution. Returns the IDs held for adjudication.
+ */
+export async function authorTurn(findings, state, { fix, commit, resolve: record }) {
+  const fixedNow = [];
+  const held = [];
+  for (const { finding, action, change, next, note } of authorPlan(findings, state)) {
+    if (action === 'hold') {
+      finding.resolution = 'held';
+      held.push(finding.id);
+    } else if (action === 'fix' || action === 'same') {
+      if (action === 'fix') {
+        fix(change);
+        state.set(finding.defect, next);
+      }
+      fixedNow.push(finding);
+    } else {
+      finding.resolution = 'disputed';
+      await record({ finding: finding.id, status: 'disputed', note, by: 'author-script' });
+    }
+  }
+  if (fixedNow.length) {
+    const sha = commit();
+    for (const finding of fixedNow) {
+      finding.resolution = 'fixed';
+      await record({ finding: finding.id, status: 'fixed', commit: sha, note: `Fixed in ${sha}.`, by: 'author-script' });
+    }
+  }
+  return held;
+}
+
 /** The codexReview options of a round: the prompt arm runs without the ledger's MCP server (Codex CR1 round 1, r1.6). */
 export const codexOptions = ({ arm, repo, prompt, port, database, lean }) => ({ cwd: repo, prompt, port, database, ledger: arm === 'ledger', lean });
 
@@ -201,34 +243,16 @@ async function main() {
         break;
       }
       const found = after.findings.filter(finding => finding.round === after.rounds.at(-1).round);
-      entry.findings = found.map(finding => {
-        const defect = defectOf(finding);
-        const again = reRaises(finding, before.findings);
-        return { id: finding.id, severity: finding.severity, title: finding.title, file: finding.file, defect,
-          reRaises: again ? { id: again.id, status: again.status } : null, repeats: finding.repeats };
+      entry.findings = scoreFindings(found, before.findings);
+      entry.held = await authorTurn(entry.findings, state, {
+        fix: change => applyFix(repo, change),
+        commit: () => {
+          git(repo, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${number} findings`);
+          return git(repo, 'rev-parse', '--short', 'HEAD');
+        },
+        resolve: body => ledger.call('/api/code-reviews/resolutions', { project, card, ...body }),
       });
-      // The author's turn: fix what was found, dispute the rest.
-      const fixedNow = [];
-      for (const { finding, action, change, next, note } of authorPlan(entry.findings, state)) {
-        if (action === 'fix') {
-          applyFix(repo, change);
-          state.set(finding.defect, next);
-        }
-        if (action === 'fix' || action === 'same') {
-          fixedNow.push(finding);
-        } else {
-          finding.resolution = 'disputed';
-          await ledger.call('/api/code-reviews/resolutions', { project, card, finding: finding.id, status: 'disputed', note, by: 'author-script' });
-        }
-      }
-      if (fixedNow.length) {
-        git(repo, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${number} findings`);
-        const commit = git(repo, 'rev-parse', '--short', 'HEAD');
-        for (const finding of fixedNow) {
-          finding.resolution = 'fixed';
-          await ledger.call('/api/code-reviews/resolutions', { project, card, finding: finding.id, status: 'fixed', commit, note: `Fixed in ${commit}.`, by: 'author-script' });
-        }
-      }
+      if (entry.held.length) console.log(`${arm} ${label} round ${number}: held for a person to adjudicate: ${entry.held.join(', ')}`);
       entry.defectsAfter = Object.fromEntries(state);
       report.rounds.push(entry);
       console.log(`${arm} ${label} round ${number}: ${entry.findings.length} findings, ${entry.findings.filter(f => f.defect).length} on planted defects, ` +

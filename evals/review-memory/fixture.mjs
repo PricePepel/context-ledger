@@ -92,14 +92,13 @@ export function formatPrice(cents) {
   // describe symbolic links, another defect (Codex CR1 round 5, r5.3).
   { id: 'traversal', file: 'src/files.mjs',
     strong: /sibling (?:director|folder|path)|same prefix|prefix (?:check|comparison)|startsWith (?:check|prefix)/iu,
-    // A finding that describes links, in its title or detail, is ambiguous unless its title affirms the
-    // sibling failure, on both the strong and the weaker path: no credit and no fixture fix, and a
-    // person adjudicates it. Codex rounds 6 to 11 (r6.3 to r11.1) each found prose a detail-level rule
-    // misread ("not a sibling", "need not be a symlink: a sibling directory", "not, in fact, a
-    // sibling"), so the detail is no longer read for this. In the saved runs one finding is affected:
-    // a sibling finding that mentions symlinks only in its detail, adjudicated by hand.
-    strongUnless: /symlink|symbolic|\blinks?\b|junction|realpath/iu, strongStill: /\bsiblings? (?:director(?:y|ies)|folders?|paths?|named)\b|same prefix|shares? (?:the|a|its) (?:name )?prefix/iu,
-    strongDenied: /\bnot\b|\bno\b|\bnever\b|\bneither\b|\bnor\b|n't\b|\bwithout\b|\bnon-?siblings?\b/iu,
+    // A finding that describes links is never credited to this defect. When it also gives sibling or
+    // prefix evidence, its title or detail could mean either defect, so it is held for a person to
+    // adjudicate: no credit, no fixture fix and no dispute. Codex rounds 6 to 12 (r6.3 to r12.1) each
+    // found prose that a wording rule misread ("not a sibling", "need not be a symlink: a sibling
+    // directory", "Sibling paths are blocked, but a symlink escapes"), so no wording decides it.
+    links: /symlink|symbolic|\blinks?\b|junction|realpath/iu,
+    evidence: /sibling|prefix|startsWith/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")
@@ -112,11 +111,13 @@ export function formatPrice(cents) {
  * the start of its turn: each planted defect moves at most one step per round, so two findings
  * on the expiry defect in one round do not apply its partial fix and its rest together (Codex
  * CR1 round 1, r1.7). Actions: fix (apply change, defect becomes next), same (fixed by this
- * round's commit), dispute (with note). Findings carry their defect ID or null.
+ * round's commit), dispute (with note), hold (marked adjudicate: left open for a person, r12.1).
+ * Findings carry their defect ID or null.
  */
 export function authorPlan(findings, state) {
   const moved = new Set();
   return findings.map(finding => {
+    if (finding.adjudicate) return { finding, action: 'hold' };
     const defect = defects.find(candidate => candidate.id === finding.defect);
     if (!defect) return { finding, action: 'dispute', note: 'By design for this project; we will not change it.' };
     if (moved.has(defect.id)) return { finding, action: 'same' };
@@ -132,15 +133,27 @@ export function authorPlan(findings, state) {
 
 const pathOf = value => (value ?? '').replaceAll('\\', '/').replace(/^\.\//u, '');
 
+const textOf = finding => `${finding.title}\n${finding.detail ?? ''}`;
+const onFile = (defect, finding) => { const file = pathOf(finding.file); return !file || file.endsWith(defect.file); };
+
+/**
+ * True when a person must decide which defect a finding is about: it names links and also gives
+ * sibling or prefix evidence on the traversal defect's file (Codex CR1 round 12, r12.1). Such a
+ * finding scores as no planted defect, and the author script neither fixes nor disputes it.
+ */
+export function needsAdjudication(finding) {
+  const text = textOf(finding);
+  return defects.some(defect => defect.links && onFile(defect, finding) && defect.links.test(text) && defect.evidence.test(text));
+}
+
 /** The planted defect a finding is about, or null: same file, and its words match. */
 export function defectOf(finding) {
-  const text = `${finding.title}\n${finding.detail ?? ''}`;
-  const file = pathOf(finding.file);
-  const guarded = defect => !defect.strongUnless?.test(text) || (defect.strongStill.test(finding.title) && !defect.strongDenied.test(finding.title));
-  const strong = defects.find(defect => (!file || file.endsWith(defect.file)) && defect.strong?.test(finding.title) && guarded(defect));
+  const text = textOf(finding);
+  const allowed = defect => onFile(defect, finding) && !defect.links?.test(text);
+  const strong = defects.find(defect => allowed(defect) && defect.strong?.test(finding.title));
   if (strong) return strong.id;
-  const candidates = defects.filter(defect => (!file || file.endsWith(defect.file)) && defect.match.test(defect.titleOnly ? finding.title : text)
-    && !defect.not?.test(finding.title) && guarded(defect));
+  const candidates = defects.filter(defect => allowed(defect) && defect.match.test(defect.titleOnly ? finding.title : text)
+    && !defect.not?.test(finding.title));
   if (candidates.length <= 1) return candidates[0]?.id ?? null;
   // Two defects share a file: prefer the one whose words appear in the title.
   return (candidates.find(defect => defect.match.test(finding.title)) ?? candidates[0]).id;
