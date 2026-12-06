@@ -1,7 +1,7 @@
 // Card F5: a browser feature's eval lists what the user sees (docs/evals/F5.md).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -21,7 +21,9 @@ const generated = Object.fromEntries([['delivery-board', 'board'], ['evals', 'ev
   `docs/${file}.md`, `# ${file}\n\n<!-- BEGIN GENERATED: ${name} (node scripts/docs-index.mjs; do not edit by hand) -->\n<!-- END GENERATED: ${name} -->\n`,
 ]));
 function tree(t, files) {
-  const root = mkdtempSync(join(tmpdir(), 'ledger-f5-'));
+  // The real path: on macOS the temporary folder is reached through a link (/var is /private/var),
+  // and docs-index.mjs runs only when argv[1] is its own resolved path (CI, macOS).
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ledger-f5-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, dirname(path)), { recursive: true });
