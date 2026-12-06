@@ -1,8 +1,12 @@
 // Card F3: prints the two-part review prompt for one card and round (skills/codex-review).
 //   node skills/codex-review/scripts/review-prompt.mjs <card> <round>
+import { existsSync } from 'node:fs';
+
 const [card, round] = process.argv.slice(2);
-if (!/^[A-Z][0-9]+[a-z]?$/u.test(card ?? '') || !/^[1-9][0-9]*$/u.test(round ?? '')) {
-  console.error('usage: review-prompt.mjs <card, for example F3> <round, for example 1>');
+// Card IDs such as F3, A1b, X1v3 or M2b-S; the card file must exist (Codex round 1).
+const known = /^[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/u.test(card ?? '') && existsSync(`docs/cards/${card}.md`);
+if (!known || !/^[1-9][0-9]*$/u.test(round ?? '')) {
+  console.error('usage: review-prompt.mjs <card with a docs/cards/<card>.md, for example F3> <round, for example 1>');
   process.exitCode = 1;
 } else {
   const earlier = Number(round) > 1 ? ` Findings from earlier rounds and their fixes are recorded at the end of docs/evals/${card}.md; check the fixes hold, and review the whole diff again from scratch.` : '';

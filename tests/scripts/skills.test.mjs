@@ -1,7 +1,7 @@
 // Card F3: one skill source, two generated copies (docs/evals/F3.md).
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -13,6 +13,14 @@ const execute = promisify(execFile);
 const skill = (name, description = 'Use when testing.', body = '\n# Steps\n') => `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
 const tree = (entries) => new Map(Object.entries(entries));
 const both = (name, rest, text) => ({ [`skills/${name}/${rest}`]: text, [`.claude/skills/${name}/${rest}`]: text, [`.agents/skills/${name}/${rest}`]: text });
+// A temporary folder with a writer; git: true makes it a repository with nothing staged yet.
+function scratch(t, { git = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  if (git) execFileSync('git', ['init', '-q'], { cwd: root });
+  return { root, write, stage: (...paths) => execFileSync('git', ['add', '--', ...paths], { cwd: root }) };
+}
 
 test('E1: front matter gives the name, the description and the body', () => {
   assert.deepEqual(parseSkill(skill('review', 'Use when: a card is done.')), { name: 'review', description: 'Use when: a card is done.', body: '\n# Steps\n' });
@@ -57,24 +65,28 @@ test('E5: a missing, changed, extra or orphan copy is a finding that says how to
   assert.deepEqual(checkSkills(tree({ 'skills/x/README.md': 'no skill file' })).filter(finding => finding.rule === 'skill').map(finding => finding.message), ['a skill folder needs a SKILL.md']);
 });
 
-test('E6: the generator writes both copies, removes stale ones and touches nothing else', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+test('E6: the generator writes both copies, removes stale tracked ones and touches nothing else', async t => {
+  const { root, write, stage } = scratch(t, { git: true });
   write('skills/review/SKILL.md', skill('review'));
   write('skills/review/scripts/run.mjs', 'console.log(1);\n');
   write('.claude/skills/old/SKILL.md', skill('old'));
+  write('.agents/skills/Old Notes/README.md', 'a tracked copy with a name that is not a slug');
+  stage('.claude/skills/old', '.agents/skills/Old Notes');
+  write('.claude/skills/mine/SKILL.md', skill('mine'));
   write('.claude/skills/review/leftover.md', 'stale file in a live copy');
   write('.claude/settings.local.json', '{"keep":true}');
   write('.claude/worktrees/x/file.txt', 'keep');
   write('.agents/other.md', 'keep');
   const { stdout } = await execute(process.execPath, ['scripts/skills.mjs', root]);
-  assert.match(stdout, /^skills: 1 written to \.claude\/skills and \.agents\/skills, 1 stale removed/);
+  assert.match(stdout, /^skills: 1 written to \.claude\/skills and \.agents\/skills, 2 stale removed/);
   for (const copy of ['.claude/skills', '.agents/skills']) {
     assert.equal(readFileSync(join(root, copy, 'review/SKILL.md'), 'utf8'), skill('review'));
     assert.equal(readFileSync(join(root, copy, 'review/scripts/run.mjs'), 'utf8'), 'console.log(1);\n');
+    assert.ok(!existsSync(join(root, copy, '.review.building')), 'no build folder is left behind');
   }
-  assert.ok(!existsSync(join(root, '.claude/skills/old')), 'a copy with no source is removed');
+  assert.ok(!existsSync(join(root, '.claude/skills/old')), 'a tracked copy with no source is removed');
+  assert.ok(!existsSync(join(root, '.agents/skills/Old Notes')), 'whatever its name');
+  assert.equal(readFileSync(join(root, '.claude/skills/mine/SKILL.md'), 'utf8'), skill('mine'), 'an untracked folder is someone\'s own and stays');
   assert.ok(!existsSync(join(root, '.claude/skills/review/leftover.md')), 'a file the source no longer has is removed');
   assert.equal(readFileSync(join(root, '.claude/settings.local.json'), 'utf8'), '{"keep":true}');
   assert.equal(readFileSync(join(root, '.claude/worktrees/x/file.txt'), 'utf8'), 'keep');
@@ -96,4 +108,88 @@ test('E7 and E8: the repository check runs the skill rules, and the three skills
   assert.match(stdout, /review round 2\. Findings from earlier rounds/);
   assert.match(stdout, /Part 1, spec[\s\S]*Part 2, code/);
   await assert.rejects(execute(process.execPath, ['skills/codex-review/scripts/review-prompt.mjs', 'f3', '0']), /usage/);
+});
+
+test('E7: scripts/check.mjs fails on a repository whose copy drifted', async t => {
+  const { root, write, stage } = scratch(t, { git: true });
+  write('skills/review/SKILL.md', skill('review'));
+  write('.claude/skills/review/SKILL.md', skill('review'));
+  write('.agents/skills/review/SKILL.md', skill('review', 'Edited by hand.'));
+  stage('.');
+  const failed = await execute(process.execPath, ['scripts/check.mjs', root]).then(() => null, error => error);
+  assert.ok(failed, 'check exits nonzero');
+  assert.match(failed.stdout, /\.agents\/skills\/review\/SKILL\.md:1:1 {2}skill-copy {2}differs from skills\/review\/SKILL\.md; run node scripts\/skills\.mjs/u);
+  assert.doesNotMatch(failed.stdout, /\.claude\/skills\/review/u);
+});
+
+// Codex round 1 regressions.
+test('R1 (High): a link or junction on the way to a copy folder is refused and nothing changes', async t => {
+  const { root, write } = scratch(t);
+  write('skills/review/SKILL.md', skill('review'));
+  write('outside/old/SKILL.md', 'not ours');
+  mkdirSync(join(root, '.claude'));
+  symlinkSync(join(root, 'outside'), join(root, '.claude/skills'), 'junction');
+  const failed = await execute(process.execPath, ['scripts/skills.mjs', root]).then(() => null, error => error);
+  assert.ok(failed, 'the generator exits nonzero');
+  assert.match(failed.stderr, /\.claude[\\/]skills is not a plain folder; nothing was changed/u);
+  assert.equal(readFileSync(join(root, 'outside/old/SKILL.md'), 'utf8'), 'not ours');
+  assert.ok(!existsSync(join(root, 'outside/review')), 'nothing was written through the junction');
+  assert.ok(!existsSync(join(root, '.agents')), 'the other copy root was not started either');
+});
+
+test('R2: copies compare as bytes with only CRLF read as LF', () => {
+  const text = skill('review');
+  const files = tree(both('review', 'SKILL.md', Buffer.from(text)));
+  assert.deepEqual(checkSkills(files), [], 'Buffers compare');
+  files.set('.claude/skills/review/SKILL.md', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]));
+  files.set('.agents/skills/review/SKILL.md', Buffer.from(text.replace('Use', 'Use\r')));
+  assert.deepEqual(checkSkills(files).map(finding => finding.path).sort(), ['.agents/skills/review/SKILL.md', '.claude/skills/review/SKILL.md'], 'a BOM or a lone CR is drift');
+});
+
+test('R3: names and paths in messages are escaped for the terminal', () => {
+  const escape = String.fromCodePoint(0x1b);
+  const bidi = String.fromCodePoint(0x202e);
+  const name = `a${escape}[31m${bidi}b`;
+  const messages = [
+    ...checkSkills(tree({ [`skills/${name}/SKILL.md`]: skill(name) })),
+    ...checkSkills(tree({ [`.claude/skills/${name}/SKILL.md`]: 'x' })),
+  ].map(finding => finding.message);
+  assert.ok(messages.length >= 3);
+  for (const message of messages) assert.doesNotMatch(message, /[\p{Cc}\p{Cf}]/u, message);
+  assert.match(skillProblems('review', skill(`r${escape}x`))[0], /lowercase slug/);
+  assert.doesNotMatch(skillProblems('other', skill('review'))[0], /[\p{Cc}\p{Cf}]/u);
+});
+
+test('R4: one bad source stops the generator before any copy changes', async t => {
+  const { root, write } = scratch(t);
+  write('skills/alpha/SKILL.md', skill('alpha', 'New text.'));
+  write('skills/beta/SKILL.md', skill('Beta'));
+  write('.claude/skills/alpha/SKILL.md', 'old copy');
+  const failed = await execute(process.execPath, ['scripts/skills.mjs', root]).then(() => null, error => error);
+  assert.ok(failed);
+  assert.match(failed.stderr, /skills\/beta\/SKILL\.md: name must be a lowercase slug.*nothing was changed/u);
+  assert.equal(readFileSync(join(root, '.claude/skills/alpha/SKILL.md'), 'utf8'), 'old copy');
+  assert.ok(!existsSync(join(root, '.agents')));
+  write('skills/beta/SKILL.md', skill('beta'));
+  rmSync(join(root, 'skills/beta/SKILL.md'));
+  const missing = await execute(process.execPath, ['scripts/skills.mjs', root]).then(() => null, error => error);
+  assert.match(missing.stderr, /skills\/beta has no readable SKILL\.md; nothing was changed/u);
+});
+
+test('R5: quoted values are unquoted, an empty quoted description is empty, and block values are refused', () => {
+  assert.deepEqual(skillProblems('review', '---\nname: "review"\ndescription: \'Use when done.\'\n---\n'), []);
+  assert.equal(parseSkill('---\nname: \'review\'\ndescription: "Use: now"\n---\n').description, 'Use: now');
+  assert.match(skillProblems('review', '---\nname: review\ndescription: ""\n---\n')[0], /must not be empty/);
+  assert.match(skillProblems('review', '---\nname: review\ndescription: >\n  Use when done.\n---\n')[0], /description: use a one-line value/);
+  assert.match(skillProblems('review', '---\nname: |\n  review\ndescription: d\n---\n')[0], /name: use a one-line value/);
+});
+
+test('R6: the review prompt accepts any card that has a card file', async () => {
+  for (const card of ['X1v3', 'M2b-S', 'A1b']) {
+    const { stdout } = await execute(process.execPath, ['skills/codex-review/scripts/review-prompt.mjs', card, '1']);
+    assert.match(stdout, new RegExp(`card ${card} `, 'u'));
+  }
+  for (const card of ['Z99', '../AGENTS', 'F3/../F3']) {
+    await assert.rejects(execute(process.execPath, ['skills/codex-review/scripts/review-prompt.mjs', card, '1']), /usage/, card);
+  }
 });
