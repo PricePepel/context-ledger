@@ -11,7 +11,8 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 // Catalogue labels and terms are the person's own text, but a draft may be committed, so
 // control, format and line-separator characters become spaces (AGENTS.md section 6).
 const plain = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/ {2,}/gu, ' ').trim();
-const sessionId = /^[A-Za-z0-9-]+$/u;
+// A session ID as the ledger writes it (a hex digest), capped so a stored value cannot be huge; shared with F4.
+export const sessionId = /^[A-Za-z0-9-]{1,200}$/u;
 const longestSkillName = 64;
 const longestDescription = 1024;
 

@@ -3,12 +3,12 @@
 // imported after it count as after. Import order is the only order the ledger keeps (no
 // session or message time, no tool calls), and the report says so. Aggregate numbers only.
 import { readFile } from 'node:fs/promises';
+import { sessionId } from './corrections-draft.mjs';
 import { homes } from './corrections.mjs';
 import { terminalLine } from './text.mjs';
 
 export const routesUrl = new URL('../rules/correction-routes.json', import.meta.url);
 const enoughAfter = 5;
-const sessionId = /^[A-Za-z0-9-]{1,200}$/u;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 // A real calendar date: 2026-02-30 is refused (it would roll over to March).
@@ -58,19 +58,25 @@ export async function loadRoutes(kinds, url = routesUrl) {
 
 /**
  * Per route: of the sessions before the fix (the marker and older imports) and after it
- * (newer imports), how many had at least one correction of the kind. order is the session
- * IDs newest import first, as store.list gives them; result is findCorrections's result.
+ * (newer imports), how many had at least one correction of the kind. order is every session
+ * ID in the ledger, newest import first, as store.list gives them, so a marker outside the
+ * scan (another project, a parcel) is still found; counted is the IDs that were scanned, and
+ * only those are counted. result is findCorrections's result. Every effect has the same keys;
+ * before, after and tooEarly are null when the marker is missing.
  */
-export function effectOf(order, result, routes) {
+export function effectOf(order, result, routes, counted = new Set(order)) {
   const position = new Map(order.map((id, index) => [id, index]));
   const sessionsWith = new Map(result.kinds.map(kind => [kind.id, new Set(kind.citations.map(citation => citation.sessionId))]));
   return routes.map(({ kind, home, landed, after }) => {
     const marker = position.get(after);
-    if (marker === undefined) return { kind, home, landed, marker: after, missing: true };
+    if (marker === undefined) return { kind, home, landed, marker: after, before: null, after: null, tooEarly: null, missing: true };
     const found = sessionsWith.get(kind) ?? new Set();
-    const count = ids => ({ sessions: ids.length, with: ids.filter(id => found.has(id)).length });
+    const count = ids => {
+      const scanned = ids.filter(id => counted.has(id));
+      return { sessions: scanned.length, with: scanned.filter(id => found.has(id)).length };
+    };
     const later = count(order.slice(0, marker));
-    return { kind, home, landed, before: count(order.slice(marker)), after: later, tooEarly: later.sessions < enoughAfter, missing: false };
+    return { kind, home, landed, marker: after, before: count(order.slice(marker)), after: later, tooEarly: later.sessions < enoughAfter, missing: false };
   });
 }
 
@@ -88,6 +94,7 @@ export function effectReport(effects, newest) {
     return `${head}: before ${rate(effect.before)}, after ${rate(effect.after)}.${early}`;
   });
   lines.push('', 'Before and after follow import order, not when a session ran: a transcript imported late counts as after.');
+  lines.push('A session deleted and imported again counts as newly imported; if the marker session was deleted, set after to a session that is in the ledger.');
   if (effects.some(effect => effect.home === 'skill')) lines.push('Whether sessions read the skill cannot be measured: the ledger keeps message text, not tool calls.');
   lines.push(`Newest session: ${newest}`);
   return lines.map(text => terminalLine(text)).join('\n');

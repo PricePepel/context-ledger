@@ -71,7 +71,7 @@ export async function correctionsCommand(args) {
   }
   const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
   let result;
-  // Session IDs newest import first, as the scan sees them (card F4).
+  // The IDs of the sessions scanned, the only ones counted (card F4).
   const order = [];
   const scanned = (function* () {
     for (const session of storedSessions(store, values.project)) {
@@ -79,8 +79,12 @@ export async function correctionsCommand(args) {
       yield session;
     }
   })();
+  // Every session ID in the ledger, newest import first: a marker may name a session the scan
+  // skips (another project, a parcel), and the newest ID printed must be valid without a filter.
+  let all = [];
   try {
     result = findCorrections(scanned, catalogue);
+    if (values.effect) all = store.list('', undefined, undefined).map(summary => summary.id);
   } catch {
     // A fixed message, as handoff --sign gives: a broken row's error could quote stored text (Codex round 1).
     throw new Error('Cannot read the ledger database.');
@@ -88,8 +92,8 @@ export async function correctionsCommand(args) {
     store.close();
   }
   if (values.effect) {
-    const effects = effectOf(order, result, routes);
-    console.log(values.json ? terminalJson({ sessions: result.sessions, effects, newest: order[0] ?? null }) : effectReport(effects, order[0]));
+    const effects = effectOf(all, result, routes, new Set(order));
+    console.log(values.json ? terminalJson({ sessions: result.sessions, effects, newest: all[0] ?? null }) : effectReport(effects, all[0]));
     return;
   }
   if (values.draft === undefined) {

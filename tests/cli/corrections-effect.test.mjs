@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { sessionId as draftSessionId } from '../../src/corrections-draft.mjs';
 import { checkRoutes, effectOf, effectReport } from '../../src/corrections-effect.mjs';
-import { catalogue, cp, ledgerWith, run } from './corrections-fixtures.mjs';
+import { openStore } from '../../src/store.mjs';
+import { catalogue, claudeLines, cp, ledgerWith, run } from './corrections-fixtures.mjs';
 
 const kinds = new Set(catalogue.kinds.map(kind => kind.id));
 const route = (extra = {}) => ({ kind: 'unsafe-output', home: 'check', landed: '2026-12-01', after: 's3', ...extra });
@@ -36,7 +38,7 @@ test('E2: before and after count sessions by import order around the marker', ()
   const order = ['s7', 's6', 's5', 's4', 's3', 's2', 's1'];
   const [effect] = effectOf(order, resultWith({ 'unsafe-output': ['s3', 's1', 's1'] }), [route()]);
   assert.deepEqual(effect, {
-    kind: 'unsafe-output', home: 'check', landed: '2026-12-01',
+    kind: 'unsafe-output', home: 'check', landed: '2026-12-01', marker: 's3',
     before: { sessions: 3, with: 2 }, after: { sessions: 4, with: 0 }, tooEarly: true, missing: false,
   });
   const many = ['s9', 's8', ...order];
@@ -45,7 +47,11 @@ test('E2: before and after count sessions by import order around the marker', ()
 
 test('E3: a marker session that is gone is reported on its route only', () => {
   const effects = effectOf(['s2', 's1'], resultWith({ 'git-workflow': ['s1'] }), [route({ after: 'gone' }), route({ kind: 'git-workflow', home: 'agents', after: 's1' })]);
-  assert.equal(effects[0].missing, true);
+  assert.deepEqual(effects[0], {
+    kind: 'unsafe-output', home: 'check', landed: '2026-12-01', marker: 'gone',
+    before: null, after: null, tooEarly: null, missing: true,
+  });
+  assert.deepEqual(Object.keys(effects[0]), Object.keys(effects[1]), 'a missing route has the same keys as a measured one');
   assert.deepEqual(effects[1].before, { sessions: 1, with: 1 });
   assert.deepEqual(effects[1].after, { sessions: 1, with: 0 });
 });
@@ -63,6 +69,7 @@ test('E4: the report gives counts and rates, the limits, the newest session, and
   assert.match(text, /Whether sessions read the skill cannot be measured: the ledger keeps message text, not tool calls\./u);
   assert.match(text, /^scope \(agents, landed 2026-12-01\): its marker session gone is not in the ledger; set after to a session ID that is\.$/mu);
   assert.match(text, /Before and after follow import order, not when a session ran/u);
+  assert.match(text, /^A session deleted and imported again counts as newly imported; if the marker session was deleted, set after to a session that is in the ledger\.$/mu);
   assert.match(text, /Newest session: s7/u);
   assert.equal(effectReport([], 's7'), 'corrections: no routes in rules/correction-routes.json yet. Newest session: s7');
   assert.equal(effectReport([], undefined), 'corrections: no imported sessions');
@@ -102,4 +109,103 @@ test('E6: --effect does not combine with --draft or --out', async () => {
   await assert.rejects(run(missing, ['--effect', '--draft', 'scope', '--out', 'x']), error => /Usage:/u.test(error.stderr));
   await assert.rejects(run(missing, ['--effect', '--out', 'x']), error => /Usage:/u.test(error.stderr));
   await assert.rejects(run(missing, ['--routes', 'x']), error => /Usage:/u.test(error.stderr), '--routes only with --effect');
+});
+
+// Session IDs newest import first, as store.list gives them.
+const importOrder = path => {
+  const store = openStore(path);
+  try {
+    return store.list('', undefined, undefined).map(summary => summary.id);
+  } finally {
+    store.close();
+  }
+};
+
+test('E7: with --project, a marker in another project or newer than every scanned session is found, and only scanned sessions count', async t => {
+  // Imported oldest first: a0 a1 (alpha, corrected), b2 (beta), a3 a4 (alpha), b5 (beta, newest).
+  const { dir, path } = ledgerWith([
+    { project: 'alpha', turns: [['user', 'Make the list.'], ['assistant', 'Done.'], ['user', 'No, escape the label first.']] },
+    { project: 'alpha', turns: [['user', 'Show names.'], ['assistant', 'Done.'], ['user', 'You forgot to escape it.']] },
+    { project: 'beta', turns: [['user', 'Beta work.'], ['assistant', 'Done.']] },
+    { project: 'alpha', turns: [['user', 'Add a page.'], ['assistant', 'Done.']] },
+    { project: 'alpha', turns: [['user', 'Add a list.'], ['assistant', 'Done.']] },
+    { project: 'beta', turns: [['user', 'More beta work.'], ['assistant', 'Done.']] },
+  ]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [b5, , , b2] = importOrder(path);
+  const routes = join(dir, 'routes.json');
+  writeFileSync(routes, file([route({ after: b2 })]));
+  const { stdout } = await run(path, ['--effect', '--project', 'alpha', '--routes', routes]);
+  assert.match(stdout, /^unsafe-output \(check, landed 2026-12-01\): before 2 of 2 sessions \(100%\), after 0 of 2 sessions \(0%\)\./mu);
+  assert.doesNotMatch(stdout, /not in the ledger/u);
+  assert.match(stdout, new RegExp(`Newest session: ${b5}$`, 'mu'), 'the newest session of the whole ledger, valid without a filter');
+  // A marker newer than every alpha session: nothing after yet.
+  writeFileSync(routes, file([route({ after: b5 })]));
+  const json = JSON.parse((await run(path, ['--effect', '--json', '--project', 'alpha', '--routes', routes])).stdout);
+  assert.deepEqual(json.effects[0], {
+    kind: 'unsafe-output', home: 'check', landed: '2026-12-01', marker: b5,
+    before: { sessions: 4, with: 2 }, after: { sessions: 0, with: 0 }, tooEarly: true, missing: false,
+  });
+  assert.equal(json.newest, b5);
+});
+
+test('E8: a session deleted and imported again counts as after, and a deleted marker is reported missing', async t => {
+  const first = [['user', 'Make the list.'], ['assistant', 'Done.'], ['user', 'No, escape the label first.']];
+  const { dir, path } = ledgerWith([
+    { turns: first },
+    { turns: [['user', 'Add a page.'], ['assistant', 'Done.']] },
+    { turns: [['user', 'Add a list.'], ['assistant', 'Done.']] },
+    { turns: [['user', 'Add a form.'], ['assistant', 'Done.']] },
+  ]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [, marker, , oldest] = importOrder(path);
+  const routes = join(dir, 'routes.json');
+  writeFileSync(routes, file([route({ after: marker })]));
+  let { stdout } = await run(path, ['--effect', '--routes', routes]);
+  assert.match(stdout, /before 1 of 3 sessions \(33%\), after 0 of 1 session \(0%\)/u);
+  assert.match(stdout, /^A session deleted and imported again counts as newly imported; if the marker session was deleted, set after to a session that is in the ledger\.$/mu);
+  const store = openStore(path);
+  assert.equal(store.deleteSession(oldest), true);
+  store.importTranscript({ provider: 'claude', source: 's0.jsonl', transcript: claudeLines(first) });
+  store.close();
+  assert.equal(importOrder(path)[0], oldest, 'the same ID, now the newest import');
+  ({ stdout } = await run(path, ['--effect', '--routes', routes]));
+  assert.match(stdout, /before 0 of 2 sessions \(0%\), after 1 of 2 sessions \(50%\)/u);
+  const again = openStore(path);
+  assert.equal(again.deleteSession(marker), true);
+  again.close();
+  ({ stdout } = await run(path, ['--effect', '--routes', routes]));
+  assert.match(stdout, new RegExp(`its marker session ${marker} is not in the ledger`, 'u'));
+});
+
+test('E9: --json gives a missing route the same keys as a measured one', async t => {
+  const { dir, path } = ledgerWith([{ turns: [['user', 'Add a page.'], ['assistant', 'Done.']] }]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [only] = importOrder(path);
+  const routes = join(dir, 'routes.json');
+  writeFileSync(routes, file([route({ after: 'gone' }), route({ kind: 'git-workflow', home: 'agents', after: only })]));
+  const { effects } = JSON.parse((await run(path, ['--effect', '--json', '--routes', routes])).stdout);
+  assert.deepEqual(effects[0], { kind: 'unsafe-output', home: 'check', landed: '2026-12-01', marker: 'gone', before: null, after: null, tooEarly: null, missing: true });
+  assert.deepEqual(Object.keys(effects[0]), Object.keys(effects[1]));
+});
+
+test('E10: --effect without --routes reads the shipped empty routes file; a marker equal to the newest session has none after', async t => {
+  const { dir, path } = ledgerWith([{ turns: [['user', 'Add a page.'], ['assistant', 'Done.']] }]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [only] = importOrder(path);
+  const { stdout } = await run(path, ['--effect']);
+  assert.equal(stdout.trim(), `corrections: no routes in rules/correction-routes.json yet. Newest session: ${only}`);
+  const order = ['s3', 's2', 's1'];
+  const [effect] = effectOf(order, resultWith({ 'unsafe-output': ['s2'] }), [route({ after: 's3' })]);
+  assert.deepEqual(effect.after, { sessions: 0, with: 0 });
+  assert.deepEqual(effect.before, { sessions: 3, with: 1 });
+  assert.equal(effect.tooEarly, true);
+  assert.match(effectReport([effect], 's3'), /before 1 of 3 sessions \(33%\), after 0 of 0 sessions \(none\)\. Too early to judge/u);
+});
+
+test('E11: F2 and F4 share one session-ID pattern, capped at 200 characters', () => {
+  assert.equal(draftSessionId.test('a'.repeat(200)), true);
+  assert.equal(draftSessionId.test('a'.repeat(201)), false);
+  assert.throws(() => checkRoutes(file([route({ after: 'a'.repeat(201) })]), kinds), /after must be a session ID/u);
+  assert.deepEqual(checkRoutes(file([route({ after: 'a'.repeat(200) })]), kinds)[0].after, 'a'.repeat(200));
 });
