@@ -1,9 +1,27 @@
 // Card F5: a browser feature's eval lists what the user sees (docs/evals/F5.md).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { build } from '../../scripts/docs-index.mjs';
-import { hasUsersView, readBaseline, readPending, usersViewProblem, usersViewProblems } from '../../scripts/users-view.mjs';
+import { build, run } from '../../scripts/docs-index.mjs';
+import { hasUsersView, readLists, usersViewProblem, usersViewProblems } from '../../scripts/users-view.mjs';
+
+// The baseline as F5 committed it: the lists may shrink, never grow (Codex round 1).
+const originalEvals = ["A0.md","A1.md","A4.md","C3.md","C10.md","C11.md","C12.md","C15.md","D2.md","D3.md","D4.md","D4b.md","E0.md","E1.md","G7.md","G11.md","G12.md","H9.md","H11.md","H12.md","H14.md","H18.md","H19.md","H23.md","I1.md","I2.md","I3.md","K1.md","K2.md","L2.md","L3.md","L4.md","L5.md","O1.md","P1b.md","P1c.md","P1d.md","P1e.md","P1f.md","P2a.md","P2b.md","P2c.md","P3.md","P3b.md","P4b.md","P4e.md","P5a.md","P5b.md","P5e.md","R1.md","R2.md","R3.md","S1.md","S1b.md","T1a.md","U1.md","U2.md","U3.md","U4.md","U4b.md","U6.md","U7.md","U8.md","U9.md","U10.md","U11.md","V0.md"];
+const originalPending = ['A6.md', 'CR1.md', 'W2.md'];
+const committed = readLists(process.cwd());
+const fence = '`'.repeat(3);
+function tree(t, files) {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-f5-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, dirname(path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
 
 const evalText = body => `## X1 — A feature (defined 2026-12-05)\n\nThe Playwright journey opens the page.\n\n${body}\n\n| # | What | Result |\n`;
 const states = "### User's view\n\n- Empty: the page says no sessions yet.\n- Loaded: a list of sessions, newest first.";
@@ -49,13 +67,29 @@ test('E5: the baseline lets old evals pass and only shrinks', () => {
   ]);
 });
 
-test('E6: the repository passes, and the committed baseline is exactly the old browser evals that lack the section', () => {
-  // build() is what docs-index --check reports problems from; stale generated parts are H28's concern.
+test('E6: the repository passes docs-index --check --base, and the baseline only shrinks', () => {
   assert.deepEqual(build(process.cwd()).problems, []);
-  const baseline = readBaseline();
-  assert.ok(baseline.length > 0 && baseline.every(name => /^[A-Z][A-Za-z0-9]*\.md$/u.test(name)));
-  assert.deepEqual([...baseline].sort(), [...new Set(baseline)].sort(), 'no name twice');
-  assert.ok(!baseline.includes('F5.md'), 'F5 follows its own rule');
+  // The CI command; an all-zero base compares with origin/main (H28).
+  const out = execFileSync(process.execPath, ['scripts/docs-index.mjs', '--check', '--base', '0'.repeat(40)], { encoding: 'utf8' });
+  assert.doesNotMatch(out, /User's view|users-view-baseline/u);
+  assert.equal(committed.problem, undefined);
+  assert.ok(committed.evals.every(name => originalEvals.includes(name)), 'no eval was added to the baseline');
+  assert.ok(committed.pending.every(name => originalPending.includes(name)), 'no eval was added to pending');
+  assert.ok(!committed.evals.includes('F5.md'), 'F5 follows its own rule');
+});
+
+test('E6b: docs-index reports a new browser eval without the section, in a tree with its own (or no) baseline', t => {
+  const root = tree(t, {
+    ...Object.fromEntries([['delivery-board', 'board'], ['evals', 'evals'], ['handoff', 'handoff']].map(([file, name]) => [
+      `docs/${file}.md`, `# ${file}\n\n<!-- BEGIN GENERATED: ${name} (node scripts/docs-index.mjs; do not edit by hand) -->\n<!-- END GENERATED: ${name} -->\n`,
+    ])),
+    'docs/cards/X1.md': '| X1 Ex | A | - | S | In progress |\n',
+    'docs/evals/X1.md': '## X1 — Ex (defined 2026-12-05)\n\nThe Playwright journey opens the page.\n',
+  });
+  const { problems } = run(root, { check: true });
+  assert.deepEqual(problems.filter(problem => /User's view|baseline/u.test(problem)), [
+    `docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`,
+  ], 'nothing inherited from this checkout\'s baseline');
 });
 
 test('E7: AGENTS.md and the PR template ask for the user\'s view', () => {
@@ -71,6 +105,39 @@ test('E5b: a pending eval from an open pull request may be missing, passes as it
   assert.deepEqual(usersViewProblems([{ id: 'P1', name: 'P1.md', text: evalText(states) }], [], ['P1.md']), [
     'scripts/users-view-baseline.json: P1.md passes now; remove it from the baseline',
   ]);
-  assert.deepEqual([...readPending()].sort(), ['A6.md', 'CR1.md', 'W2.md']);
-  assert.ok(readPending().every(name => !readBaseline().includes(name)), 'a name is in one list only');
+});
+
+// Codex round 1 regressions.
+test('R1: fenced examples neither satisfy nor break the section', () => {
+  assert.match(usersViewProblem('X1.md', evalText(`${fence}md\n### User's view\n- a\n- b\n${fence}`)), /needs a "User's view" heading/u);
+  assert.match(usersViewProblem('X1.md', evalText(`${fence}\nUser's view: none. Example reason.\n${fence}`)), /needs a "User's view" heading/u);
+  assert.equal(usersViewProblem('X1.md', evalText(`### User's view\n\n${fence}\n### Example\n${fence}\n\n- Empty: nothing.\n- Loaded: a list.`)), null);
+});
+
+test('R2: plus bullets count, a setext heading ends the section, and nested bullets are one state', () => {
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n+ Empty\n+ Loaded")), null);
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\nProse.\n\nOther checks\n------------\n\n- a\n- b")), /needs/u);
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n  - Retry button")), /needs/u);
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n  - Retry button\n- Loaded")), null);
+});
+
+test('R3: none-of-the-above is not an opt-out', () => {
+  assert.match(usersViewProblem('X1.md', evalText("User's view: none-of-the-above")), /needs a "User's view" heading/u);
+});
+
+test('R4: a broken baseline file gives one fixed, escaped message', t => {
+  const bidi = String.fromCodePoint(0x202e);
+  const cases = [
+    [`{"evals": ["${bidi}`, 'is not valid JSON'],
+    ['{"evals": null}', 'evals must be a list of eval file names'],
+    ['[]', 'must be a JSON object'],
+    [`{"evals": ["${bidi}A1.md"]}`, 'evals must be a list of eval file names'],
+    ['{"evals": ["A1.md", "A1.md"]}', 'evals names a file twice'],
+    ['{"evals": ["A1.md"], "pending": ["A1.md"]}', 'a name is in both evals and pending'],
+  ];
+  for (const [text, message] of cases) {
+    const root = tree(t, { 'scripts/users-view-baseline.json': text });
+    assert.deepEqual(readLists(root), { problem: `scripts/users-view-baseline.json: ${message}` }, text);
+  }
+  assert.deepEqual(readLists(tree(t, {})), { evals: [], pending: [] }, 'no file, empty lists');
 });
