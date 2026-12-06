@@ -230,9 +230,17 @@ function storeOn(database) {
     role === 'agent'
       ? { role, author: JSON.parse(author), recipient: JSON.parse(recipient), text: JSON.parse(text), line, key }
       : { role, text: JSON.parse(text), line, key }));
+  // The summary and the messages come from one snapshot (card F1, Codex round 7): read in two
+  // statements, a session deleted and imported again between them could pair one project's
+  // summary with another's messages. A savepoint works inside a transaction and outside one.
   const readDetail = id => {
-    const row = getSummary.get(id);
-    if (row) return { ...row, messages: readMessages(id) };
+    database.exec('SAVEPOINT read_detail');
+    try {
+      const row = getSummary.get(id);
+      if (row) return { ...row, messages: readMessages(id) };
+    } finally {
+      database.exec('RELEASE read_detail');
+    }
   };
   const insertProject = database.prepare(`
     INSERT INTO projects (id, slug, name, created_at) VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
