@@ -120,7 +120,7 @@ function redactTogether(values) {
  * The shared redactor searches for copies of values six characters or longer only, so a short
  * value found after "password:" in one field stayed bare in another (Codex CR1 round 5, r5.1).
  * A review write is a few short fields, so here the value right after the name (the first word
- * of each direct finding), when it is 2 to 5 characters long, is also replaced where it stands
+ * of each direct finding, exactly as detected and without closing punctuation), when it is 2 to 5 characters long, is also replaced where it stands
  * as a whole word in any field of the write (r6.1: a two-character value stayed). The value keeps
  * its own punctuation (r7.2: "a!"), losing only quotes and closing marks around it, and must hold a
  * letter or digit; one of letters and digits only is matched on word edges, any other between
@@ -137,8 +137,11 @@ function maskShortCopies(originals, out, at) {
   for (const text of originals) {
     for (const span of findSecrets(text)) {
       const first = /^\S+/u.exec(text.slice(span.start, span.end))?.[0] ?? '';
-      const value = first.replace(/^["'`(\[{<]+/u, '').replace(/["'`,.;:)\]}>]+$/u, '');
-      if (value.length >= 2 && value.length < 6 && /[\p{L}\p{N}]/u.test(value) && !values.has(value)) values.set(value, span.kind);
+      // The exact token first, then without closing punctuation (r8.2: "a." is a whole value).
+      const exact = first.replace(/^["'`]+/u, '').replace(/["'`]+$/u, '');
+      for (const value of [exact, exact.replace(/^[(\[{<]+/u, '').replace(/[,.;:)\]}>]+$/u, '')]) {
+        if (value.length >= 2 && value.length < 6 && /[\p{L}\p{N}]/u.test(value) && !values.has(value)) values.set(value, span.kind);
+      }
     }
   }
   if (!values.size) return out;

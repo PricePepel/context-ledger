@@ -9,7 +9,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { overlap, titleWords } from '../../src/code-reviews.mjs';
 import { clientToken, tokenFileFor } from '../../src/token.mjs';
@@ -132,10 +132,22 @@ export function reRaises(finding, earlier) {
   }) ?? null;
 }
 
-/** The run's folder, synthetic repository and database, all absolute (see r2.2 above). */
+/**
+ * The run's folder, synthetic repository and database, all absolute (see r2.2 above). The arm
+ * and label must be short slugs, and both paths must stay directly inside the folder, since the
+ * repository is deleted recursively before a run (Codex CR1 round 8, r8.1: a label of
+ * x/../../../important pointed the delete outside the folder).
+ */
 export function scratchPaths(value, arm, label) {
+  for (const [name, part] of [['arm', arm], ['label', label]]) {
+    if (typeof part !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(part) || part.length > 32) {
+      throw new Error(`--${name} must be a slug of at most 32 lowercase letters, digits and single hyphens`);
+    }
+  }
   const out = resolve(value);
-  return { out, repo: join(out, `repo-${arm}-${label}`), database: join(out, `ledger-${arm}-${label}.sqlite`) };
+  const paths = { out, repo: join(out, `repo-${arm}-${label}`), database: join(out, `ledger-${arm}-${label}.sqlite`) };
+  if (dirname(paths.repo) !== out || dirname(paths.database) !== out) throw new Error('The run paths must stay inside --out');
+  return paths;
 }
 
 /** The codexReview options of a round: the prompt arm runs without the ledger's MCP server (Codex CR1 round 1, r1.6). */

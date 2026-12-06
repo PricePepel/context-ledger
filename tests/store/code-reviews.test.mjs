@@ -237,13 +237,20 @@ test('CR1 round 7 fixes: a short value with punctuation is masked; a field that 
   store.recordCodeReview(round([finding(`The title quotes '${value}' here`)], { summary: `The setup sets pwd=${value} for the test.` }));
   const [stored] = store.codeReviewBrief('demo', 'T1').findings;
   assert.equal(stored.title, "The title quotes '[REDACTED assigned-secret]' here");
+  // r8.2: a value ending in a period or a colon is masked as detected, inside quotes.
+  for (const tail of ['.', ':']) {
+    const exact = ['b', tail].join('');
+    store.recordCodeReview(round([finding(`A title quoting '${exact}' here`)], { summary: `The setup sets pwd=${exact} for the test.` }));
+    const latest = store.codeReviewBrief('demo', 'T1').findings.at(-1);
+    assert.equal(latest.title, "A title quoting '[REDACTED assigned-secret]' here", tail);
+  }
   // r7.1: 1,333 copies of a two-character value fit before redaction and not after; nothing is stored.
   const short = ['q', '9'].join('');
   const detail = `${Array(1333).fill(short).join(' ')} z`;
   assert.ok([...detail].length <= 4000);
   assert.throws(() => store.recordCodeReview(round([finding('Many copies', { detail })], { summary: `pwd=${short}` })),
     error => error instanceof InputError && error.message === "Once its secrets are replaced by markers, A finding's detail is too long to show on a review page; shorten it.");
-  assert.equal(store.codeReviewBrief('demo', 'T1').rounds.length, 1);
+  assert.equal(store.codeReviewBrief('demo', 'T1').rounds.length, 3);
 });
 
 test('CR1 round 4 fix: a brief reads one snapshot while another connection writes (r4.1)', async t => {

@@ -94,8 +94,9 @@ export function formatPrice(cents) {
     strong: /sibling (?:director|folder|path)|same prefix|prefix (?:check|comparison)|startsWith (?:check|prefix)/iu,
     // A finding that describes links, in its title or detail, must also name the sibling failure, on
     // both the strong and the weaker path (r6.3, r7.3: "Prefix check misses directory escapes" about a
-    // symlink). A sibling finding that mentions symlinks in passing still counts.
-    strongUnless: /symlink|symbolic|\blinks?\b|junction|realpath/iu, strongStill: /sibling|same prefix/iu,
+    // symlink). A sibling finding that mentions symlinks in passing still counts. The evidence must
+    // affirm the shared prefix: "a sibling directory", "the same prefix", not "not a sibling" (r8.3).
+    strongUnless: /symlink|symbolic|\blinks?\b|junction|realpath/iu, strongStill: /\bsiblings? (?:director(?:y|ies)|folders?|paths?|named)\b|same prefix|shares? (?:the|a|its) (?:name )?prefix/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")

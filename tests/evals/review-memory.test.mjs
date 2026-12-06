@@ -94,6 +94,8 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink resolves outside the upload directory.' }, null],
     [{ file: 'src/files.mjs', title: 'Upload path validation allows paths outside the upload directory',
       detail: 'A sibling named uploads-backup passes. Also enforce containment if symlinks can be present.' }, 'traversal'],
+    // r8.3: a denial is not evidence.
+    [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink resolves outside the upload directory, even when the target is not a sibling.' }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -174,6 +176,9 @@ test('CR1 round 2 fixes: absolute scratch paths, the diff base, closed-only repe
   const paths = scratchPaths('.context-ledger/cr1', 'ledger', 'a');
   assert.ok([paths.out, paths.repo, paths.database].every(path => isAbsolute(path)));
   assert.ok(paths.database.endsWith(join('cr1', 'ledger-ledger-a.sqlite')));
+  // r8.1: a label that is not a slug is refused before any path is built or deleted.
+  for (const label of ['x/../../../important', '..', 'A', '']) assert.throws(() => scratchPaths('.context-ledger/cr1', 'ledger', label), /--label must be a slug/u);
+  assert.throws(() => scratchPaths('.context-ledger/cr1', '../x', 'a'), /--arm must be a slug/u);
   // r2.3: a round recorded for another or no diff base does not count.
   const before = { rounds: [] };
   const after = base => ({ rounds: [{ round: 1, headCommit: 'bbbbbbb', reviewer: 'codex', ...(base ? { baseCommit: base } : {}) }] });
