@@ -200,6 +200,17 @@ test('R7: each skill\'s commands match the CLI, and the review skill carries sec
   const dogfood = readFileSync('skills/dogfood-import/SKILL.md', 'utf8');
   assert.match(usage, /import --provider claude\|codex <file\.jsonl>/u, 'the CLI asks for --provider');
   assert.match(dogfood, /npm run ledger -- import --provider claude <file\.jsonl>/u);
+  // Code-reviewer round: the database to avoid is the one the source opens when
+  // CONTEXT_LEDGER_DB is unset, read from the source rather than written here.
+  const defaults = ['src/cli/commands/import.mjs', 'src/server.mjs', 'src/sign.mjs'].map(file => {
+    const found = readFileSync(file, 'utf8').match(/CONTEXT_LEDGER_DB \?\? '([^']+)'/u);
+    assert.ok(found, `${file} names a default database`);
+    return found[1];
+  });
+  assert.equal(new Set(defaults).size, 1, 'the import, the server and signing share one default');
+  assert.ok(dogfood.includes(`\`${defaults[0]}\` under the current folder`), `the skill names ${defaults[0]} as the default to avoid`);
+  assert.match(dogfood, /Before the first command, set `CONTEXT_LEDGER_DB`[^\n]*`echo \$CONTEXT_LEDGER_DB`/u);
+  assert.doesNotMatch(dogfood, /~\/\.context-ledger/u, 'not a home-folder path the code never uses');
   const review = readFileSync('skills/codex-review/SKILL.md', 'utf8');
   for (const rule of [/A High or Medium finding outside the card's files still blocks/u, /Check each finding for a repeat/u, /add a `scripts\/check\.mjs` rule or change the API/u, /each Low finding from that last round goes to a Backlog card/u, /< \/dev\/null/u]) assert.match(review, rule);
 });

@@ -10,3 +10,7 @@ __pycache__/
 *.pyc
 *.pt
 signing-key.pem*
+# Card F3: staging folders scripts/skills.mjs leaves only if it is killed mid-run
+# (.skills-new-*.old included).
+.claude/skills/.skills-new-*
+.agents/skills/.skills-new-*
