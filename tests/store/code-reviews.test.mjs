@@ -218,6 +218,18 @@ test('CR1: upgrading a version 9 ledger adds the tables and keeps what it holds;
   }
 });
 
+test('CR1 round 6 fix: a two-character secret is masked in other fields; punctuation and one character are not (r6.1)', t => {
+  const store = fresh(t);
+  const two = ['x', '7'].join('');
+  store.recordCodeReview(round([finding(`Hard-coded ${two} in fixture`, { detail: `The setup sets pwd=${two} for the test.` })]));
+  const [stored] = store.codeReviewBrief('demo', 'T1').findings;
+  assert.equal(stored.title, 'Hard-coded [REDACTED assigned-secret] in fixture');
+  assert.equal(stored.detail.includes(two), false);
+  // Prose the detector reads as a value ("password: **", "password=a") does not mask words elsewhere.
+  store.recordCodeReview(round([finding('A **bold** title and a word', { detail: 'The test writes password: ** and password=a in prose.' })]));
+  assert.equal(store.codeReviewBrief('demo', 'T1').findings.find(entry => entry.id === 'r2.1').title, 'A **bold** title and a word');
+});
+
 test('CR1 round 4 fix: a brief reads one snapshot while another connection writes (r4.1)', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'cr1-snapshot-'));
   const path = join(dir, 'ledger.sqlite');

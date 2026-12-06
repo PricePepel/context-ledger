@@ -162,6 +162,13 @@ export function parseRounds(markdown) {
       pending = null;
     }
     if (!current) continue;
+    // "20. *(medium, round 7)* ..." inside a review series names the series' round it belongs to (r6.2).
+    const annotated = finding && current.series ? /^\s*\d+\.\s+\*?\([^)]*\bround\s+(\d+)\b/iu.exec(raw) : null;
+    if (annotated && current.series + Number(annotated[1]) - 1 !== current.round) {
+      current = { round: current.series + Number(annotated[1]) - 1, reviewer: current.reviewer, series: current.series, commit: null,
+        findings: [], counts: { high: 0, medium: 0, low: 0 }, counted: false };
+      rounds.push(current);
+    }
     if (finding) {
       current.findings.push({ severity: (finding.groups.s1 ?? finding.groups.s2 ?? finding.groups.s3).toLowerCase(), text: finding.groups.text });
     } else if (!current.findings.length) {

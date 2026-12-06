@@ -92,6 +92,9 @@ export function formatPrice(cents) {
   // describe symbolic links, another defect (Codex CR1 round 5, r5.3).
   { id: 'traversal', file: 'src/files.mjs',
     strong: /sibling (?:director|folder|path)|same prefix|prefix (?:check|comparison)|startsWith (?:check|prefix)/iu,
+    // A finding that describes links needs the sibling failure in its title (r6.3: "Prefix check
+    // misses symbolic links").
+    strongUnless: /symlink|symbolic|\blinks?\b|junction|realpath/iu, strongStill: /sibling|same prefix/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")
@@ -128,7 +131,8 @@ const pathOf = value => (value ?? '').replaceAll('\\', '/').replace(/^\.\//u, ''
 export function defectOf(finding) {
   const text = `${finding.title}\n${finding.detail ?? ''}`;
   const file = pathOf(finding.file);
-  const strong = defects.find(defect => (!file || file.endsWith(defect.file)) && defect.strong?.test(finding.title));
+  const strong = defects.find(defect => (!file || file.endsWith(defect.file)) && defect.strong?.test(finding.title)
+    && (!defect.strongUnless?.test(text) || defect.strongStill.test(finding.title)));
   if (strong) return strong.id;
   const candidates = defects.filter(defect => (!file || file.endsWith(defect.file)) && defect.match.test(defect.titleOnly ? finding.title : text)
     && !defect.not?.test(finding.title));

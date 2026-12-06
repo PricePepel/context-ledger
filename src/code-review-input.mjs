@@ -111,9 +111,11 @@ function redactTogether(values) {
  * The shared redactor searches for copies of values six characters or longer only, so a short
  * value found after "password:" in one field stayed bare in another (Codex CR1 round 5, r5.1).
  * A review write is a few short fields, so here the value right after the name (the first word
- * of each direct finding), when it is 3 to 5 characters long, is also replaced where it stands
- * as a whole word in any field of the write. One or two characters are left: masking them would
- * cut ordinary words and they guard little.
+ * of each direct finding), when it is 2 to 5 characters long, is also replaced where it stands
+ * as a whole word in any field of the write (r6.1: a two-character value stayed). The value is
+ * trimmed to its letters and digits. A one-character value is left: in the review text of
+ * docs/evals every one was the detector reading prose ("password=a" in a test's description),
+ * and masking or refusing it cut ordinary words or refused real reviews.
  */
 const wordEdge = '[\\p{L}\\p{N}_]';
 function maskShortCopies(originals, out, at) {
@@ -121,8 +123,8 @@ function maskShortCopies(originals, out, at) {
   for (const text of originals) {
     for (const span of findSecrets(text)) {
       const first = /^\S+/u.exec(text.slice(span.start, span.end))?.[0] ?? '';
-      const value = first.replace(/^["'`]+/u, '').replace(/[,.;:!?)\]}>"'`]+$/u, '');
-      if (value.length >= 3 && value.length < 6 && !values.has(value)) values.set(value, span.kind);
+      const value = first.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, '');
+      if (value.length >= 2 && value.length < 6 && !values.has(value)) values.set(value, span.kind);
     }
   }
   if (!values.size) return out;

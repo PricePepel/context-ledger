@@ -88,6 +88,8 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     // r5.3: generic traversal words are not evidence of the sibling-prefix defect.
     [{ file: 'src/files.mjs', title: 'Path traversal via symbolic links', detail: 'An in-root symlink points outside the upload directory.' }, null],
     [{ file: 'src/files.mjs', title: 'The prefix check accepts a sibling folder', detail: 'startsWith on the resolved root.' }, 'traversal'],
+    // r6.3: a finding about links needs the sibling failure in its title.
+    [{ file: 'src/files.mjs', title: 'Prefix check misses symbolic links', detail: 'An in-root symlink to an unrelated directory passes.' }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -231,10 +233,12 @@ test('CR1 round 4 fix: only a declared review round counts, with heading levels 
   const series = [
     '### Main merged and Codex review 4 (2026-11-27)', 'The branch was merged.', '', '1. *(medium)* Coverage started wrong.', '2. *(low)* A note.',
     '', 'A second Codex round found three medium, fixed with tests:', '', '3. *(medium)* A tag was cut.', '4. *(medium, two findings)* Breaks.',
-    '', 'A third round, run on the merged branch (673a6ce), found one low:', '5. *(low)* A count.', '### Results', '1. *(high)* Not a review.',
+    '', 'A third round, run on the merged branch (673a6ce), found one low:', '5. *(low)* A count.',
+    // r6.2: an item that names its round in the series starts that round.
+    '', '6. *(medium, round 4)* Collapse.', '', '7. *(medium, round 5)* Wording.', '### Results', '1. *(high)* Not a review.',
   ].join('\n');
   assert.deepEqual(parseRounds(series).map(entry => [entry.round, entry.commit, entry.findings.map(item => item.severity).join(',')]),
-    [[4, null, 'medium,low'], [5, null, 'medium,medium'], [6, '673a6ce', 'low']]);
+    [[4, null, 'medium,low'], [5, null, 'medium,medium'], [6, '673a6ce', 'low'], [7, null, 'medium'], [8, null, 'medium']]);
   // Declared rounds: by their own words, under a review heading, or after a prose review line.
   const declared = [
     '## Z8 — A card', '### Results', '**Review.** Codex was at its usage limit, so an independent Claude Sonnet reviewer did it.', '',
