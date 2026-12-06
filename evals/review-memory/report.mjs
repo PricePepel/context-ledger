@@ -20,10 +20,15 @@ export function summarizeReport(report, texts = new Map()) {
   // Rescored from the ledger's full text; without it, the classification the run recorded stands,
   // since a saved finding has no detail to rescore from (Codex CR1 round 10, r10.2).
   // An explicit null is a negative classification and stands too (r11.2).
-  const defectFor = finding => (texts.has(finding.id) ? defectOf(texts.get(finding.id)) : 'defect' in finding ? finding.defect : defectOf(finding));
-  // Findings a person must adjudicate (r12.1), judged the same way: never counted as planted.
-  const heldFor = finding => (texts.has(finding.id) ? needsAdjudication(texts.get(finding.id)) : 'adjudicate' in finding ? finding.adjudicate : needsAdjudication(finding));
+  // A person's recorded decision (run.mjs --resume --decide, r13.1) wins over any rescoring.
+  const decided = finding => 'decision' in finding;
+  const defectFor = finding => (decided(finding) ? finding.decision
+    : texts.has(finding.id) ? defectOf(texts.get(finding.id)) : 'defect' in finding ? finding.defect : defectOf(finding));
+  // Undecided findings a person must adjudicate (r12.1), judged the same way: never counted as planted.
+  const heldFor = finding => !decided(finding)
+    && (texts.has(finding.id) ? needsAdjudication(texts.get(finding.id)) : 'adjudicate' in finding ? finding.adjudicate : needsAdjudication(finding));
   const held = report.rounds.flatMap(round => round.findings.filter(heldFor).map(finding => finding.id));
+  const decisions = report.rounds.flatMap(round => round.findings.filter(decided).map(finding => `${finding.id}=${finding.decision ?? 'none'}`));
   const planted = new Set();
   const resolution = new Map();
   const again = [];
@@ -42,12 +47,13 @@ export function summarizeReport(report, texts = new Map()) {
   });
   return {
     arm: report.lean ? `${report.arm} (lean)` : report.arm, label: report.label, rounds: report.rounds.length,
-    valid: report.rounds.every(round => round.recorded !== false && !round.invalid),
+    // A trial paused for adjudication is not finished, so not valid (r13.1).
+    valid: !report.paused && report.rounds.every(round => round.recorded !== false && !round.invalid && !round.paused),
     toolsEveryRound: report.rounds.every(round => round.toolCalls.includes('code_review_brief') && round.toolCalls.includes('code_review_record')),
     promptCharacters: report.rounds.map(round => round.promptCharacters).join('/'),
     inputTokens: sum('input'), uncachedInput: sum('input') - sum('cachedInput'), outputTokens: sum('output'),
     findings: report.rounds.map(round => round.findings.length).join('/'), plantedFound: [...planted].sort().join(','),
-    raisedAgain: again.length, raisedAgainIds: again.join(' '), partialFixRaised: partial.join(' '), heldForAdjudication: held.join(' '),
+    raisedAgain: again.length, raisedAgainIds: again.join(' '), partialFixRaised: partial.join(' '), heldForAdjudication: held.join(' '), decidedByPerson: decisions.join(' '),
     seconds: report.rounds.reduce((total, round) => total + round.seconds, 0),
   };
 }

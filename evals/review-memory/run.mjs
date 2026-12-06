@@ -192,6 +192,34 @@ export async function authorTurn(findings, state, { fix, commit, resolve: record
   return held;
 }
 
+/**
+ * A person's decisions for a paused round, from --decide values "rN.M=<defect>" or "rN.M=none".
+ * Every held finding needs exactly one, and only held findings may be decided (Codex CR1 round 13, r13.1).
+ */
+export function parseDecisions(values, held) {
+  const decisions = new Map();
+  for (const value of values) {
+    const match = /^(r\d+\.\d+)=([a-z]+)$/u.exec(value ?? '');
+    if (!match) throw new Error('--decide takes rN.M=<planted defect> or rN.M=none');
+    const [, id, defect] = match;
+    if (!held.includes(id)) throw new Error(`${id} is not held for adjudication`);
+    if (decisions.has(id)) throw new Error(`${id} is decided twice`);
+    if (defect !== 'none' && !defects.some(candidate => candidate.id === defect)) throw new Error(`${defect} is not a planted defect`);
+    decisions.set(id, defect === 'none' ? null : defect);
+  }
+  const missing = held.filter(id => !decisions.has(id));
+  if (missing.length) throw new Error(`Every held finding needs a decision: ${missing.join(', ')}`);
+  return decisions;
+}
+
+/** Records the decisions on a paused round's findings, which the author turn and the report then use. */
+export function applyDecisions(findings, decisions) {
+  for (const finding of findings) {
+    if (!decisions.has(finding.id)) continue;
+    Object.assign(finding, { decision: decisions.get(finding.id), defect: decisions.get(finding.id), adjudicate: false });
+  }
+}
+
 /** The codexReview options of a round: the prompt arm runs without the ledger's MCP server (Codex CR1 round 1, r1.6). */
 export const codexOptions = ({ arm, repo, prompt, port, database, lean }) => ({ cwd: repo, prompt, port, database, ledger: arm === 'ledger', lean });
 
@@ -207,14 +235,55 @@ async function main() {
   // --lean offers Codex only the three code-review tools (eval 3, second run).
   const lean = process.argv.includes('--lean');
   const project = `synth-${arm}-${label}`;
-  mkdirSync(out, { recursive: true });
-  makeRepository(repo);
-  rmSync(database, { force: true });
+  const reportPath = join(out, `report-${arm}-${label}.json`);
+  const save = () => writeFileSync(reportPath, JSON.stringify(report, null, 2));
+  const planted = () => new Map(defects.map(defect => [defect.id, 'planted']));
+  // --resume continues a trial paused for adjudication, with one --decide per held finding (r13.1).
+  const resume = process.argv.includes('--resume');
+  let report;
+  let state;
+  if (resume) {
+    report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    const paused = report.rounds.at(-1);
+    if (!report.paused || !paused?.paused) throw new Error('Nothing to resume: the trial is not paused for adjudication.');
+    const values = process.argv.flatMap((value, index) => (process.argv[index - 1] === '--decide' ? [value] : []));
+    applyDecisions(paused.findings, parseDecisions(values, report.paused.held));
+    const previous = report.rounds.at(-2)?.defectsAfter;
+    state = previous ? new Map(Object.entries(previous)) : planted();
+  } else {
+    mkdirSync(out, { recursive: true });
+    makeRepository(repo);
+    rmSync(database, { force: true });
+    report = { arm, label, lean, card, project, rounds: [] };
+    state = planted();
+  }
   const ledger = await startLedger(database);
-  const state = new Map(defects.map(defect => [defect.id, 'planted']));
-  const report = { arm, label, lean, card, project, rounds: [] };
+  // The author's turn for a round, then its log line; true when the trial should stop.
+  const finish = async entry => {
+    entry.held = await authorTurn(entry.findings, state, {
+      fix: change => applyFix(repo, change),
+      commit: () => {
+        git(repo, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${entry.round} findings`);
+        return git(repo, 'rev-parse', '--short', 'HEAD');
+      },
+      resolve: body => ledger.call('/api/code-reviews/resolutions', { project, card, ...body }),
+    });
+    delete entry.paused;
+    delete report.paused;
+    entry.defectsAfter = Object.fromEntries(state);
+    console.log(`${arm} ${label} round ${entry.round}: ${entry.findings.length} findings, ${entry.findings.filter(f => f.defect).length} on planted defects, ` +
+      `${entry.findings.filter(f => f.reRaises).length} re-raised, prompt ${entry.promptCharacters} chars, input ${entry.usage.input} tokens, tools ${entry.toolCalls.join(', ') || 'none'}`);
+    save();
+    return entry.findings.filter(finding => finding.severity !== 'low').length === 0;
+  };
   try {
-    for (let number = 1; number <= rounds; number += 1) {
+    let first = 1;
+    if (resume) {
+      const entry = report.rounds.at(-1);
+      first = entry.round + 1;
+      if (await finish(entry)) return;
+    }
+    for (let number = first; number <= rounds; number += 1) {
       const head = git(repo, 'rev-parse', 'HEAD');
       const before = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
       const prompt = promptFor(arm, project, head, before.findings);
@@ -238,28 +307,24 @@ async function main() {
       if (!entry.recorded) {
         Object.assign(entry, { invalid: true, findings: [] });
         report.rounds.push(entry);
-        writeFileSync(join(out, `report-${arm}-${label}.json`), JSON.stringify(report, null, 2));
+        save();
         console.log(`${arm} ${label} round ${number}: no round recorded for ${head}; the trial is invalid.`);
         break;
       }
       const found = after.findings.filter(finding => finding.round === after.rounds.at(-1).round);
       entry.findings = scoreFindings(found, before.findings);
-      entry.held = await authorTurn(entry.findings, state, {
-        fix: change => applyFix(repo, change),
-        commit: () => {
-          git(repo, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${number} findings`);
-          return git(repo, 'rev-parse', '--short', 'HEAD');
-        },
-        resolve: body => ledger.call('/api/code-reviews/resolutions', { project, card, ...body }),
-      });
-      if (entry.held.length) console.log(`${arm} ${label} round ${number}: held for a person to adjudicate: ${entry.held.join(', ')}`);
-      entry.defectsAfter = Object.fromEntries(state);
       report.rounds.push(entry);
-      console.log(`${arm} ${label} round ${number}: ${entry.findings.length} findings, ${entry.findings.filter(f => f.defect).length} on planted defects, ` +
-        `${entry.findings.filter(f => f.reRaises).length} re-raised, prompt ${entry.promptCharacters} chars, input ${run.usage.input} tokens, tools ${entry.toolCalls.join(', ') || 'none'}`);
-      writeFileSync(join(out, `report-${arm}-${label}.json`), JSON.stringify(report, null, 2));
-      const serious = entry.findings.filter(finding => finding.severity !== 'low').length;
-      if (entry.recorded && serious === 0) break;
+      // A finding a person must adjudicate stops the trial before the author's turn: nothing is
+      // fixed, disputed or reviewed again until --resume records the decision (r13.1).
+      const held = entry.findings.filter(finding => finding.adjudicate).map(finding => finding.id);
+      if (held.length) {
+        entry.paused = true;
+        report.paused = { round: number, held };
+        save();
+        console.log(`${arm} ${label} round ${number}: paused for a person to adjudicate ${held.join(', ')}. Resume with --resume ${held.map(id => `--decide ${id}=<defect|none>`).join(' ')}`);
+        break;
+      }
+      if (await finish(entry)) break;
     }
   } finally {
     await ledger.stop();

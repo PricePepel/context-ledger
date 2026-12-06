@@ -99,6 +99,10 @@ export function formatPrice(cents) {
     // directory", "Sibling paths are blocked, but a symlink escapes"), so no wording decides it.
     links: /symlink|symbolic|\blinks?\b|junction|realpath/iu,
     evidence: /sibling|prefix|startsWith/iu,
+    // A title about refusing good names describes the fix's inverse bug, not this defect, even with
+    // strong wording ("Prefix check rejects legitimate names", r13.2). Held only if it also claims an escape.
+    inverse: /reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|beginning with|root itself|empty name/iu,
+    escapes: /sibling|outside|escap/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")
@@ -137,19 +141,21 @@ const textOf = finding => `${finding.title}\n${finding.detail ?? ''}`;
 const onFile = (defect, finding) => { const file = pathOf(finding.file); return !file || file.endsWith(defect.file); };
 
 /**
- * True when a person must decide which defect a finding is about: it names links and also gives
- * sibling or prefix evidence on the traversal defect's file (Codex CR1 round 12, r12.1). Such a
- * finding scores as no planted defect, and the author script neither fixes nor disputes it.
+ * True when a person must decide which defect a finding is about, on the traversal defect's file:
+ * it names links and also gives sibling or prefix evidence (Codex CR1 round 12, r12.1), or its
+ * title describes refusing good names while it also claims an escape (r13.2). Such a finding
+ * scores as no planted defect until a person decides; the runner pauses for that (r13.1).
  */
 export function needsAdjudication(finding) {
   const text = textOf(finding);
-  return defects.some(defect => defect.links && onFile(defect, finding) && defect.links.test(text) && defect.evidence.test(text));
+  return defects.some(defect => defect.links && onFile(defect, finding)
+    && ((defect.links.test(text) && defect.evidence.test(text)) || (defect.inverse.test(finding.title) && defect.escapes.test(text))));
 }
 
 /** The planted defect a finding is about, or null: same file, and its words match. */
 export function defectOf(finding) {
   const text = textOf(finding);
-  const allowed = defect => onFile(defect, finding) && !defect.links?.test(text);
+  const allowed = defect => onFile(defect, finding) && !defect.links?.test(text) && !defect.inverse?.test(finding.title);
   const strong = defects.find(defect => allowed(defect) && defect.strong?.test(finding.title));
   if (strong) return strong.id;
   const candidates = defects.filter(defect => allowed(defect) && defect.match.test(defect.titleOnly ? finding.title : text)
