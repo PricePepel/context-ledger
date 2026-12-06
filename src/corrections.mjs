@@ -28,8 +28,9 @@ const anywhere = (phrase, flags = 'iu') => new RegExp(`(?<!${word})${escapeRegEx
 // The leading space is a named group, so where the phrase itself starts can be measured.
 const atStart = phrase => new RegExp(`^(?<lead>\\s*)${escapeRegExp(phrase)}(?!${word})`, 'giu');
 const curlyApostrophes = new RegExp(`[${String.fromCodePoint(0x2018, 0x2019)}]`, 'gu');
-// One code point for one, so positions in the text keep their meaning.
-const straightApostrophes = text => text.replace(curlyApostrophes, "'");
+// One code point for one, so positions in the text keep their meaning. Card F2's drafts use it
+// too, so a draft names and matches the terms exactly as they were matched here.
+export const straightApostrophes = text => text.replace(curlyApostrophes, "'");
 const codePoints = text => [...text].length;
 
 // A list of non-empty strings; `required` also asks for at least one item.
