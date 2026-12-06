@@ -7,68 +7,68 @@ import { proseLines } from '../src/markdown.mjs';
 
 export const baselinePath = 'scripts/users-view-baseline.json';
 
-// Names Playwright or the browser as whole words, in the text a reader sees: not inside a code
-// fence or an HTML comment (eval clarification; Codex round 2).
+// The section is read in one fixed format, not as all of Markdown (eval clarification, after
+// Codex round 3: reading every Markdown container by hand kept missing cases).
 const browserFeature = /\b(?:playwright|browser)\b/iu;
 const apostrophe = `['${String.fromCodePoint(0x2019)}]`;
-const heading = new RegExp(`^ {0,3}#{2,4}[ \\t]+User${apostrophe}s view\\b`, 'iu');
-const atxHeading = /^( {0,3})#{1,6}(?:[ \t]|$)/u;
-// A setext underline under a paragraph line ends the section too (Codex round 1).
-const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/u;
-// "- - -", "***" and the like are thematic breaks, not list items (Codex round 2).
-const thematicBreak = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
-// "none" as a whole word: "none-of-the-above" is not an opt-out (Codex round 1).
-const none = new RegExp(`^ {0,3}User${apostrophe}s view:[ \\t]*none(?![\\p{L}\\p{N}_-])(.*)$`, 'iu');
-// Up to three spaces of indent: four or more after a blank line is an indented code block.
-const listItem = /^( {0,3})((?:[-*+]|\d{1,9}[.)])[ \t]+)(.*)$/u;
-const inlineComments = /<!--[\s\S]*?-->/gu;
-const visible = text => text.replace(inlineComments, ' ').trim();
+// At column 0: two to four #, one space, "User's view", then anything.
+const heading = new RegExp(`^#{2,4} User${apostrophe}s view(?![\\p{L}\\p{N}])`, 'iu');
+const anyHeading = /^#{1,6}(?: |$)/u;
+const listItem = /^(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)$/u;
+const none = new RegExp(`^User${apostrophe}s view:[ \\t]*none(?![\\p{L}\\p{N}_-])(.*)$`, 'iu');
+const hasWord = /[\p{L}\p{N}]/u;
 
-// The lines outside code fences and HTML comment blocks (H17's shared scan), with inline
-// comments removed, so hidden text neither satisfies nor breaks the rule (Codex rounds 1 and 2).
-const prose = text => proseLines(text).map(({ number, bare }) => ({ number, bare: bare.replace(inlineComments, ' ') }));
+// The text with every HTML comment, on one line or several, blanked out (newlines kept so
+// line numbers hold), then the lines outside code fences (H17's shared scan).
+function readable(text) {
+  const uncommented = text.replace(/<!--[\s\S]*?(?:-->|$)/gu, comment => comment.replace(/[^\n]/gu, ' '));
+  return proseLines(uncommented).map(({ number, bare }) => ({ number, bare }));
+}
 
-// A setext underline: right under a paragraph line, not under a heading or a list item.
-const isSetext = (line, previous) => setextUnderline.test(line.bare)
-  && previous?.number === line.number - 1 && previous.bare.trim() !== '' && !listItem.test(previous.bare) && !atxHeading.test(previous.bare);
+const blank = line => line.bare.trim() === '';
+const indented = line => /^[ \t]/u.test(line.bare);
 
-/** True when the text holds a User's view heading with at least two top-level list items, each with visible text, before the next heading. */
-export function hasUsersView(text) {
-  const lines = prose(text);
-  return lines.some((line, index) => {
-    if (!heading.test(line.bare)) return false;
-    let indent = null;
-    let content = null;
-    let items = 0;
-    for (let at = index + 1; at < lines.length; at += 1) {
-      const { bare } = lines[at];
-      const atx = atxHeading.exec(bare);
-      // A heading indented to an item's content belongs to that item (Codex round 2).
-      if (atx && !(content !== null && atx[1].length >= content)) break;
-      if (isSetext(lines[at], lines[at - 1])) break;
-      if (thematicBreak.test(bare)) continue;
-      const item = listItem.exec(bare);
-      if (!item) continue;
-      // Only items at the first item's indent are states; a nested bullet is a detail of one (Codex round 1).
-      indent ??= item[1].length;
-      if (item[1].length !== indent) continue;
-      content = item[1].length + item[2].length;
-      if (visible(item[3])) items += 1;
+/** The number of states (column-0 list items with visible text) under the first User's view heading that has any. */
+function stateCount(lines, start) {
+  let at = start + 1;
+  while (at < lines.length && blank(lines[at])) at += 1;
+  // The first line after the heading must be a list item at column 0.
+  if (at >= lines.length || !listItem.test(lines[at].bare)) return 0;
+  let states = 0;
+  let afterBlank = false;
+  for (; at < lines.length; at += 1) {
+    const line = lines[at];
+    if (blank(line)) {
+      afterBlank = true;
+      continue;
     }
-    return items >= 2;
-  });
+    if (anyHeading.test(line.bare)) break;
+    const item = listItem.exec(line.bare);
+    if (item) {
+      if (hasWord.test(item[1])) states += 1;
+    } else if (!indented(line) && afterBlank) break;
+    // An indented line, or a line run straight on from an item, belongs to the item above.
+    afterBlank = false;
+  }
+  return states;
+}
+
+/** True when the text holds a User's view heading with at least two states in the fixed format. */
+export function hasUsersView(text) {
+  const lines = readable(text);
+  return lines.some((line, index) => heading.test(line.bare) && stateCount(lines, index) >= 2);
 }
 
 /** Why one eval is acceptable or not: null, or the problem to report. */
 export function usersViewProblem(name, text) {
-  const lines = prose(text);
-  if (!lines.some(line => browserFeature.test(line.bare))) return null;
-  // A section with the states passes whatever else the eval says (Codex round 2).
+  const lines = readable(text);
+  // An indented code block is four or more spaces in; the keyword there does not count.
+  if (!lines.some(line => !/^(?: {4}|\t)/u.test(line.bare) && browserFeature.test(line.bare))) return null;
   if (hasUsersView(text)) return null;
-  const skipped = lines.map(line => none.exec(line.bare)).find(Boolean);
-  if (skipped) {
-    return visible(skipped[1]).replace(/^[\s:;,.—–-]+/u, '').trim() ? null : `docs/evals/${name}: "User's view: none" needs a reason after it`;
-  }
+  const optOuts = lines.map(line => none.exec(line.bare)).filter(Boolean);
+  // Any opt-out with a reason passes; a reason has at least one letter or digit (Codex round 3).
+  if (optOuts.some(match => hasWord.test(match[1]))) return null;
+  if (optOuts.length) return `docs/evals/${name}: "User's view: none" needs a reason after it`;
   return `docs/evals/${name}: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`;
 }
 

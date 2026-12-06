@@ -155,8 +155,8 @@ test('R6: indented code, thematic breaks and comment-only items are not states',
   assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- <!-- one -->\n- <!-- two -->")), /needs/u);
 });
 
-test('R7: a thematic break under the heading and a heading inside an item do not end the section', () => {
-  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n---\n- Empty\n- Loaded")), null);
+test('R7: in the fixed format, the list starts right under the heading, and indented lines belong to the item above', () => {
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n---\n- Empty\n- Loaded")), /needs/u, 'a rule line is not a list item');
   assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n  #### Details\n- Loaded")), null);
 });
 
@@ -170,17 +170,58 @@ test('R9: an explicit null pending list is an error, an omitted one is empty', t
   assert.deepEqual(readLists(tree(t, { 'scripts/users-view-baseline.json': '{"evals": []}' })), { evals: [], pending: [] });
 });
 
-test('R10: the docs-index command exits nonzero and prints the F5 problem escaped', t => {
-  const bidi = String.fromCodePoint(0x202e);
-  const root = tree(t, {
-    ...generated,
-    [`docs/cards/X${bidi}1.md`]: `| X${bidi}1 Ex | A | - | S | In progress |\n`,
-    [`docs/evals/X${bidi}1.md`]: `## X${bidi}1 — Ex (defined 2026-12-05)\n\nThe Playwright journey opens the page.\n`,
-  });
-  // The command checks the tree it sits in, so it runs from a copy of the scripts it needs.
+// The docs-index command checks the tree it sits in, so it runs from a copy of the scripts
+// it needs, without this checkout's baseline (Codex round 3: nothing else may fail it).
+function docsIndexIn(t, evals) {
+  const cards = Object.fromEntries(Object.keys(evals).map(name => [`docs/cards/${name}`, `| ${name.slice(0, -3)} Ex | A | - | S | In progress |\n`]));
+  const evalFiles = Object.fromEntries(Object.entries(evals).map(([name, text]) => [`docs/evals/${name}`, text]));
+  // Built first with an opt-out in each eval, so the generated indexes are fresh; then the eval under test goes in.
+  const optedOut = Object.fromEntries(Object.entries(evalFiles).map(([path, text]) => [path, `${text}\nUser's view: none. Fixture.\n`]));
+  const root = tree(t, { ...generated, ...cards, ...optedOut });
   for (const folder of ['scripts', 'src']) cpSync(folder, join(root, folder), { recursive: true });
-  const failed = (() => { try { execFileSync(process.execPath, [join(root, 'scripts/docs-index.mjs'), '--check'], { encoding: 'utf8' }); return null; } catch (error) { return error; } })();
-  assert.ok(failed && failed.status === 1, 'exits 1');
-  assert.match(failed.stdout, /docs-index: docs\/evals\/X.*1\.md: a browser feature's eval needs a "User's view" heading/u);
-  assert.doesNotMatch(failed.stdout, /\p{Cf}/u, 'the file name is escaped');
+  rmSync(join(root, 'scripts/users-view-baseline.json'));
+  // The bidi fixture's card ID is not valid, so its rebuild fails; that case checks only the escaping.
+  try { execFileSync(process.execPath, [join(root, 'scripts/docs-index.mjs')], { encoding: 'utf8', stdio: 'pipe' }); } catch {}
+  for (const [path, text] of Object.entries(evalFiles)) writeFileSync(join(root, path), text);
+  try {
+    return { status: 0, stdout: execFileSync(process.execPath, [join(root, 'scripts/docs-index.mjs'), '--check'], { encoding: 'utf8' }) };
+  } catch (error) {
+    return { status: error.status, stdout: error.stdout };
+  }
+}
+
+test('R10: the docs-index command exits 1 on the F5 problem alone, and prints stored names escaped', t => {
+  const browser = '\n\nThe Playwright journey opens the page.\n';
+  const only = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}` });
+  assert.equal(only.status, 1);
+  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index: docs/')), [
+    `docs-index: docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`,
+  ], 'the F5 problem is the only problem');
+  const passing = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}\nUser's view: none. A test-only change.\n` });
+  assert.doesNotMatch(passing.stdout, /User's view|card F5/u, 'the same tree with an opt-out has no F5 problem');
+  const bidi = String.fromCodePoint(0x202e);
+  const escaped = docsIndexIn(t, { [`X${bidi}1.md`]: `## X1 — Ex (defined 2026-12-05)${browser}` });
+  assert.ok(escaped.stdout.includes(`docs-index: docs/evals/X\\u202e1.md: a browser feature's eval needs`), 'the exact escaped name');
+  assert.doesNotMatch(escaped.stdout, /\p{Cf}/u);
+});
+
+// Codex round 3 regressions: the fixed format (eval clarification).
+test('R11: a section or keyword inside a multi-line comment or an indented block does not count', () => {
+  assert.match(usersViewProblem('X1.md', evalText("Notes <!--\n### User's view\n- Empty\n- Loaded\n-->")), /needs/u);
+  assert.equal(usersViewProblem('X1.md', '## X1\n\nA CLI flag.\n\n    browser\n'), null);
+});
+
+test('R12: a paragraph between the heading and the list means no states', () => {
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\nNotes follow\n2. Empty\n3. Loaded")), /needs/u);
+});
+
+test('R13: only column-0 items are states, setext lines inside an item stay in it, and a heading inside an item is not the section', () => {
+  assert.match(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n - Loaded")), /needs/u, 'an indented line is part of the item above');
+  assert.equal(usersViewProblem('X1.md', evalText("### User's view\n\n- Empty\n\n  Details\n  -------\n- Loaded")), null);
+  assert.match(usersViewProblem('X1.md', evalText("- Notes\n  ### User's view\n\n- Unrelated one\n- Unrelated two")), /needs/u);
+});
+
+test('R14: any opt-out with a reason passes, and punctuation is not a reason', () => {
+  assert.equal(usersViewProblem('X1.md', evalText("User's view: none\n\nUser's view: none. CLI only.")), null);
+  assert.match(usersViewProblem('X1.md', evalText("User's view: none ()")), /needs a reason/u);
 });
