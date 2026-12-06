@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalLabel } from '../src/text.mjs';
 import { sectionHeadings } from './check-structure.mjs';
+import { usersViewProblems } from './users-view.mjs';
 
 export const states = ['In progress', 'In review', 'Ready', 'Backlog', 'Done'];
 const cardId = /^[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/u;
@@ -101,6 +102,7 @@ export function build(root) {
     .sort((a, b) => (order.get(a.state) ?? 9) - (order.get(b.state) ?? 9) || naturalKey(a.id).localeCompare(naturalKey(b.id)))
     .map(card => card.row);
   const evals = sideFiles(root, 'docs/evals', ids, problems);
+  problems.push(...usersViewProblems(evals)); // Card F5: a browser feature's eval shows the user's view.
   const handoffs = sideFiles(root, 'docs/handoff', ids, problems);
   const evalsList = evals
     .sort((a, b) => (a.id === 'history') - (b.id === 'history') || naturalKey(a.id).localeCompare(naturalKey(b.id)))
