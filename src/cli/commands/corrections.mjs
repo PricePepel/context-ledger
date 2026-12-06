@@ -1,10 +1,13 @@
 // Card F1: `ledger corrections [--project <slug>] [--json]`. Reads the ledger database
 // read-only (as handoff --sign does, P3c), so it needs no running ledger and writes nothing.
 // Card F2: `--draft <kind> --out <new folder>` writes drafts for one repeated kind there.
+// Card F4: `--effect [--routes <file>]` reports whether each routed kind stopped coming back.
 import { lstatSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { draftFiles, writeDraft } from '../../corrections-draft.mjs';
+import { effectOf, effectReport, loadRoutes } from '../../corrections-effect.mjs';
 import { correctionsReport, findCorrections, loadCatalogue } from '../../corrections.mjs';
 import { ledgerDatabasePath } from '../../sign.mjs';
 import { terminalJson, terminalLine } from '../../text.mjs';
@@ -53,7 +56,7 @@ export async function correctionsCommand(args) {
   try {
     ({ values } = parseArgs({
       args,
-      options: { project: { type: 'string' }, json: { type: 'boolean', default: false }, draft: { type: 'string' }, out: { type: 'string' } },
+      options: { project: { type: 'string' }, json: { type: 'boolean', default: false }, draft: { type: 'string' }, out: { type: 'string' }, effect: { type: 'boolean', default: false }, routes: { type: 'string' } },
       allowPositionals: false,
       strict: true,
     }));
@@ -64,7 +67,10 @@ export async function correctionsCommand(args) {
   if (values.project !== undefined && !isProjectSlug(values.project)) throw new Error('P' + projectSlugRule.slice(1));
   // --draft and --out come together, and a draft prints a file list, not JSON.
   if ((values.draft === undefined) !== (values.out === undefined) || (values.draft !== undefined && values.json)) throw new Error(usage);
+  // --effect reads; it does not combine with a draft, and --routes needs it.
+  if ((values.effect && values.draft !== undefined) || (values.effect && values.out !== undefined) || (!values.effect && values.routes !== undefined)) throw new Error(usage);
   const catalogue = await loadCatalogue();
+  const routes = values.effect ? await loadRoutes(new Set(catalogue.kinds.map(kind => kind.id)), values.routes === undefined ? undefined : pathToFileURL(resolve(values.routes))) : undefined;
   const catalogueKind = values.draft === undefined ? undefined : catalogue.kinds.find(kind => kind.id === values.draft);
   let out;
   if (values.draft !== undefined) {
@@ -79,13 +85,30 @@ export async function correctionsCommand(args) {
   }
   const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
   let result;
+  // The IDs of the sessions scanned, the only ones counted (card F4).
+  const order = [];
+  const scanned = (function* () {
+    for (const session of storedSessions(store, values.project)) {
+      order.push(session.id);
+      yield session;
+    }
+  })();
+  // Every session ID in the ledger, newest import first: a marker may name a session the scan
+  // skips (another project, a parcel), and the newest ID printed must be valid without a filter.
+  let all = [];
   try {
-    result = findCorrections(storedSessions(store, values.project), catalogue);
+    result = findCorrections(scanned, catalogue);
+    if (values.effect) all = store.list('', undefined, undefined).map(summary => summary.id);
   } catch {
     // A fixed message, as handoff --sign gives: a broken row's error could quote stored text (Codex round 1).
     throw new Error('Cannot read the ledger database.');
   } finally {
     store.close();
+  }
+  if (values.effect) {
+    const effects = effectOf(all, result, routes, new Set(order));
+    console.log(values.json ? terminalJson({ sessions: result.sessions, effects, newest: all[0] ?? null }) : effectReport(effects, all[0]));
+    return;
   }
   if (values.draft === undefined) {
     console.log(values.json ? terminalJson(result) : correctionsReport(result));

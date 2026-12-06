@@ -11,6 +11,8 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 // Catalogue labels and terms are the person's own text, but a draft may be committed, so
 // control, format and line-separator characters become spaces (AGENTS.md section 6).
 const plain = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/ {2,}/gu, ' ').trim();
+// A session ID as the ledger writes it (a hex digest), capped so a stored value cannot be huge; shared with F4.
+export const sessionId = /^[A-Za-z0-9-]{1,200}$/u;
 // In Markdown a term is a code span, with any backtick made a quote so the span cannot end
 // early; a label has its Markdown punctuation escaped, and a leading list or heading marker
 // too, so neither can become a link, an HTML tag, a heading or a list (code-reviewer round).
@@ -20,7 +22,6 @@ const markdownLabel = label => label
   .replace(/[\\`*_{}[\]()<>#+!|~&]/gu, '\\$&')
   .replace(/^-/u, '\\-')
   .replace(/^(\d+)([.)])/u, '$1\\$2');
-const sessionId = /^[A-Za-z0-9-]+$/u;
 const longestSkillName = 64;
 const longestDescription = 1024;
 // Names Windows will not create as a file or folder, whatever the extension (code-reviewer round).
