@@ -49,13 +49,15 @@ Many of the findings raised again were justified. The author script disputes eve
 
 **Eval 4a (real data, `docs/evals/`).**
 
-- The parser read 104 eval files: 69 cards with review rounds, 292 rounds, 244 of them by Codex. A round counts only when it is declared as a review round: by its own words ("H17 review, round 1", "Codex, round 2", "Round 3 (Sonnet, of ...)"), or as a bare "Round N" under a parent review heading or after a prose line that names the review. Experiment sections called "Round N" and references such as "Codex review of round 3" are left out (Codex rounds 3 and 4, r3.1 and r4.2). Review tables are read row by row.
-- 98 rounds list their findings one per line (494 findings), 148 give only counts (688 findings), and 46 (16%) could not be read. In 19 cases a round number repeats within a card, because one card had several review series.
-- Cards were ordered by the earliest commit their rounds name. Each card's brief was read before any later card was loaded. 54 cards could be dated; the 15 with no resolvable commit were loaded last and not counted.
-- 3 of the 413 findings on dated cards have a similar finding on an earlier card. By hand, all 3 are the same defect (precision 3 of 3):
+- The parser read 104 eval files: 78 cards with review rounds, 314 rounds, 262 of them by Codex. A round counts only when it is declared as a review round: by its own words ("H17 review, round 1", "Codex, round 2", "Round 3 (Sonnet, of ...)"), as a bare "Round N" under a parent review heading or after a prose line that names the review, or as a review heading with no number of its own ("Codex review of round 3") once a finding follows it. Inside such a review, "A second Codex round found ..." starts the next round. Experiment sections called "Round N" and references such as "after round 1" are left out, and a reviewed experiment's round number is never taken as the review's (Codex rounds 3, 4 and 5: r3.1, r4.2, r5.2). Review tables are read row by row, and numbered findings ("1. *(medium)* ...") are read like bullets.
+- 186 rounds list their findings one per line (1,010 findings), 85 give only counts (342 findings), and 43 (14%) could not be read. In 19 cases a round number repeats within a card, because one card had several review series.
+- Cards were ordered by the earliest commit their rounds name. Each card's brief was read before any later card was loaded. 55 cards could be dated; the 23 with no resolvable commit were loaded last and not counted.
+- 5 of the 844 findings on dated cards have a similar finding on an earlier card. By hand, 4 are the same defect (precision 4 of 5):
   - a server reply printed to stderr (P4b and D3);
   - tests that pass with the feature broken (P1e and U1);
-  - Sec-Fetch-Site trusted from a process holding the token (R3 and P2c).
+  - Sec-Fetch-Site trusted from a process holding the token (R3 and P2c);
+  - a code fence opened on a list item's line read wrongly, hiding a repeat (H17 and H16).
+  - The fifth (T1d and P4b) pairs two different tests that each checked too little: a shared pattern, not the same defect.
 - Before titles dropped redaction markers, 2 more findings matched only through the words of `[REDACTED assigned-secret]`.
 - Recall was not measured and is probably low, because word overlap needs shared wording. Embedding hints are the follow-up.
 

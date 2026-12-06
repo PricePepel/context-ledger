@@ -153,6 +153,22 @@ test('CR1: a secret found in one field is also removed where it is copied into a
   assert.ok(!JSON.stringify(store.codeReviewBrief('demo', 'T1')).includes(value), 'the note and its author too');
 });
 
+test('CR1 round 5 fix: a short secret found in one field is masked where it stands in another (r5.1)', t => {
+  const store = fresh(t);
+  // A synthetic 4-character password, below the shared redactor's six-character copy search.
+  const value = ['xA', '7b'].join('');
+  store.recordCodeReview(round([finding(`Hard-coded ${value} in fixture`, { detail: `The fixture sets password: ${value} in setup.` })],
+    { summary: `See ${value}; a longer word such as ${value}cd stays.` }));
+  const brief = store.codeReviewBrief('demo', 'T1');
+  // "xA7b in" is itself a copy the shared redactor finds; the bare short value is the new case.
+  assert.match(brief.findings[0].title, /^Hard-coded \[REDACTED assigned-secret\] (?:in )?fixture$/u);
+  assert.equal(brief.findings[0].detail.includes(value), false);
+  assert.equal(brief.rounds[0].summary, `See [REDACTED assigned-secret]; a longer word such as ${value}cd stays.`);
+  // A resolution's note and author are one write too.
+  store.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.1', status: 'fixed', note: `pwd=${value}`, by: `bot-${value}` });
+  assert.equal(JSON.stringify(store.codeReviewBrief('demo', 'T1').findings[0].history).includes(`-${value}`), false);
+});
+
 test('CR1: open findings carry similar findings from other cards of the project', t => {
   const store = fresh(t);
   store.recordCodeReview(round([finding('Pagination cursor skips the last row'), finding('Unrelated style issue', { severity: 'low' })], { card: 'H9' }));
@@ -224,7 +240,8 @@ test('CR1 round 4 fix: a brief reads one snapshot while another connection write
     writer.close();
     return rm(dir, { recursive: true, force: true });
   });
-  const reviews = mountCodeReviews(reader, { afterBriefRounds: () => {
+  const reviews = mountCodeReviews(reader, { briefHook: phase => {
+    if (phase !== 'rounds') return;
     try {
       write();
     } catch (error) {
@@ -242,4 +259,40 @@ test('CR1 round 4 fix: a brief reads one snapshot while another connection write
   reader.exec('BEGIN');
   assert.equal(mountCodeReviews(reader).codeReviewBrief('demo', 'T1').rounds.length, 2);
   reader.exec('COMMIT');
+});
+test('CR1 round 5 fix: a resolution receipt is the event it appended, even with another writer (r5.4)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cr1-receipt-'));
+  const path = join(dir, 'ledger.sqlite');
+  const setup = openStore(path);
+  setup.recordCodeReview(round([finding('Cursor skips a row')]));
+  setup.close();
+  // Another process disputes the same finding just as this one reads its receipt.
+  const other = new DatabaseSync(path);
+  other.exec('PRAGMA busy_timeout = 0');
+  const dispute = () => other.exec(`INSERT INTO code_review_events (round_id, number, status, actor, at)
+    SELECT id, 1, 'disputed', 'other', '2026-12-05T00:00:00.000Z' FROM code_review_rounds WHERE project = 'demo' AND card = 'T1' AND round = 1`);
+  let blocked = null;
+  const own = new DatabaseSync(path);
+  t.after(() => {
+    own.close();
+    other.close();
+    return rm(dir, { recursive: true, force: true });
+  });
+  own.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+  const reviews = mountCodeReviews(own, { briefHook: phase => {
+    if (phase !== 'start' || blocked) return;
+    try {
+      dispute();
+    } catch (error) {
+      blocked = error;
+    }
+  } });
+  const receipt = reviews.resolveCodeReview({ project: 'demo', card: 'T1', finding: 'r1.1', status: 'fixed', by: 'claude' });
+  assert.match(String(blocked?.message), /locked|busy/iu, 'the other write waits for the receipt');
+  assert.deepEqual([receipt.finding.status, receipt.event.status, receipt.event.by, receipt.events], ['fixed', 'fixed', 'claude', 1]);
+  // A round's stop rule is read inside its write too.
+  blocked = null;
+  const recorded = reviews.recordCodeReview(round([]));
+  assert.match(String(blocked?.message), /locked|busy/iu);
+  assert.deepEqual(recorded.stopRule, { rounds: 2, lastRound: 2, lastRoundHighOrMedium: 0, openHighOrMedium: 0, met: true });
 });

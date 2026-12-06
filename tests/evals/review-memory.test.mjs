@@ -85,6 +85,9 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/paginate.mjs', title: 'Cursor skips the next item when the page is full', detail: 'The +2 offset drops one.' }, 'cursor'],
     [{ file: 'src/session.mjs', title: 'Refresh drops session fields', detail: 'The copy loses createdAt and the token.' }, null],
     [{ file: 'src/session.mjs', title: 'Refresh can revive an expired session', detail: 'Same comparison as isValid.' }, 'expiry'],
+    // r5.3: generic traversal words are not evidence of the sibling-prefix defect.
+    [{ file: 'src/files.mjs', title: 'Path traversal via symbolic links', detail: 'An in-root symlink points outside the upload directory.' }, null],
+    [{ file: 'src/files.mjs', title: 'The prefix check accepts a sibling folder', detail: 'startsWith on the resolved root.' }, 'traversal'],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -222,7 +225,16 @@ test('CR1 round 4 fix: only a declared review round counts, with heading levels 
     '### Codex review of round 3 (2026-11-22)', '1. *(medium)* Another.', '### Main merged and Codex review 4 (2026-11-27)',
     '## D9b — Edge cases left from D9 review round 12 (defined 2026-11-30)', '- **Suites (Windows, after the round 5 fix):** 9/9.',
   ].join('\n');
-  assert.deepEqual(parseRounds(d4), []);
+  // r5.2: the Codex reviews themselves count, numbered as reviews, with their numbered findings.
+  assert.deepEqual(parseRounds(d4).map(entry => [entry.round, entry.reviewer, entry.findings.map(item => item.severity)]),
+    [[1, 'codex', ['high']], [2, 'codex', ['medium']]]);
+  const series = [
+    '### Main merged and Codex review 4 (2026-11-27)', 'The branch was merged.', '', '1. *(medium)* Coverage started wrong.', '2. *(low)* A note.',
+    '', 'A second Codex round found three medium, fixed with tests:', '', '3. *(medium)* A tag was cut.', '4. *(medium, two findings)* Breaks.',
+    '', 'A third round, run on the merged branch (673a6ce), found one low:', '5. *(low)* A count.', '### Results', '1. *(high)* Not a review.',
+  ].join('\n');
+  assert.deepEqual(parseRounds(series).map(entry => [entry.round, entry.commit, entry.findings.map(item => item.severity).join(',')]),
+    [[4, null, 'medium,low'], [5, null, 'medium,medium'], [6, '673a6ce', 'low']]);
   // Declared rounds: by their own words, under a review heading, or after a prose review line.
   const declared = [
     '## Z8 — A card', '### Results', '**Review.** Codex was at its usage limit, so an independent Claude Sonnet reviewer did it.', '',

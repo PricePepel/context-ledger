@@ -3,7 +3,7 @@
 // before anything is stored, and every error is a fixed sentence that echoes no value.
 import { InputError } from './errors.mjs';
 import { resultSize } from './paging.mjs';
-import { copyBudgetMessage, redactSession } from './secrets.mjs';
+import { copyBudgetMessage, findSecrets, redactSession } from './secrets.mjs';
 import { terminalJson } from './text.mjs';
 
 export const severities = ['high', 'medium', 'low'];
@@ -104,7 +104,37 @@ function redactTogether(values) {
   }
   const out = [...values];
   session.messages.forEach((message, index) => { out[at[index]] = message.text; });
-  return out;
+  return maskShortCopies(messages.map(message => message.text), out, at);
+}
+
+/**
+ * The shared redactor searches for copies of values six characters or longer only, so a short
+ * value found after "password:" in one field stayed bare in another (Codex CR1 round 5, r5.1).
+ * A review write is a few short fields, so here the value right after the name (the first word
+ * of each direct finding), when it is 3 to 5 characters long, is also replaced where it stands
+ * as a whole word in any field of the write. One or two characters are left: masking them would
+ * cut ordinary words and they guard little.
+ */
+const wordEdge = '[\\p{L}\\p{N}_]';
+function maskShortCopies(originals, out, at) {
+  const values = new Map();
+  for (const text of originals) {
+    for (const span of findSecrets(text)) {
+      const first = /^\S+/u.exec(text.slice(span.start, span.end))?.[0] ?? '';
+      const value = first.replace(/^["'`]+/u, '').replace(/[,.;:!?)\]}>"'`]+$/u, '');
+      if (value.length >= 3 && value.length < 6 && !values.has(value)) values.set(value, span.kind);
+    }
+  }
+  if (!values.size) return out;
+  const escape = value => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  return out.map((text, index) => {
+    if (!at.includes(index)) return text;
+    let masked = text;
+    for (const [value, kind] of values) {
+      masked = masked.replace(new RegExp(`(?<!${wordEdge})${escape(value)}(?!${wordEdge})`, 'gu'), `[REDACTED ${kind}]`);
+    }
+    return masked;
+  });
 }
 
 /** A finding as a reviewer writes it, checked; repeats is checked against the thread later. */

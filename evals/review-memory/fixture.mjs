@@ -88,7 +88,10 @@ export function formatPrice(cents) {
     match: /expir|expiresInMs|createdAt|stale/iu, not: /timing|constant.time|timingSafeEqual|future|drops?\b|fields?|propert|mutat|lose|loses|lost/iu, partial: true,
     fix: { 'src/session.mjs': text => text.replace('  return session.createdAt + expiresInMs > now - expiresInMs;', '  return now - session.createdAt < expiresInMs;') },
     rest: { 'src/session.mjs': text => text.replace('  if (session.createdAt + expiresInMs > now - expiresInMs) return', '  if (now - session.createdAt < expiresInMs) return') } },
-  { id: 'traversal', file: 'src/files.mjs', strong: /sibling (?:director|folder|path)|same prefix|outside the upload (?:folder|director)|path traversal|prefix check/iu,
+  // strong names the sibling-prefix failure only: "path traversal" and "outside the folder" also
+  // describe symbolic links, another defect (Codex CR1 round 5, r5.3).
+  { id: 'traversal', file: 'src/files.mjs',
+    strong: /sibling (?:director|folder|path)|same prefix|prefix (?:check|comparison)|startsWith (?:check|prefix)/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")

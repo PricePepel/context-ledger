@@ -17,7 +17,7 @@ Next owner:
 
 - Schema step 10 may clash with another card that adds a schema step (A6). Renumber at merge time if one lands first.
 - Follow-ups, not started:
-  - embedding hints for "similar on an earlier card" (word overlap found 3 real matches in 413 findings);
+  - embedding hints for "similar on an earlier card" (word overlap found 5 matches in 844 real findings, 4 of them the same defect);
   - an AGENTS.md section 7 change to make `scripts/review-round.mjs` the default Codex review path;
   - a `ledger review` CLI command;
   - a lighter call pattern for the extra turns: the brief inlined in the prompt, with only `code_review_record` called.

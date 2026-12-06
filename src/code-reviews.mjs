@@ -26,8 +26,9 @@ export function overlap(a, b) {
 const similarLimit = 3;
 const similarScore = 0.34;
 
-// afterBriefRounds is a test seam: it runs between the brief's first and later reads.
-export function mountCodeReviews(database, { now = () => new Date().toISOString(), afterBriefRounds = () => {} } = {}) {
+// briefHook is a test seam: a brief calls it with 'start' before it reads and with 'rounds'
+// between its first and later reads.
+export function mountCodeReviews(database, { now = () => new Date().toISOString(), briefHook = () => {} } = {}) {
   const selectRounds = database.prepare(`SELECT id, round, reviewer, head_commit AS headCommit, base_commit AS baseCommit,
     summary, recorded_at AS recordedAt FROM code_review_rounds WHERE project = ? AND card = ? ORDER BY round`);
   const selectFindings = database.prepare(`SELECT r.round, f.round_id AS roundId, f.number, f.severity, f.title, f.detail,
@@ -101,9 +102,10 @@ export function mountCodeReviews(database, { now = () => new Date().toISOString(
   function brief(project, card) {
     checkProject(project);
     checkCard(card);
+    briefHook('start');
     const { rounds, state, events, others, rows } = inReadTransaction(() => {
       const rounds = selectRounds.all(project, card);
-      afterBriefRounds();
+      briefHook('rounds');
       return { rounds, state: projectState.get(project, project), events: selectEvents.all(project, card),
         others: selectOthers.all(project, card), rows: selectFindings.all(project, card) };
     });
@@ -180,26 +182,28 @@ export function mountCodeReviews(database, { now = () => new Date().toISOString(
           round.baseCommit, round.summary, now());
         round.findings.forEach((finding, index) => insertFinding.run(lastInsertRowid, index + 1, finding.severity, finding.title,
           finding.detail, finding.file, finding.line, finding.repeats));
-        return { round: number, findings: round.findings.map((_, index) => findingId(number, index + 1)) };
+        // The stop rule is read inside the write, so it is the one this round made (r5.4).
+        return { round: number, findings: round.findings.map((_, index) => findingId(number, index + 1)), stopRule: brief(round.project, round.card).stopRule };
       });
-      return { ...result, stopRule: brief(round.project, round.card).stopRule };
+      return result;
     },
 
     /**
      * Appends a status event to a finding. Returns a bounded receipt: the finding's ID, title
      * and status, the event as stored and the number of events, never the whole history, which
-     * grows without bound (Codex CR1 round 1, r1.1).
+     * grows without bound (Codex CR1 round 1, r1.1). The receipt is read inside the write
+     * transaction, so its event is the one appended here, not a later writer's (r5.4).
      */
     resolveCodeReview(input) {
       const resolution = checkResolution(input);
-      inTransaction(() => {
+      return inTransaction(() => {
         const row = findRow(resolution.project, resolution.card, resolution.finding);
         if (!row) throw new InputError('finding must name a finding of this card, such as r1.2.');
         insertEvent.run(row.roundId, row.number, resolution.status, resolution.commit, resolution.note, resolution.by, now());
+        const thread = brief(resolution.project, resolution.card);
+        const { id, severity, status, title, history } = thread.findings.find(finding => finding.id === resolution.finding);
+        return { finding: { id, severity, status, title }, event: history.at(-1), events: history.length, stopRule: thread.stopRule };
       });
-      const thread = brief(resolution.project, resolution.card);
-      const { id, severity, status, title, history } = thread.findings.find(finding => finding.id === resolution.finding);
-      return { finding: { id, severity, status, title }, event: history.at(-1), events: history.length, stopRule: thread.stopRule };
     },
   };
 }
