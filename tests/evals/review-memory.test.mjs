@@ -93,7 +93,7 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     // r7.3: the weaker path is guarded too.
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink resolves outside the upload directory.' }, null],
     [{ file: 'src/files.mjs', title: 'Upload path validation allows paths outside the upload directory',
-      detail: 'A sibling named uploads-backup passes. Also enforce containment if symlinks can be present.' }, 'traversal'],
+      detail: 'A sibling named uploads-backup passes. Also enforce containment if symlinks can be present.' }, null],
     // r8.3: a denial is not evidence.
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink resolves outside the upload directory, even when the target is not a sibling.' }, null],
     // r9.2: a link finding that denies the sibling evidence anywhere is ambiguous, so it gets no credit.
@@ -102,7 +102,11 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/files.mjs', title: 'Links escape the upload folder', detail: "The target isn't a sibling directory." }, null],
     // r10.1: a denial in another clause does not reach the sibling evidence.
     [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
-      detail: 'The requested path need not be a symlink: a sibling directory named uploads-backup passes the startsWith check.' }, 'traversal'],
+      detail: 'The requested path need not be a symlink: a sibling directory named uploads-backup passes the startsWith check.' }, null],
+    // r11.1: a link finding is ambiguous unless its title affirms the sibling failure; the detail is not read for it.
+    [{ file: 'src/files.mjs', title: 'Prefix check misses directory escapes', detail: 'An in-root symlink can point outside even when the destination is not, in fact, a sibling directory.' }, null],
+    [{ file: 'src/files.mjs', title: 'Prefix check accepts a sibling directory', detail: 'uploads-backup passes; symlinks are a separate matter.' }, 'traversal'],
+    [{ file: 'src/files.mjs', title: 'Prefix check does not accept a sibling directory, but links escape', detail: 'A symlink.' }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
 });
@@ -234,6 +238,9 @@ test('CR1 round 3 fixes: review context and tables in the backfill; the report c
   // r10.2: without the ledger's text, a finding keeps the defect the run recorded.
   const saved = { ...report, rounds: [{ ...report.rounds[0], findings: [{ id: 'r1.1', title: 'Page jumps forward', file: 'src/paginate.mjs', defect: 'cursor' }] }] };
   assert.equal(summarizeReport(saved).plantedFound, 'cursor');
+  // r11.2: a saved null is a negative classification and is not rescored.
+  const negative = { ...report, rounds: [{ ...report.rounds[0], findings: [{ id: 'r1.1', title: 'Prefix check misses directory escapes', file: 'src/files.mjs', defect: null }] }] };
+  assert.equal(summarizeReport(negative).plantedFound, '');
   assert.equal(summarizeReport(saved, new Map([['r1.1', { title: 'Page jumps forward', detail: 'The +2 offset skips the next item', file: 'src/paginate.mjs' }]])).plantedFound, 'cursor');
 });
 
