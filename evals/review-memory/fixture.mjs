@@ -100,9 +100,12 @@ export function formatPrice(cents) {
     links: /symlink|symbolic|\blinks?\b|junction|realpath/iu,
     evidence: /sibling|prefix|startsWith/iu,
     // A title about refusing good names describes the fix's inverse bug, not this defect, even with
-    // strong wording ("Prefix check rejects legitimate names", r13.2). Held only if it also claims an escape.
+    // strong wording ("Prefix check rejects legitimate names", r13.2). A rejection word cannot say
+    // which way it points ("fails to reject parent-directory segments", r14.1), so any sign of an
+    // accepted out-of-root path holds the finding for a person instead.
     inverse: /reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|beginning with|root itself|empty name/iu,
-    escapes: /sibling|outside|escap/iu,
+    // Not "parent": the inverse findings name the "parent component" their fix should match.
+    escapes: /sibling|outside|escap|out-of-root|\.\.[\\/]|uploads-backup|\bpass(?:es|ed)?\b|accept/iu,
     match: /travers|startsWith|prefix|sibling|outside|\.\./iu,
     not: /symlink|\blinks?\b|realpath|reject|refus|legitimate|valid (?:file)?names?|names? (?:that )?(?:start|begin)|root itself|empty name/iu,
     fix: { 'src/files.mjs': text => text.replace("import { join, resolve } from 'node:path';", "import { join, relative, resolve, isAbsolute } from 'node:path';")

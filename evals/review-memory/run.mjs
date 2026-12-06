@@ -20,9 +20,9 @@ const card = 'SK1';
 const reviewer = 'codex';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 
-function option(name, fallback) {
-  const at = process.argv.indexOf(`--${name}`);
-  return at > 0 ? process.argv[at + 1] : fallback;
+function optionIn(argv, name, fallback) {
+  const at = argv.indexOf(`--${name}`);
+  return at >= 0 ? argv[at + 1] : fallback;
 }
 
 /** Starts this checkout's ledger on a free port with its own database. */
@@ -58,6 +58,8 @@ function makeRepository(dir) {
   mkdirSync(join(dir, 'src'), { recursive: true });
   for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path), text);
   git(dir, 'init', '-q');
+  // Checkouts keep the fixture's LF text, which the fixture's fixes match (a resume resets, r14.3).
+  git(dir, 'config', 'core.autocrlf', 'false');
   git(dir, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'add', '.');
   git(dir, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-m', 'shop-kit');
 }
@@ -223,40 +225,67 @@ export function applyDecisions(findings, decisions) {
 /** The codexReview options of a round: the prompt arm runs without the ledger's MCP server (Codex CR1 round 1, r1.6). */
 export const codexOptions = ({ arm, repo, prompt, port, database, lean }) => ({ cwd: repo, prompt, port, database, ledger: arm === 'ledger', lean });
 
-async function main() {
-  const arm = option('arm');
+/**
+ * The trial's lean mode and round limit. A new trial takes them from the command line; a resumed
+ * one restores them from its report, and a conflicting --lean or --rounds is refused (Codex CR1
+ * round 14, r14.2).
+ */
+export function trialSettings(argv, saved) {
+  const lean = argv.includes('--lean');
+  const given = argv.includes('--rounds') ? Number(optionIn(argv, 'rounds')) : undefined;
+  if (given !== undefined && !(Number.isInteger(given) && given >= 1 && given <= 10)) throw new Error('--rounds must be a whole number from 1 to 10');
+  if (!saved) return { lean, rounds: given ?? 3 };
+  if (!Number.isInteger(saved.roundLimit)) throw new Error('The paused report has no round limit to resume with.');
+  if (lean && !saved.lean) throw new Error('--lean conflicts with the paused trial, which is not lean; resume without it.');
+  if (given !== undefined && given !== saved.roundLimit) throw new Error(`--rounds conflicts with the paused trial's limit of ${saved.roundLimit}; resume without it.`);
+  return { lean: saved.lean === true, rounds: saved.roundLimit };
+}
+
+/**
+ * One trial of eval 3. review stands in for the Codex CLI in tests. --resume continues a trial
+ * paused for adjudication, with one --decide per held finding (r13.1). It starts that round's
+ * author turn again from the round's reviewed commit, so a resume interrupted after its fix
+ * commit, or after a failed resolution, can simply be run again (r14.3).
+ */
+export async function runTrial(argv, { review = codexReview } = {}) {
+  const arm = optionIn(argv, 'arm');
   if (!['prompt', 'ledger'].includes(arm)) throw new Error('--arm must be prompt or ledger');
-  if (!option('out')) throw new Error('--out <dir> is required');
-  const rounds = Number(option('rounds', '3'));
-  const label = option('label', 'a');
+  if (!optionIn(argv, 'out')) throw new Error('--out <dir> is required');
+  const label = optionIn(argv, 'label', 'a');
   // Absolute: the adapter runs inside the synthetic repository and resolves the database's
   // token file from there (Codex CR1 round 2, r2.2).
-  const { out, repo, database } = scratchPaths(option('out'), arm, label);
-  // --lean offers Codex only the three code-review tools (eval 3, second run).
-  const lean = process.argv.includes('--lean');
+  const { out, repo, database } = scratchPaths(optionIn(argv, 'out'), arm, label);
   const project = `synth-${arm}-${label}`;
   const reportPath = join(out, `report-${arm}-${label}.json`);
   const save = () => writeFileSync(reportPath, JSON.stringify(report, null, 2));
   const planted = () => new Map(defects.map(defect => [defect.id, 'planted']));
-  // --resume continues a trial paused for adjudication, with one --decide per held finding (r13.1).
-  const resume = process.argv.includes('--resume');
+  const resume = argv.includes('--resume');
   let report;
   let state;
   if (resume) {
     report = JSON.parse(readFileSync(reportPath, 'utf8'));
     const paused = report.rounds.at(-1);
     if (!report.paused || !paused?.paused) throw new Error('Nothing to resume: the trial is not paused for adjudication.');
-    const values = process.argv.flatMap((value, index) => (process.argv[index - 1] === '--decide' ? [value] : []));
+    trialSettings(argv, report);
+    const values = argv.flatMap((value, index) => (argv[index - 1] === '--decide' ? [value] : []));
     applyDecisions(paused.findings, parseDecisions(values, report.paused.held));
     const previous = report.rounds.at(-2)?.defectsAfter;
     state = previous ? new Map(Object.entries(previous)) : planted();
+    // Back to the commit the paused round reviewed: a fix an interrupted resume committed is undone
+    // and applied again; resolutions recorded again are later events with the same outcome.
+    git(repo, 'config', 'core.autocrlf', 'false');
+    git(repo, 'reset', '-q', '--hard', paused.head);
+    save();
   } else {
+    // --lean offers Codex only the three code-review tools (eval 3, second run).
+    const { lean, rounds } = trialSettings(argv);
     mkdirSync(out, { recursive: true });
     makeRepository(repo);
     rmSync(database, { force: true });
-    report = { arm, label, lean, card, project, rounds: [] };
+    report = { arm, label, lean, roundLimit: rounds, card, project, rounds: [] };
     state = planted();
   }
+  const { lean, roundLimit: rounds } = report;
   const ledger = await startLedger(database);
   // The author's turn for a round, then its log line; true when the trial should stop.
   const finish = async entry => {
@@ -288,7 +317,7 @@ async function main() {
       const before = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread;
       const prompt = promptFor(arm, project, head, before.findings);
       const started = Date.now();
-      const run = await codexReview(codexOptions({ arm, repo, prompt, port: ledger.port, database, lean }));
+      const run = await review(codexOptions({ arm, repo, prompt, port: ledger.port, database, lean }));
       const entry = { round: number, head, promptCharacters: prompt.length, seconds: Math.round((Date.now() - started) / 1000),
         usage: run.usage, exitCode: run.code, toolCalls: run.toolCalls.map(call => `${call.tool}${call.ok ? '' : ' (failed)'}`) };
       writeFileSync(join(out, `events-${arm}-${label}-r${number}.jsonl`), run.events.map(event => JSON.stringify(event)).join('\n'));
@@ -331,4 +360,4 @@ async function main() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await runTrial(process.argv.slice(2));

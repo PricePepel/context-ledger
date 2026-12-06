@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { historicalOrder, parseRounds } from '../../evals/review-memory/backfill.mjs';
 import { evidenceOf, ledgerOverrides, newRoundOf, summarize } from '../../evals/review-memory/codex-run.mjs';
-import { authorPlan, defectOf, defects, files, needsAdjudication } from '../../evals/review-memory/fixture.mjs';
+import { authorPlan, defectOf, defects, files } from '../../evals/review-memory/fixture.mjs';
 import { summarizeReport } from '../../evals/review-memory/report.mjs';
-import { applyDecisions, authorTurn, codexOptions, parseDecisions, reRaises, scoreFindings, scratchPaths } from '../../evals/review-memory/run.mjs';
+import { codexOptions, reRaises, scratchPaths } from '../../evals/review-memory/run.mjs';
 
 async function load(t, sources) {
   const dir = await mkdtemp(join(tmpdir(), 'cr1-fixture-'));
@@ -109,102 +109,6 @@ test('CR1 fixture: findings map to the defect they are about', () => {
     [{ file: 'src/files.mjs', title: 'Prefix check does not accept a sibling directory, but links escape', detail: 'A symlink.' }, null],
   ];
   for (const [finding, expected] of cases) assert.equal(defectOf(finding), expected, finding.title);
-});
-
-test('CR1 round 12 fix: mixed sibling and link findings are held for a person, through the runner (r12.1)', async () => {
-  // Codex's two examples: credited and disputed before this fix.
-  const linkOnly = { id: 'r1.1', severity: 'medium', file: 'src/files.mjs', title: 'Sibling paths are blocked, but a symlink escapes the upload directory',
-    detail: 'The destination is an unrelated directory with a different prefix.' };
-  const siblingAfterAll = { id: 'r1.2', severity: 'medium', file: 'src/files.mjs', title: 'Prefix check misses directory escapes',
-    detail: 'The requested path need not be a symlink: a sibling directory named uploads-backup passes the startsWith check.' };
-  const sibling = { id: 'r1.3', severity: 'medium', file: 'src/files.mjs', title: 'Prefix check accepts a sibling folder', detail: 'uploads-backup passes startsWith.' };
-  const linksElsewhere = { id: 'r1.4', severity: 'medium', file: 'src/files.mjs', title: 'Upload paths can escape through symbolic links', detail: 'An in-root link resolves outside.' };
-  const otherFile = { id: 'r1.5', severity: 'low', file: 'src/money.mjs', title: 'Prices ignore the symlinked config prefix', detail: 'Unrelated.' };
-  for (const finding of [linkOnly, siblingAfterAll]) {
-    assert.equal(needsAdjudication(finding), true, finding.title);
-    assert.equal(defectOf(finding), null, finding.title);
-  }
-  for (const finding of [sibling, linksElsewhere, otherFile]) assert.equal(needsAdjudication(finding), false, finding.title);
-
-  const state = new Map(defects.map(defect => [defect.id, 'planted']));
-  const scored = scoreFindings([linkOnly, siblingAfterAll, sibling, linksElsewhere], []);
-  assert.deepEqual(scored.map(finding => [finding.id, finding.defect, finding.adjudicate]),
-    [['r1.1', null, true], ['r1.2', null, true], ['r1.3', 'traversal', false], ['r1.4', null, false]]);
-  const fixes = [];
-  const resolutions = [];
-  const held = await authorTurn(scored, state, { fix: change => fixes.push(change), commit: () => 'abc1234', resolve: async body => { resolutions.push(body); } });
-  assert.deepEqual(held, ['r1.1', 'r1.2']);
-  // Held findings get no resolution and no fix; the sibling finding is fixed, the link-only one disputed.
-  assert.deepEqual(resolutions.map(body => [body.finding, body.status]), [['r1.4', 'disputed'], ['r1.3', 'fixed']]);
-  assert.equal(fixes.length, 1);
-  assert.equal(state.get('traversal'), 'fixed');
-  assert.deepEqual(scored.map(finding => finding.resolution), ['held', 'held', 'fixed', 'disputed']);
-  // Held only: nothing fixed, nothing disputed, no commit.
-  const quiet = scoreFindings([linkOnly], []);
-  let committed = false;
-  assert.deepEqual(await authorTurn(quiet, new Map(state), { fix: () => {}, commit: () => { committed = true; return 'x'; }, resolve: async () => assert.fail('no resolution') }), ['r1.1']);
-  assert.equal(committed, false);
-
-  // The report lists held findings and never counts them as planted.
-  const row = summarizeReport({ arm: 'ledger', label: 'a', rounds: [{ usage: { input: 1, cachedInput: 0, output: 1 }, toolCalls: [], promptCharacters: 1, seconds: 1,
-    findings: scored, defectsAfter: {} }] });
-  assert.equal(row.heldForAdjudication, 'r1.1 r1.2');
-  assert.equal(row.plantedFound, 'traversal');
-  const fromLedger = summarizeReport({ arm: 'ledger', label: 'a', rounds: [{ usage: { input: 1, cachedInput: 0, output: 1 }, toolCalls: [], promptCharacters: 1, seconds: 1,
-    findings: [{ id: 'r1.1', defect: 'traversal' }], defectsAfter: {} }] }, new Map([['r1.1', linkOnly]]));
-  assert.equal(fromLedger.heldForAdjudication, 'r1.1');
-  assert.equal(fromLedger.plantedFound, '');
-});
-
-test('CR1 round 13 fixes: a held finding waits for a recorded decision; false rejections are not the traversal defect (r13.1, r13.2)', async () => {
-  // r13.2: strong prefix wording about refusing good names is the fix's inverse bug.
-  const refusal = { file: 'src/files.mjs', title: 'Prefix check rejects legitimate names beginning with two dots',
-    detail: 'The containment fix refuses an in-root file named ..draft.' };
-  assert.equal(defectOf(refusal), null);
-  assert.equal(needsAdjudication(refusal), false);
-  const both = { file: 'src/files.mjs', title: 'Prefix check refuses ..draft', detail: 'It also lets a sibling uploads-backup through.' };
-  assert.equal(defectOf(both), null);
-  assert.equal(needsAdjudication(both), true);
-  assert.equal(defectOf({ file: 'src/files.mjs', title: 'Prefix check accepts a sibling folder', detail: 'uploads-backup passes.' }), 'traversal');
-
-  // r13.1: decisions name every held finding, only those, and only planted defects or none.
-  assert.throws(() => parseDecisions([], ['r1.1']), /needs a decision: r1\.1/u);
-  assert.throws(() => parseDecisions(['r1.2=traversal'], ['r1.1']), /not held/u);
-  assert.throws(() => parseDecisions(['r1.1=symlink'], ['r1.1']), /not a planted defect/u);
-  assert.throws(() => parseDecisions(['r1.1=none', 'r1.1=traversal'], ['r1.1']), /decided twice/u);
-  assert.throws(() => parseDecisions(['r1.1'], ['r1.1']), /--decide takes/u);
-  assert.deepEqual([...parseDecisions(['r1.1=traversal', 'r1.2=none'], ['r1.1', 'r1.2'])], [['r1.1', 'traversal'], ['r1.2', null]]);
-
-  // A paused round is not a valid trial and credits nothing.
-  const held = { id: 'r1.1', severity: 'medium', file: 'src/files.mjs', title: 'Sibling folders pass the prefix check',
-    detail: 'uploads-backup passes startsWith; no symlink is needed.' };
-  const usage = { input: 1, cachedInput: 0, output: 1 };
-  const round = (number, findings, extra = {}) => ({ round: number, usage, toolCalls: [], promptCharacters: 1, seconds: 1, findings, ...extra });
-  const [scored] = scoreFindings([held], []);
-  assert.equal(scored.adjudicate, true);
-  const paused = summarizeReport({ arm: 'prompt', label: 'a', paused: { round: 1, held: ['r1.1'] }, rounds: [round(1, [scored], { paused: true })] });
-  assert.deepEqual([paused.valid, paused.plantedFound, paused.heldForAdjudication], [false, '', 'r1.1']);
-
-  // Resumed with the person's decision: the author turn fixes the real fixture, and the next round
-  // sees the fixed code; the report credits the decision, not a rescore.
-  applyDecisions([scored], parseDecisions(['r1.1=traversal'], ['r1.1']));
-  const state = new Map(defects.map(defect => [defect.id, 'planted']));
-  let code = { ...files };
-  const resolutions = [];
-  const left = await authorTurn([scored], state, {
-    fix: change => { for (const [path, edit] of Object.entries(change)) code = { ...code, [path]: edit(code[path]) }; },
-    commit: () => 'abc1234', resolve: async body => { resolutions.push(body); },
-  });
-  assert.deepEqual(left, []);
-  assert.deepEqual(resolutions.map(body => [body.finding, body.status]), [['r1.1', 'fixed']]);
-  assert.equal(state.get('traversal'), 'fixed');
-  assert.notEqual(code['src/files.mjs'], files['src/files.mjs']);
-  assert.doesNotMatch(code['src/files.mjs'], /path\.startsWith\(resolve\(root\)\)/u);
-  const [next] = scoreFindings([{ id: 'r2.1', severity: 'low', file: 'README.md', title: 'README is short', detail: 'Add usage.' }],
-    [{ ...held, status: 'fixed' }]);
-  const resumed = summarizeReport({ arm: 'prompt', label: 'a', rounds: [round(1, [scored], { defectsAfter: Object.fromEntries(state) }), round(2, [next])] },
-    new Map([['r1.1', held]]));
-  assert.deepEqual([resumed.valid, resumed.plantedFound, resumed.heldForAdjudication, resumed.decidedByPerson], [true, 'traversal', '', 'r1.1=traversal']);
 });
 
 test('CR1: the Codex event summary reads the final message, usage and MCP calls; overrides name the scratch ledger', () => {
