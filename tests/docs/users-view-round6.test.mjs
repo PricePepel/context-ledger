@@ -61,3 +61,16 @@ test('R34: a line or paragraph separator inside a line does not stop a fence ope
     assert.deepEqual(visibleLines(`<!-- a${sep}b -->shown`).map(line => line.text.trim()), ['shown'], `${code.toString(16)}: a closed comment`);
   }
 });
+
+// Codex round 11: R34 caught only the fence opener; each other pattern gets its own case.
+test('R35: a line or paragraph separator inside a line keeps a state, an opt-out and a thematic break', () => {
+  for (const code of [0x2028, 0x2029]) {
+    const sep = String.fromCodePoint(code);
+    const label = code.toString(16);
+    const sepStates = `### User's view\n\n- Empty:${sep}the page says no sessions yet.\n- Loaded: a list of sessions, newest first.`;
+    assert.equal(usersViewProblem('X1.md', evalText(sepStates)), null, `${label}: a state label with a separator still counts`);
+    assert.equal(usersViewProblem('X1.md', evalText(`User's view: none${sep}it is a CLI flag.`)), null, `${label}: an opt-out reason after a separator still counts`);
+    assert.deepEqual(visibleLines(`- - - <!-- a${sep}b -->\n    ${fence}\n  The browser displays results`).map(line => line.number), [0, 1, 2], `${label}: a closed comment after a thematic break`);
+    assert.deepEqual(visibleLines(`- - - <!-- a${sep}b\n  c -->\n    ${fence}\n  The browser displays results`).map(line => line.number), [0, 1, 2, 3], `${label}: an open comment after a thematic break`);
+  }
+});
