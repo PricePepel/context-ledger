@@ -323,6 +323,20 @@ test('N6: a folder put at the marker\'s path is not reported as the marker', t =
   assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /could not be written into the output folder; delete the folder by hand/u);
 });
 
+// Codex round 8 regressions (PR #196 at 8244576).
+test('N7: a folder named like the marker does not make --out an unfinished draft', async t => {
+  const dir = scratch(t);
+  const out = join(dir, 'work');
+  mkdirSync(join(out, unfinished), { recursive: true });
+  await assert.rejects(run(join(dir, 'none.sqlite'), ['--draft', 'scope', '--out', out]), error => /already exists; choose a new folder\./u.test(error.stderr) && !/not finished/u.test(error.stderr));
+});
+
+test('N8: a label with a lone surrogate, written as U+FFFD, still counts as written', t => {
+  const out = join(scratch(t), 'draft');
+  writeDraft(out, draftFiles(kindOf('unsafe-output', 'check', { label: `half ${String.fromCharCode(0xd800)} pair` }), terms));
+  assert.ok(!existsSync(join(out, unfinished)), 'the draft is complete');
+});
+
 test('M4: a backtick in a term is written by its code in the skill description too', () => {
   const skill = draftFiles(kindOf('my-kind', 'skill'), ['a`b']).get('skills/my-kind/SKILL.md');
   const description = skill.split('\n').find(line => line.startsWith('description:'));

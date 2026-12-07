@@ -9,6 +9,15 @@ import { join, sep } from 'node:path';
 export const unfinished = 'DRAFT-NOT-FINISHED.txt';
 const unfinishedText = 'ledger corrections --draft stopped before this draft was finished. Delete this folder and run the command again.\n';
 
+/** Whether folder holds the unfinished marker: a regular file of that name, not a folder or a link (Codex rounds 7 and 8). */
+export function markerIn(folder) {
+  try {
+    return lstatSync(join(folder, unfinished)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 // The file system's identity of what is at path (device and inode, or file index on Windows),
 // or undefined when nothing is there.
 function identityAt(path) {
@@ -116,10 +125,11 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     for (const [path, identity] of made.slice(1)) {
       if (!stillAt(path, identity)) throw new Error('A file or folder inside the output folder was moved or replaced while the draft was written.');
     }
-    // Each file must still hold what was written: a file changed in place keeps its inode (Codex
-    // round 7).
+    // Each file must still hold the bytes written: a file changed in place keeps its inode (Codex
+    // round 7). Bytes, not decoded text, so a lone surrogate written as U+FFFD still matches
+    // (Codex round 8).
     for (const [relative, text] of files) {
-      if (readFileSync(join(out, ...relative.split('/')), 'utf8') !== text) throw new Error('A file inside the output folder was changed while the draft was written.');
+      if (!readFileSync(join(out, ...relative.split('/'))).equals(Buffer.from(text, 'utf8'))) throw new Error('A file inside the output folder was changed while the draft was written.');
     }
     // ...and nothing else may be beside them: out holds exactly the draft when this returns
     // (Codex round 6).
@@ -183,10 +193,9 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
           try { writeFileSync(fd, unfinishedText); } finally { closeSync(fd); }
         }
       } catch {}
-      // Only a file counts: a folder put at the marker's path is not the marker (Codex round 7).
-      let kept = false;
-      try { kept = identityAt(marker)?.directory === false; } catch {}
-      if (kept) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; delete it by hand.`, { cause: error });
+      // Only a file counts: a folder or link put at the marker's path is not the marker (Codex
+      // rounds 7 and 8).
+      if (markerIn(out)) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; delete it by hand.`, { cause: error });
       throw new Error(`${error.message} The partial draft could not be removed entirely, and ${unfinished} could not be written into the output folder; delete the folder by hand.`, { cause: error });
     }
     throw error;

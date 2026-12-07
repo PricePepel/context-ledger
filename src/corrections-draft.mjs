@@ -235,4 +235,4 @@ ${drafted.map(([path, , what]) => `- \`${path}\`: ${what}`).join('\n')}
 }
 
 // Writing a draft safely lives in its own module (file-size budget, Codex round 6).
-export { unfinished, writeDraft } from './corrections-draft-write.mjs';
+export { markerIn, unfinished, writeDraft } from './corrections-draft-write.mjs';

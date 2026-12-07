@@ -3,10 +3,10 @@
 // Card F2: `--draft <kind> --out <new folder>` writes drafts for one repeated kind there.
 // Card F4: `--effect [--routes <file>]` reports whether each routed kind stopped coming back.
 import { lstatSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { draftFiles, unfinished, writeDraft } from '../../corrections-draft.mjs';
+import { draftFiles, markerIn, unfinished, writeDraft } from '../../corrections-draft.mjs';
 import { effectOf, effectReport, loadRoutes } from '../../corrections-effect.mjs';
 import { correctionsReport, findCorrections, loadCatalogue } from '../../corrections.mjs';
 import { ledgerDatabasePath } from '../../sign.mjs';
@@ -81,7 +81,7 @@ export async function correctionsCommand(args) {
     const existing = entryAt(lstatSync, out);
     if (existing) {
       // A folder a killed draft left behind says so; it is never removed for the person (Codex round 3).
-      if (existing.isDirectory() && entryAt(lstatSync, join(out, unfinished))) throw new Error(`${terminalLine(out)} holds a draft that was not finished (${unfinished}); delete that folder and run the command again, or choose a new folder.`);
+      if (existing.isDirectory() && markerIn(out)) throw new Error(`${terminalLine(out)} holds a draft that was not finished (${unfinished}); delete that folder and run the command again, or choose a new folder.`);
       throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
     }
     const parent = entryAt(statSync, dirname(out));
