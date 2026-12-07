@@ -123,7 +123,8 @@ export async function correctionsCommand(args) {
   if (!kind) throw new Error(`No correction of kind ${values.draft} was found.`);
   const sessions = `${kind.sessions} session${kind.sessions === 1 ? '' : 's'}`;
   if (!kind.repeated) throw new Error(`Kind ${values.draft} was seen in ${sessions} only; only a kind seen in two or more can be drafted.`);
-  const files = draftFiles(kind, catalogueKind.terms);
+  // A kind's own signals sort corrections into it as its terms do, so the draft names and matches both (Codex round 9).
+  const files = draftFiles(kind, [...new Set([...catalogueKind.terms, ...catalogueKind.signals])]);
   writeDraft(out, files);
   console.log(terminalLine(`corrections: drafted ${kind.id} (${kind.corrections} correction${kind.corrections === 1 ? '' : 's'} in ${sessions}) in ${out}`));
   for (const path of files.keys()) console.log(terminalLine(`  ${path}`));

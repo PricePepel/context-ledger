@@ -2,7 +2,7 @@
 // which terms and IDs it refuses (Codex round 3 regressions, commit d92dbe0, after merge, and
 // round 4 on PR #196; docs/evals/F2.md). Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ import { skillProblems } from '../../scripts/skills.mjs';
 import { draftFiles, writeDraft } from '../../src/corrections-draft.mjs';
 import { checkCatalogue, classify } from '../../src/corrections.mjs';
 import { childEnv, execute, kindOf, scratch, terms, writeAll } from './corrections-draft-fixtures.mjs';
-import { assistant, cp, run, user } from './corrections-fixtures.mjs';
+import { assistant, cp, ledgerWith, run, user } from './corrections-fixtures.mjs';
 
 const unfinished = 'DRAFT-NOT-FINISHED.txt';
 const draftModule = new URL('../../src/corrections-draft.mjs', import.meta.url).href;
@@ -335,6 +335,18 @@ test('N8: a label with a lone surrogate, written as U+FFFD, still counts as writ
   const out = join(scratch(t), 'draft');
   writeDraft(out, draftFiles(kindOf('unsafe-output', 'check', { label: `half ${String.fromCharCode(0xd800)} pair` }), terms));
   assert.ok(!existsSync(join(out, unfinished)), 'the draft is complete');
+});
+
+// Codex round 9 regression (PR #196 at 32061d6).
+test('N9: a kind\'s own signal that sorted corrections into it is named in the draft', async t => {
+  const { dir, path } = ledgerWith([
+    { turns: [['user', 'Write the intro.'], ['assistant', 'Done.'], ['user', 'No, make it my voice.']] },
+    { turns: [['user', 'Write the outro.'], ['assistant', 'Done.'], ['user', 'Again, make it my voice.']] },
+  ]);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, 'draft');
+  await run(path, ['--draft', 'your-voice', '--out', out]);
+  assert.match(readFileSync(join(out, 'README.md'), 'utf8'), /`make it my voice`/u);
 });
 
 test('M4: a backtick in a term is written by its code in the skill description too', () => {

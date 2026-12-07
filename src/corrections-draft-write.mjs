@@ -139,6 +139,10 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
         if (!madePaths.has(join(folder, name))) throw new Error('A file or folder that is not part of the draft appeared in the output folder while the draft was written.');
       }
     }
+    // Checked again right before the unlink, so a marker replaced during the scans above is not
+    // removed (Codex round 9); only the documented check-to-use instant is left.
+    guard(marker);
+    if (!stillAt(marker, made[0][1])) throw new Error(`${unfinished} was changed while the draft was written.`);
     unlinkSync(marker);
   } catch (error) {
     const ours = () => {
