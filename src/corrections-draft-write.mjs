@@ -7,7 +7,7 @@ import { join, sep } from 'node:path';
 // Written first and removed last, so a folder that a killed process leaves behind says it is
 // unfinished (Codex round 3). The command names it when it refuses such a folder.
 export const unfinished = 'DRAFT-NOT-FINISHED.txt';
-const unfinishedText = 'ledger corrections --draft stopped before this draft was finished. Delete this folder and run the command again.\n';
+const unfinishedText = 'ledger corrections --draft stopped before this draft was finished. Move out any file of your own, then delete this folder and run the command again.\n';
 
 /** Whether folder holds the unfinished marker: a regular file of that name, not a folder or a link (Codex rounds 7 and 8). */
 export function markerIn(folder) {
@@ -128,8 +128,13 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     // Each file must still hold the bytes written: a file changed in place keeps its inode (Codex
     // round 7). Bytes, not decoded text, so a lone surrogate written as U+FFFD still matches
     // (Codex round 8).
+    // Each file's identity is checked again right before its read, so a file swapped for a pipe
+    // or a link is not read (Codex round 11).
+    const madeAt = new Map(made);
     for (const [relative, text] of files) {
-      if (!readFileSync(join(out, ...relative.split('/'))).equals(Buffer.from(text, 'utf8'))) throw new Error('A file inside the output folder was changed while the draft was written.');
+      const path = join(out, ...relative.split('/'));
+      if (!stillAt(path, madeAt.get(path))) throw new Error('A file or folder inside the output folder was moved or replaced while the draft was written.');
+      if (!readFileSync(path).equals(Buffer.from(text, 'utf8'))) throw new Error('A file inside the output folder was changed while the draft was written.');
     }
     // ...and nothing else may be beside them: out holds exactly the draft when this returns
     // (Codex round 6).
@@ -181,6 +186,9 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
       const markerOk = markerNow === undefined || (ownMarker !== null && stillAt(marker, ownMarker));
       if (empty && markerOk) {
         if (markerNow) unlinkSync(marker);
+        // out is checked again right before it is removed, so a folder put in its place during
+        // the scan is not removed (Codex round 11).
+        if (!ours()) throw replaced();
         removeOut(out);
       } else {
         complete = false;

@@ -357,6 +357,8 @@ test('N10: a folder kept with another process\'s file in it says to move that fi
   assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /keeps DRAFT-NOT-FINISHED\.txt; move out any file of your own, then delete the folder by hand\./u);
   await assert.rejects(run(join(dir, 'none.sqlite'), ['--draft', 'scope', '--out', out]), error => /move out any file of your own, then delete that folder/u.test(error.stderr));
   assert.equal(readFileSync(join(out, 'theirs.txt'), 'utf8'), 'theirs');
+  // Codex round 11: the marker itself says so too, for someone who opens it in a file browser.
+  assert.match(readFileSync(join(out, unfinished), 'utf8'), /Move out any file of your own, then delete this folder/u);
 });
 
 test('N11: a term with half of a surrogate pair is refused', () => {
