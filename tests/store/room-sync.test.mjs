@@ -209,7 +209,7 @@ test('R3: a review event whose label looks like a credential stays home', t => {
 });
 
 test('R3: schema version 9 starts the choice log from the choices already made', t => {
-  assert.equal(schemaVersion, 9);
+  assert.ok(schemaVersion >= 9, 'the room-sync step is version 9');
   const { a, roomId, p1, p2 } = pair(t);
   a.store.decide(roomId, { proposalId: p1, party: 'ana', choice: 'confirm' });
   a.store.decide(roomId, { proposalId: p2, party: 'ana', choice: 'reject' });

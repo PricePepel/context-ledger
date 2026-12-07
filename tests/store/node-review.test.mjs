@@ -190,7 +190,8 @@ test('P2c: the review route is for people in the browser; reads carry the decisi
   const viaMcp = JSON.parse((await client.call(2, 'graph_read', { graphId: graph.id })).content[0].text);
   assert.deepEqual(viaMcp.graph.reviews.map(row => row.reviewer), ['Leo Park']);
   const { result } = await client.request(3, 'tools/list');
-  assert.equal(result.tools.some(tool => /review/iu.test(tool.name)), false);
+  // Card CR1's code_review_* tools record code-review rounds; none of them can reach a node review.
+  assert.equal(result.tools.some(tool => /review/iu.test(tool.name) && !tool.name.startsWith('code_review_')), false);
 });
 
 // P2c review (Codex round 1).

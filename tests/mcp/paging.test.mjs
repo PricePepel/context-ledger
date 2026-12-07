@@ -573,8 +573,8 @@ test('review round 3: required arguments are those of 19f6522, and every new pag
     session_search: [], session_read: ['sessionId'], graph_schema: [], graph_publish: ['packet'], graph_read: ['graphId'],
     context_for: ['graphId'], room_open: ['graphIds'], room_read: ['roomId'], latent_read: ['paths', 'question'],
     latent_transfer: ['sender', 'receiver', 'question'], latent_team: ['question'], graph_list: [], room_list: [],
-    // Card G11: a new tool, so its required arguments are new too.
-    graph_diff: ['graphId', 'fromGraphId'],
+    // Cards G11 and CR1: new tools, so their required arguments are new too.
+    graph_diff: ['graphId', 'fromGraphId'], code_review_brief: ['project', 'card'], code_review_record: ['project', 'card', 'reviewer', 'headCommit', 'findings'], code_review_resolve: ['project', 'card', 'finding', 'status', 'by'],
   });
 });
 
@@ -589,7 +589,7 @@ test('tools/list: the cycle\'s thirteen closed tools, at most 3,500 characters m
   // P2a's own budget: the three project arguments and their mention, at most 400 characters.
   const scoped = JSON.stringify(result.tools.filter(tool => cycleTools.includes(tool.name))).length;
   assert.ok(scoped - size <= 400, `the project filters add ${scoped - size} characters`);
-  assert.deepEqual(result.tools.filter(tool => tool.inputSchema.properties?.project).map(tool => tool.name), ['session_search', 'graph_list', 'room_list']);
+  assert.deepEqual(result.tools.filter(tool => tool.inputSchema.properties?.project && !tool.name.startsWith('code_review_')).map(tool => tool.name), ['session_search', 'graph_list', 'room_list']); // CR1's tools name a thread's project; they filter nothing
   const merged = [...result.tools, { name: 'handoff_publish', description: 'x'.repeat(1800), inputSchema: { type: 'object', additionalProperties: false } }];
   assert.equal(cycleSize(merged), size, 'another branch\'s tool does not use this cycle\'s budget');
   for (const tool of result.tools) {
