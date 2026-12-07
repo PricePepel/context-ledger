@@ -82,7 +82,9 @@ export function visibleLines(text) {
   const items = [];
   let comment = false;
   for (const [number, line] of lines.entries()) {
-    const indent = line.length - line.trimStart().length;
+    // Only spaces indent (tabs are expanded above); a non-breaking space is text, as in
+    // Markdown, so it cannot move a fence line (Codex round 9).
+    const indent = line.length - line.replace(/^ +/u, '').length;
     const nonBlank = indent < line.length;
     // Fences and new list items are read only on a line that starts outside a comment (a fence
     // and a comment are never open together).
@@ -146,7 +148,7 @@ export function visibleLines(text) {
         // the rest of the file only where it starts the line (up to three spaces in);
         // elsewhere it is text.
         const closed = line.indexOf('-->', at + 4) >= 0 || number < lastClose;
-        const startsLine = at <= 3 && line.slice(0, at).trim() === '';
+        const startsLine = at <= 3 && /^ *$/u.test(line.slice(0, at));
         if (closed || startsLine) {
           comment = true;
           out += '    ';
@@ -162,7 +164,7 @@ export function visibleLines(text) {
   return visible;
 }
 
-const blank = line => line.text.trim() === '';
+const blank = line => /^ *$/u.test(line.text);
 const indented = line => line.text.startsWith(' ');
 
 /** The number of states (column-0 list items with a visible label) under the User's view heading at start; every such heading is checked. */

@@ -390,3 +390,10 @@ test('R32: an unclosed "<!--" after a thematic break is text, so the line is a l
   const closedLater = `- - - <!-- note\n-->\n    ${fence}\n  The browser displays results\n`;
   assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${closedLater}`) ?? '', /needs a "User's view" heading/u, 'closed later, it is a comment and the line a thematic break');
 });
+
+// Codex round 9 regression (R33).
+test('R33: a non-breaking space is text, not indentation, so it cannot close a fence', () => {
+  const nbsp = String.fromCodePoint(0xa0);
+  assert.match(usersViewProblem('X1.md', evalText(`${fence}md\n${nbsp}${fence}\n${states}\n${fence}`)) ?? '', /needs/u, 'the example stays inside the fence');
+  assert.deepEqual(visibleLines(`${fence}\n${nbsp}${fence}\nhidden\n${fence}\nshown`).map(line => line.number), [4]);
+});
