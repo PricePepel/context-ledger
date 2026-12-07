@@ -10,6 +10,10 @@ __pycache__/
 *.pyc
 *.pt
 signing-key.pem*
+# Card H26: keys, certificates and local databases never belong in the repository.
+*.pem
+*.key
+*.db
 # Card F3: staging folders scripts/skills.mjs leaves only if it is killed mid-run
 # (.skills-new-*.old included).
 .claude/skills/.skills-new-*
