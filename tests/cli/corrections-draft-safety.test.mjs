@@ -33,7 +33,7 @@ test('K1: a process killed while writing leaves --out marked unfinished, and the
   await assert.rejects(execute(process.execPath, ['--input-type=module', '-e', code], { env: childEnv }));
   const left = readdirSync(out).sort();
   assert.ok(left.includes(unfinished), `the folder says it is unfinished: ${left}`);
-  await assert.rejects(run(join(dir, 'none.sqlite'), ['--draft', 'scope', '--out', out]), error => /holds a draft that was not finished \(DRAFT-NOT-FINISHED\.txt\); delete that folder/u.test(error.stderr));
+  await assert.rejects(run(join(dir, 'none.sqlite'), ['--draft', 'scope', '--out', out]), error => /holds a draft that was not finished \(DRAFT-NOT-FINISHED\.txt\); move out any file of your own, then delete that folder/u.test(error.stderr));
   assert.deepEqual(readdirSync(out).sort(), left, 'the command leaves the unfinished folder alone');
 });
 
@@ -320,7 +320,7 @@ test('N6: a folder put at the marker\'s path is not reported as the marker', t =
     renameSync(join(out, unfinished), join(dir, 'away.txt'));
     mkdirSync(join(out, unfinished));
   };
-  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /could not be written into the output folder; delete the folder by hand/u);
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /could not be written into the output folder; move out any file of your own, then delete the folder by hand/u);
 });
 
 // Codex round 8 regressions (PR #196 at 8244576).
@@ -347,6 +347,20 @@ test('N9: a kind\'s own signal that sorted corrections into it is named in the d
   const out = join(dir, 'draft');
   await run(path, ['--draft', 'your-voice', '--out', out]);
   assert.match(readFileSync(join(out, 'README.md'), 'utf8'), /`make it my voice`/u);
+});
+
+// Codex round 10 regressions (PR #196 at 8cdfb6f).
+test('N10: a folder kept with another process\'s file in it says to move that file out before deleting', async t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const between = path => { if (path === stubOf(out)) writeFileSync(join(out, 'theirs.txt'), 'theirs'); };
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /keeps DRAFT-NOT-FINISHED\.txt; move out any file of your own, then delete the folder by hand\./u);
+  await assert.rejects(run(join(dir, 'none.sqlite'), ['--draft', 'scope', '--out', out]), error => /move out any file of your own, then delete that folder/u.test(error.stderr));
+  assert.equal(readFileSync(join(out, 'theirs.txt'), 'utf8'), 'theirs');
+});
+
+test('N11: a term with half of a surrogate pair is refused', () => {
+  assert.throws(() => draftFiles(kindOf('unsafe-output', 'check'), [`x${String.fromCharCode(0xd800)}`]), /half of a surrogate pair.*rules\/correction-kinds\.json/u);
 });
 
 test('M4: a backtick in a term is written by its code in the skill description too', () => {

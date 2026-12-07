@@ -209,6 +209,9 @@ export function draftFiles(kind, catalogueTerms) {
   // Every term F1 matched is in the draft, so a term that draws nothing is refused rather than
   // dropped (Codex rounds 2 and 3).
   if (terms.length === 0 || !terms.every(term => visible.test(term))) throw new Error(`Kind ${kind.id} has a term with no visible character; change it in rules/correction-kinds.json.`);
+  // A lone surrogate is not text: written to a file it becomes U+FFFD, so the draft could not
+  // match what F1 matched (Codex round 10).
+  if (terms.some(term => /\p{Cs}/u.test(term))) throw new Error(`Kind ${kind.id} has a term with half of a surrogate pair, which is not valid text; change it in rules/correction-kinds.json.`);
   const why = `${plural(kind.corrections, 'correction')} in ${plural(kind.sessions, 'session')} were sorted into this kind.`;
   const drafted = builders[kind.home](kind.id, label, terms, why);
   // Refused before anything is written: a name the file system cannot create (Codex round 3).

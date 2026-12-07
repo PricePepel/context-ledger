@@ -81,7 +81,7 @@ export async function correctionsCommand(args) {
     const existing = entryAt(lstatSync, out);
     if (existing) {
       // A folder a killed draft left behind says so; it is never removed for the person (Codex round 3).
-      if (existing.isDirectory() && markerIn(out)) throw new Error(`${terminalLine(out)} holds a draft that was not finished (${unfinished}); delete that folder and run the command again, or choose a new folder.`);
+      if (existing.isDirectory() && markerIn(out)) throw new Error(`${terminalLine(out)} holds a draft that was not finished (${unfinished}); move out any file of your own, then delete that folder and run the command again, or choose a new folder.`);
       throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
     }
     const parent = entryAt(statSync, dirname(out));

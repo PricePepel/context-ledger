@@ -175,9 +175,11 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     // round 5).
     const ownMarker = made[0]?.[0] === marker ? made[0][1] : null;
     try {
-      const markerNow = identityAt(marker);
+      // The marker is checked after the scan of out, right before the unlink (Codex round 10).
+      const empty = complete && ours() && readdirSync(out).every(name => name === unfinished);
+      const markerNow = empty ? identityAt(marker) : undefined;
       const markerOk = markerNow === undefined || (ownMarker !== null && stillAt(marker, ownMarker));
-      if (complete && markerOk && ours() && readdirSync(out).every(name => name === unfinished)) {
+      if (empty && markerOk) {
         if (markerNow) unlinkSync(marker);
         removeOut(out);
       } else {
@@ -199,8 +201,8 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
       } catch {}
       // Only a file counts: a folder or link put at the marker's path is not the marker (Codex
       // rounds 7 and 8).
-      if (markerIn(out)) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; delete it by hand.`, { cause: error });
-      throw new Error(`${error.message} The partial draft could not be removed entirely, and ${unfinished} could not be written into the output folder; delete the folder by hand.`, { cause: error });
+      if (markerIn(out)) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; move out any file of your own, then delete the folder by hand.`, { cause: error });
+      throw new Error(`${error.message} The partial draft could not be removed entirely, and ${unfinished} could not be written into the output folder; move out any file of your own, then delete the folder by hand.`, { cause: error });
     }
     throw error;
   }
