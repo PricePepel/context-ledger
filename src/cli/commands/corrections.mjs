@@ -49,9 +49,12 @@ export function* storedSessions(store, project, summaries = store.list('', undef
  * skipped, and one moved to another project or completed from a parcel is judged on the detail
  * read (storedSessions). The store has no read transaction across calls, so this is the snapshot.
  * Returns findCorrections's result, every session ID newest import first, and the IDs scanned.
+ * Only --effect needs the whole ledger's order (Codex round 2): without whole, the list is the
+ * project's alone, as F1 reads it, so a scoped report or draft does not sort the whole ledger,
+ * and order is then the scoped list.
  */
-export function scanLedger(store, catalogue, project) {
-  const listed = store.list('', undefined, undefined);
+export function scanLedger(store, catalogue, project, { whole = true } = {}) {
+  const listed = store.list('', undefined, whole ? undefined : project);
   const counted = new Set();
   const scanned = (function* () {
     for (const session of storedSessions(store, project, listed)) {
@@ -74,7 +77,8 @@ function entryAt(stat, path) {
   }
 }
 
-export async function correctionsCommand(args) {
+/** open is the store opener, replaceable only so a test can watch the reads (Codex round 2); the default is the read-only one. */
+export async function correctionsCommand(args, { open } = {}) {
   let values;
   try {
     ({ values } = parseArgs({
@@ -107,13 +111,13 @@ export async function correctionsCommand(args) {
     if (!parent) throw new Error(`The parent folder does not exist: ${terminalLine(dirname(out))}`);
     if (!parent.isDirectory()) throw new Error(`The parent of the output folder is not a folder: ${terminalLine(dirname(out))}`);
   }
-  const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
+  const store = open ? await open(ledgerDatabasePath()) : await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
   // order is every session ID in the ledger, newest import first: a marker may name a session
   // the scan skips (another project, a parcel), and the newest ID printed must be valid without
   // a filter. counted is the IDs scanned, the only ones counted (card F4).
   let result, order, counted;
   try {
-    ({ result, order, counted } = scanLedger(store, catalogue, values.project));
+    ({ result, order, counted } = scanLedger(store, catalogue, values.project, { whole: values.effect }));
   } catch {
     // A fixed message, as handoff --sign gives: a broken row's error could quote stored text (Codex round 1).
     throw new Error('Cannot read the ledger database.');
