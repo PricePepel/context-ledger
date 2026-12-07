@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { handoffMarkdown, turnHeading } from '../../src/handoff.mjs';
-import { redactSession } from '../../src/secrets.mjs';
+import { redactSession } from '../../src/redact-session.mjs';
 import { openStore } from '../../src/store.mjs';
 import { startMcp } from '../helpers/mcp-client.mjs';
 

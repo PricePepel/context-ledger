@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { handoffMarkdown } from '../../src/handoff.mjs';
-import {
-  copyBudgetMessage, copyMatcher, findSecrets, maskedPreview, redactSession, redactText,
-} from '../../src/secrets.mjs';
+import { redactSession } from '../../src/redact-session.mjs';
+import { copyBudgetMessage, copyMatcher } from '../../src/secret-copies.mjs';
+import { findSecrets, maskedPreview, redactText } from '../../src/secrets.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 
 // Card P4b. Every fake credential is put together here from fragments, so no committed

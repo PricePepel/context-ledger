@@ -18,6 +18,7 @@
     "rules/latent-rules.json",
     "rules/correction-kinds.json",
     "rules/correction-routes.json",
+    "rules/secret-rules.json",
     "docs/brand/tokens.css",
     "docs/brand/ctm-logo.svg",
     "docs/brand/fonts/"
