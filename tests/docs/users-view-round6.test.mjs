@@ -75,3 +75,9 @@ test('R35: a line or paragraph separator inside a line keeps a state, an opt-out
     assert.deepEqual(visibleLines(`- - - <!-- a${sep}b\n  c -->\n    ${fence}\n  The browser displays results`).map(line => line.number), [0, 1, 2, 3], `${label}: an open comment after a thematic break`);
   }
 });
+
+// Codex round 13 regression (R36).
+test('R36: a tab expands by code points, so a character outside the BMP is one column', () => {
+  const astral = String.fromCodePoint(0x10400);
+  assert.equal(visibleLines(`ab${astral}\tx`)[0].text, `ab${astral} x`, 'three columns, then a tab to column four');
+});

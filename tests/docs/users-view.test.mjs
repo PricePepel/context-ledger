@@ -190,9 +190,11 @@ test('R9: an explicit null pending list is an error, an omitted one is empty', t
 function docsIndexIn(t, evals, { validCards = true } = {}) {
   const cards = Object.fromEntries(Object.keys(evals).map(name => [`docs/cards/${name}`, `| ${name.slice(0, -3)} Ex | A | - | S | In progress |\n`]));
   const evalFiles = Object.fromEntries(Object.entries(evals).map(([name, text]) => [`docs/evals/${name}`, text]));
+  // A checkpoint per card too, so every generated index has something to write (Codex round 13).
+  const handoffs = Object.fromEntries(Object.keys(evals).map(name => [`docs/handoff/${name}`, `## Current checkpoint — ${name.slice(0, -3)} (2026-12-05)\n\nFixture.\n`]));
   // Built first with an opt-out in each eval, so the generated indexes are fresh; then the eval under test goes in.
   const optedOut = Object.fromEntries(Object.entries(evalFiles).map(([path, text]) => [path, `${text}\nUser's view: none. Fixture.\n`]));
-  const root = tree(t, { ...generated, ...cards, ...optedOut });
+  const root = tree(t, { ...generated, ...cards, ...handoffs, ...optedOut });
   for (const folder of ['scripts', 'src']) cpSync(folder, join(root, folder), { recursive: true });
   rmSync(join(root, 'scripts/users-view-baseline.json'));
   const script = join(root, 'scripts/docs-index.mjs');
@@ -207,7 +209,9 @@ function docsIndexIn(t, evals, { validCards = true } = {}) {
   for (const [path, text] of Object.entries(generated)) writeFileSync(join(root, path), text);
   const rebuild = docsIndex();
   const unchanged = Object.entries(generated).every(([path, text]) => readFileSync(join(root, path), 'utf8') === text);
-  return { status: check.status, stdout: check.stdout, rebuild: { status: rebuild.status, stdout: rebuild.stdout, stderr: rebuild.stderr, unchanged } };
+  // Every generated part, not just one, must be rewritten for a rebuild to count (Codex round 13).
+  const allWritten = Object.entries(generated).every(([path, text]) => readFileSync(join(root, path), 'utf8') !== text);
+  return { status: check.status, stdout: check.stdout, rebuild: { status: rebuild.status, stdout: rebuild.stdout, stderr: rebuild.stderr, unchanged, allWritten } };
 }
 
 test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to rebuild, and prints stored names escaped', t => {
@@ -225,7 +229,7 @@ test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to re
   assert.equal(passing.status, 0, `the same tree with an opt-out passes: ${passing.stdout}`);
   assert.doesNotMatch(passing.stdout, /User's view|card F5/u);
   assert.equal(passing.rebuild.status, 0, 'and rebuilds');
-  assert.ok(!passing.rebuild.unchanged, 'so the stale generated parts are written');
+  assert.ok(passing.rebuild.allWritten, 'so every stale generated part is written');
   const bidi = String.fromCodePoint(0x202e);
   const escaped = docsIndexIn(t, { [`X${bidi}1.md`]: `## X1 — Ex (defined 2026-12-05)${browser}` }, { validCards: false });
   assert.ok(escaped.stdout.includes(`docs-index: docs/evals/X\\u202e1.md: a browser feature's eval needs`), 'the exact escaped name');

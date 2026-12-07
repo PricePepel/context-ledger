@@ -43,10 +43,15 @@ function opener(rest) {
 }
 const byteOrderMark = String.fromCodePoint(0xfeff);
 
-/** The line with each tab expanded to the next multiple of four columns. */
+/** The line with each tab expanded to the next multiple of four columns; a column is one code point (Codex round 13). */
 function expandTabs(line) {
   let out = '';
-  for (const character of line) out += character === '\t' ? ' '.repeat(4 - (out.length % 4)) : character;
+  let column = 0;
+  for (const character of line) {
+    const width = character === '\t' ? 4 - (column % 4) : 1;
+    out += character === '\t' ? ' '.repeat(width) : character;
+    column += width;
+  }
   return out;
 }
 
