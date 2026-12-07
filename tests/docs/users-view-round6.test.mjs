@@ -80,4 +80,6 @@ test('R35: a line or paragraph separator inside a line keeps a state, an opt-out
 test('R36: a tab expands by code points, so a character outside the BMP is one column', () => {
   const astral = String.fromCodePoint(0x10400);
   assert.equal(visibleLines(`ab${astral}\tx`)[0].text, `ab${astral} x`, 'three columns, then a tab to column four');
+  // Codex round 14: a comment blanks it to one space, so the columns after it stay put.
+  assert.equal(visibleLines(`<!--${astral}-->\tx`)[0].text, `${' '.repeat(12)}x`, 'nine columns of comment, then a tab to column twelve');
 });

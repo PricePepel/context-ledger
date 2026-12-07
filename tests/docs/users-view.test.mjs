@@ -211,7 +211,7 @@ function docsIndexIn(t, evals, { validCards = true } = {}) {
   const unchanged = Object.entries(generated).every(([path, text]) => readFileSync(join(root, path), 'utf8') === text);
   // Every generated part, not just one, must be rewritten for a rebuild to count (Codex round 13).
   const allWritten = Object.entries(generated).every(([path, text]) => readFileSync(join(root, path), 'utf8') !== text);
-  return { status: check.status, stdout: check.stdout, rebuild: { status: rebuild.status, stdout: rebuild.stdout, stderr: rebuild.stderr, unchanged, allWritten } };
+  return { status: check.status, stdout: check.stdout, stderr: check.stderr, rebuild: { status: rebuild.status, stdout: rebuild.stdout, stderr: rebuild.stderr, unchanged, allWritten } };
 }
 
 test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to rebuild, and prints stored names escaped', t => {
@@ -219,7 +219,9 @@ test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to re
   const message = `docs-index: docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`;
   const only = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}` });
   assert.equal(only.status, 1);
-  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index: docs/')), [message], 'the F5 problem is the only problem');
+  // Every docs-index line, not only those about docs/, and nothing on stderr (Codex round 14).
+  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index:')), [message], 'the F5 problem is the only problem');
+  assert.equal(only.stderr, '', 'and --check prints nothing on stderr');
   assert.equal(only.rebuild.status, 1, 'a plain rebuild exits 1');
   // Its whole output is the F5 problem: no other problem, stale notice or error (Codex round 5).
   assert.deepEqual(only.rebuild.stdout.split(/\r?\n/u).filter(Boolean), [message], 'and prints the F5 problem alone');

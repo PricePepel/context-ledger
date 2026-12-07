@@ -139,7 +139,8 @@ export function visibleLines(text) {
       if (comment) {
         const end = line.indexOf('-->', at);
         const stop = end < 0 ? line.length : end + 3;
-        out += ' '.repeat(stop - at);
+        // One space per code point, so columns stay as tab expansion counted them (Codex round 14).
+        out += ' '.repeat([...line.slice(at, stop)].length);
         at = stop;
         if (end >= 0) comment = false;
       } else if (line[at] === '`') {
