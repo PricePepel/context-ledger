@@ -381,3 +381,12 @@ test('R31: a thematic break with a comment after it is not a list item', () => {
     assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${body}`) ?? '', /needs a "User's view" heading/u, rule);
   }
 });
+
+// Codex round 8 regression (R32).
+test('R32: an unclosed "<!--" after a thematic break is text, so the line is a list item', () => {
+  const body = `- - - <!-- unfinished\n    ${fence}\n  The browser displays results\n    ${fence}\n`;
+  assert.deepEqual(visibleLines(body).map(line => line.number), [0, 4], 'the fence belongs to the list item and hides the line');
+  assert.equal(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${body}`), null);
+  const closedLater = `- - - <!-- note\n-->\n    ${fence}\n  The browser displays results\n`;
+  assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${closedLater}`) ?? '', /needs a "User's view" heading/u, 'closed later, it is a comment and the line a thematic break');
+});

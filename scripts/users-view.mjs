@@ -28,8 +28,9 @@ const hasWord = /[\p{L}\p{N}]/u;
 const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/u;
 // A thematic break up to three columns in: three or more of one of -, * or _, spaces between.
 const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/u;
-// Comment text on one line: a closed comment, or one left open to the end of the line.
-const commentText = /<!--(?:.*?-->|.*$)/gu;
+// Comment text on one line: a comment closed on it, and one left open to the end of the line.
+const closedComment = /<!--.*?-->/gu;
+const openComment = /<!--.*$/u;
 const fenceRun = /^(`{3,}|~{3,})(.*)$/u;
 const fenceClose = /^(`{3,}|~{3,}) *$/u;
 
@@ -106,7 +107,10 @@ export function visibleLines(text) {
       // A thematic break such as "- - -" is not a list item, also with a comment after it
       // (Codex rounds 6 and 7).
       const rest = line.slice(base);
-      const marker = thematicBreak.test(rest.replace(commentText, '')) ? null : listMarker.exec(rest);
+      // A "<!--" left open is comment text only if a "-->" comes later, as the scan below reads it
+      // (Codex round 8).
+      const withoutComments = rest.replace(closedComment, '').replace(number < lastClose ? openComment : /$^/u, '');
+      const marker = thematicBreak.test(withoutComments) ? null : listMarker.exec(rest);
       if (marker) items.push(base + marker[0].length);
       const item = items.at(-1) ?? null;
       // An opener on a list item's line, or zero to three columns past the item's content,
