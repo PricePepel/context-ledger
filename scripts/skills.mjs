@@ -48,6 +48,10 @@ const nonText = [
 
 // The characters YAML takes as the end of a line, besides the newline the text is split on.
 const yamlBreak = new RegExp(`[\\r\\p{Zl}\\p{Zp}${String.fromCodePoint(0x85)}]`, 'u');
+// What a YAML reader refuses to read at all, or reads as a line break: control characters other
+// than the tab, U+2028, U+2029, the non-characters U+FFFE and U+FFFF, and lone surrogates (Codex
+// rounds 7 and 9).
+const yamlUnprintable = new RegExp(`(?!\\t)\\p{Cc}|[\\p{Zl}\\p{Zp}\\p{Cs}${String.fromCodePoint(0xfffe)}${String.fromCodePoint(0xffff)}]`, 'u');
 
 // One line of front matter text, read only when a YAML reader would read the same string; any
 // other value is refused with a message saying how to write it. This is an allow-list of the
@@ -100,7 +104,12 @@ export function parseSkill(text) {
     if (yamlBreak.test(line)) return { error: `front matter line ${index + 2}: no line break characters other than a plain newline` };
     // A blank line, or a comment at column 0 or indented with spaces only: YAML refuses a tab
     // before a comment there (Codex rounds 5 and 6).
-    if (/^[ \t]*$/u.test(line) || /^ *#/u.test(line)) continue;
+    if (/^[ \t]*$/u.test(line)) continue;
+    if (/^ *#/u.test(line)) {
+      // YAML refuses the whole file for one such character, comment or not (Codex round 9).
+      if (yamlUnprintable.test(line)) return { error: `front matter line ${index + 2}: no control characters, even in a comment` };
+      continue;
+    }
     // [^\n] rather than ., which stops at U+2028 and U+2029, so those reach the value check below.
     const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+([^\n]*?))?[ \t]*$/u);
     if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line (no indented, continued or quoted-key lines)` };
@@ -123,7 +132,7 @@ export function parseSkill(text) {
     // YAML reads U+0085, U+2028 and U+2029 as line breaks and refuses other control characters,
     // anywhere in the value; only the tab is kept (Codex round 7). The name has its own, stricter
     // slug rule, which already refuses these with a clearer message.
-    if (key !== 'name' && /[\p{Zl}\p{Zp}]|(?!\t)\p{Cc}/u.test(raw)) return { error: `${key}: no line break or control characters in the value` };
+    if (key !== 'name' && yamlUnprintable.test(raw)) return { error: `${key}: no line break or control characters in the value` };
     // Every field is held to the same plain-text rules, so no field can make a YAML reader read
     // a list, a map or an error instead (Codex round 6).
     const parsed = scalar(raw);

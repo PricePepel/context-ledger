@@ -99,3 +99,13 @@ test('R46 (Medium, round 8): a key YAML reads as a boolean or null is refused', 
   }
   assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\nlicense: MIT\nnotes: x\n---\n'), []);
 });
+
+// Codex round 9 regression (R47).
+test('R47 (Medium, round 9): characters a YAML reader refuses are refused in values and comments', () => {
+  for (const code of [0xfffe, 0xffff, 0x01, 0x9b]) {
+    const bad = String.fromCodePoint(code);
+    assert.match(skillProblems('review', skill('review', `Use when${bad} testing.`))[0] ?? '', /^description: no line break or control characters/u, code.toString(16));
+    assert.match(skillProblems('review', `---\nname: review\n# note${bad}\ndescription: d\n---\n`)[0] ?? '', /^front matter line 3: no control characters, even in a comment/u, code.toString(16));
+  }
+  assert.deepEqual(skillProblems('review', `---\nname: review\n# note\twith a tab and ${String.fromCodePoint(0x1f600)}\ndescription: d\n---\n`), [], 'a tab or an emoji in a comment is fine');
+});
