@@ -30,6 +30,10 @@ jobs:
       # (not the event's base.sha, which a re-run keeps), and with its merge base, so a branch
       # that merged or rebased onto main passes too.
       - run: node scripts/docs-index.mjs --check --base "origin/${{ github.base_ref || 'main' }}"
+      # Card H23, in CI since the H17 follow-up: relative links resolve, and docs/README.md maps
+      # every page under docs/ (per-card files are reached through the generated indexes).
+      - run: node scripts/doc-links.mjs --self-test
+      - run: node scripts/doc-links.mjs
       - run: npm ci
       - run: npm run -s test:graph
       # A test file that hangs fails on its own after five minutes instead of holding the job.
