@@ -170,8 +170,9 @@ function skillFile(id, label, terms, why) {
   const end = '. Draft from repeated corrections; edit before use.';
   // As many terms as fit in card F3's description limit.
   let listed = [];
-  // A quote or backslash in a term is written by its code, so the term stays exact in YAML.
-  for (const term of terms.map(entry => shownTerm(entry).replace(/["\\]/gu, codeOf))) {
+  // A quote, backslash or backtick in a term is written by its code, so the term stays exact in
+  // YAML and the description matches the body (Codex rounds 4 and 5).
+  for (const term of terms.map(entry => shownTerm(entry).replace(/["\\`]/gu, codeOf))) {
     if ([...`${start}: ${[...listed, term].join(', ')}${end}`].length > longestDescription) break;
     listed = [...listed, term];
   }
@@ -285,10 +286,11 @@ const stillAt = (path, identity) => {
  * Known limit: these are path-based calls, so a swap in the instant between a check and the
  * next mkdir, open or removal is not caught.
  *
- * write(fd, text, path) writes one file's text to the open file, and between(path) runs after
- * each file is closed; tests pass their own to inject failures and races.
+ * write(fd, text, path) writes one file's text to the open file, between(path) runs after
+ * each file is closed, and removeOut(out) removes out at the end of a rollback; tests pass their
+ * own to inject failures and races.
  */
-export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, text), between = () => {}) {
+export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, text), between = () => {}, removeOut = rmdirSync) {
   try {
     mkdirSync(out);
   } catch (error) {
@@ -337,6 +339,12 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     for (const [path, text] of files) create(path, text);
     guard(marker);
     if (!stillAt(marker, made[0][1])) throw new Error(`${unfinished} was changed while the draft was written.`);
+    // Every folder and file this call made must still be in place before the draft is called
+    // complete: a folder renamed away after its last file would otherwise go unnoticed (Codex
+    // round 5).
+    for (const [path, identity] of made.slice(1)) {
+      if (!stillAt(path, identity)) throw new Error('A file or folder inside the output folder was moved or replaced while the draft was written.');
+    }
     unlinkSync(marker);
   } catch (error) {
     if (!stillAt(out, mine)) throw replaced();
@@ -355,11 +363,26 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
         complete = false;
       }
     }
-    // The marker goes, and out with it, only when nothing else is left inside.
+    // The marker goes, and out with it, only when nothing else is left inside, and only if the
+    // marker is still the one this call wrote: another process's file at that path stays (Codex
+    // round 5).
+    const ownMarker = made[0]?.[0] === marker ? made[0][1] : null;
+    const markerNow = identityAt(marker);
+    const markerOk = markerNow === undefined || (ownMarker !== null && stillAt(marker, ownMarker));
     try {
-      if (complete && stillAt(out, mine) && readdirSync(out).every(name => name === unfinished)) {
-        if (identityAt(marker)) unlinkSync(marker);
-        rmdirSync(out);
+      if (complete && markerOk && stillAt(out, mine) && readdirSync(out).every(name => name === unfinished)) {
+        if (markerNow) unlinkSync(marker);
+        try {
+          removeOut(out);
+        } catch (removal) {
+          // out could not be removed (on Windows another process may hold it open), so the marker
+          // is written again: a folder left behind always says it is unfinished (Codex round 5).
+          try {
+            const fd = openSync(marker, 'wx');
+            try { writeFileSync(fd, unfinishedText); } finally { closeSync(fd); }
+          } catch {}
+          throw removal;
+        }
       } else {
         complete = false;
       }

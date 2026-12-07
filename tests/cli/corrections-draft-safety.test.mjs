@@ -201,3 +201,52 @@ test('L4: backticks and default-ignorable characters are shown by their code, so
   const stub = await import(pathToFileURL(join(root, 'scripts/check-rules/my-kind.mjs')).href);
   assert.deepEqual(stub.terms, [tick, joiner, quote], 'the stub holds the exact terms');
 });
+
+// Codex round 5 regressions (PR #196 at f7a262a).
+const failOnce = at => {
+  let writes = 0;
+  return (fd, text) => {
+    writes += 1;
+    if (writes === at) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+    return writeFileSync(fd, text);
+  };
+};
+
+test('M1: a folder moved away after its last file is caught before the draft is called complete', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
+  const stub = join(out, 'scripts', 'check-rules', 'unsafe-output.mjs');
+  const between = path => { if (path === stub) renameSync(join(out, 'scripts', 'check-rules'), join(out, 'moved')); };
+  assert.throws(() => writeDraft(out, files, undefined, between), /moved or replaced while the draft was written\. The partial draft could not be removed entirely/u);
+  assert.ok(existsSync(join(out, unfinished)), 'the folder still says it is unfinished');
+});
+
+test('M2: the rollback leaves another process\'s file at the marker\'s path', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const marker = join(out, unfinished);
+  const between = path => {
+    if (path !== marker) return;
+    renameSync(marker, join(dir, 'away.txt'));
+    writeFileSync(marker, 'theirs');
+  };
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'agents'), terms), undefined, between), /keeps DRAFT-NOT-FINISHED\.txt/u);
+  assert.equal(readFileSync(marker, 'utf8'), 'theirs', 'their file is not removed');
+});
+
+test('M3: when --out itself cannot be removed, the marker is written again', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const busy = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), failOnce(3), undefined, busy), /no space The partial draft could not be removed entirely, so the output folder keeps DRAFT-NOT-FINISHED\.txt/u);
+  assert.deepEqual(readdirSync(out), [unfinished], 'the folder left behind says it is unfinished');
+});
+
+test('M4: a backtick in a term is written by its code in the skill description too', () => {
+  const skill = draftFiles(kindOf('my-kind', 'skill'), ['a`b']).get('skills/my-kind/SKILL.md');
+  const description = skill.split('\n').find(line => line.startsWith('description:'));
+  assert.doesNotMatch(description, /`/u);
+  assert.match(description, /a\{U\+0060\}b/u);
+  assert.deepEqual(skillProblems('my-kind', skill), []);
+});
