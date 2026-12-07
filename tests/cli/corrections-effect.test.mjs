@@ -1,7 +1,7 @@
 // Card F4: `ledger corrections --effect` (docs/evals/F4.md). Synthetic sessions only (AGENTS.md section 5).
 // E12 to E19, added for the Codex reviews after the merge, are in corrections-effect-review.test.mjs.
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { draftFiles, sessionId as draftSessionId } from '../../src/corrections-draft.mjs';
@@ -216,12 +216,15 @@ test('E9: --json gives a missing route the same keys as a measured one', async t
   assert.deepEqual(Object.keys(effects[0]), Object.keys(effects[1]));
 });
 
-test('E10: --effect without --routes reads the shipped empty routes file; a marker equal to the newest session has none after', async t => {
+test('E10: --effect without --routes reads the shipped routes file; a marker equal to the newest session has none after', async t => {
   const { dir, path } = ledgerWith([{ turns: [['user', 'Add a page.'], ['assistant', 'Done.']] }]);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const [only] = importOrder(path);
   const { stdout } = await run(path, ['--effect']);
-  assert.equal(stdout.trim(), `corrections: no routes in rules/correction-routes.json yet. Newest session: ${only}`);
+  const shipped = JSON.parse(readFileSync(new URL('../../rules/correction-routes.json', import.meta.url), 'utf8')).routes;
+  if (shipped.length === 0) assert.equal(stdout.trim(), `corrections: no routes in rules/correction-routes.json yet. Newest session: ${only}`);
+  for (const shippedRoute of shipped) assert.match(stdout, new RegExp(`its marker session ${shippedRoute.after} is not in the ledger`, 'u'));
+  assert.match(stdout, new RegExp(`Newest session: ${only}`, 'u'));
   const order = ['s3', 's2', 's1'];
   const [effect] = effectOf(order, resultWith({ 'unsafe-output': ['s2'] }), [route({ after: 's3' })]);
   assert.deepEqual(effect.after, { sessions: 0, with: 0 });
