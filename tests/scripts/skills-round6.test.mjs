@@ -19,7 +19,8 @@ function scratch(t, { git = false } = {}) {
 
 // Codex round 6 regressions (R38 to R40; R34 and R36 above were changed in that round too).
 test('R38 (Medium, round 6): a value may not start or end with a space character other than a plain space', () => {
-  for (const space of [0xa0, 0x2003, 0x3000, 0x85]) {
+  // U+0085 is a line break to YAML; since round 8 it is refused on any line (R45).
+  for (const space of [0xa0, 0x2003, 0x3000]) {
     const edge = String.fromCodePoint(space);
     for (const value of [`${'x'.repeat(1024)}${edge}`, `${edge}Use when testing.`]) {
       assert.match(skillProblems('review', skill('review', value))[0] ?? '', /^description: no space characters/u, space.toString(16));
@@ -63,7 +64,9 @@ test('R43 (Medium, round 7): no line break or control character anywhere in a va
   for (const code of [0x85, 0x2028, 0x2029, 0x01, 0x7f, 0x9b]) {
     const value = `first${String.fromCodePoint(code)}second`;
     for (const written of [value, `'${value}'`, `"${value}"`]) {
-      assert.match(skillProblems('review', skill('review', written))[0] ?? '', /^description: no line break or control characters/u, `${code.toString(16)} ${written[0]}`);
+      // Since round 8 the line breaks are refused for the whole line, before the value is read (R45).
+      const message = code === 0x85 || code > 0x2000 ? /^front matter line 3: no line break characters/u : /^description: no line break or control characters/u;
+      assert.match(skillProblems('review', skill('review', written))[0] ?? '', message, `${code.toString(16)} ${written[0]}`);
     }
   }
   assert.deepEqual(skillProblems('review', skill('review', 'Use when\ttesting.')), [], 'a tab inside the value is kept');
@@ -79,4 +82,20 @@ test('R44 (Low, round 7): the command line names only the copy roots it wrote to
   const said = [];
   assert.equal(runCli(root, { log: line => said.push(line), error: () => {} }), 0);
   assert.deepEqual(said, ['skills: 1 written to .agents/skills']);
+});
+
+// Codex round 8 regressions (R45 and R46; R26's expected line changed in that round too).
+test('R45 (Medium, round 8): a line break character YAML honours is refused on every line, comments included', () => {
+  for (const code of [0x0d, 0x85, 0x2028, 0x2029]) {
+    const hidden = `---\nname: review\ndescription: d\n# comment${String.fromCodePoint(code)}description: overwritten\n---\n`;
+    assert.match(skillProblems('review', hidden)[0] ?? '', /^front matter line 4: no line break characters/u, code.toString(16));
+  }
+  assert.deepEqual(skillProblems('review', '---\r\nname: review\r\ndescription: d\r\n---\r\n'), [], 'CRLF line ends are still fine');
+});
+
+test('R46 (Medium, round 8): a key YAML reads as a boolean or null is refused', () => {
+  for (const key of ['true', 'True', 'yes', 'No', 'on', 'OFF', 'y', 'n', 'null', 'Null']) {
+    assert.match(skillProblems('review', `---\nname: review\ndescription: d\n${key}: one\n---\n`)[0] ?? '', new RegExp(`^${key}: use a key YAML reads as text`, 'u'), key);
+  }
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\nlicense: MIT\nnotes: x\n---\n'), []);
 });

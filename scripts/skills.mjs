@@ -46,6 +46,9 @@ const nonText = [
   /^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:t|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:z|[-+][0-9]{1,2}(?::?[0-9]{2})?))?)?$/iu,
 ];
 
+// The characters YAML takes as the end of a line, besides the newline the text is split on.
+const yamlBreak = new RegExp(`[\\r\\p{Zl}\\p{Zp}${String.fromCodePoint(0x85)}]`, 'u');
+
 // One line of front matter text, read only when a YAML reader would read the same string; any
 // other value is refused with a message saying how to write it. This is an allow-list of the
 // forms YAML reads as a plain string (Codex rounds 1 and 2, the code-reviewer round and Codex
@@ -92,6 +95,9 @@ export function parseSkill(text) {
   // such even after an empty `key:` line (Codex round 7).
   const pairs = [];
   for (const [index, line] of lines.slice(1, end).entries()) {
+    // YAML starts a new line at a bare CR, U+0085, U+2028 or U+2029, so a comment holding one could
+    // hide a field from this checker. They are refused on every line, comments included (Codex round 8).
+    if (yamlBreak.test(line)) return { error: `front matter line ${index + 2}: no line break characters other than a plain newline` };
     // A blank line, or a comment at column 0 or indented with spaces only: YAML refuses a tab
     // before a comment there (Codex rounds 5 and 6).
     if (/^[ \t]*$/u.test(line) || /^ *#/u.test(line)) continue;
@@ -104,6 +110,9 @@ export function parseSkill(text) {
   }
   const fields = {};
   for (const [key, raw] of pairs) {
+    // A key such as true, Yes or null is a boolean or null to YAML, so `true:` and `True:` would be
+    // one key there and two here (Codex round 8).
+    if (nonText.some(rule => rule.test(key))) return { error: `${key}: use a key YAML reads as text, not a boolean or null` };
     if (Object.hasOwn(fields, key)) return { error: `${key} appears twice` };
     // An empty value is null to a YAML reader, not text. An empty name or description is reported
     // by skillProblems as missing; any other field is refused here (Codex round 7).
@@ -305,9 +314,10 @@ export function runCli(rootArgument, { log = console.log, error = console.error,
     const changed = Array.isArray(swapped) ? written.filter(name => swapped.some(label => label.endsWith(`/${name}`))) : written;
     const same = written.length - changed.length;
     // Name only the copy roots that were written to, when the swap list says (Codex round 7).
-    const touched = Array.isArray(swapped) ? copyRoots.filter(copyRoot => swapped.some(label => label.startsWith(`${copyRoot}/`))) : [];
-    const where = (touched.length ? touched : copyRoots).join(' and ');
-    log(`skills: ${changed.length} written to ${where}${same ? `, ${same} already up to date` : ''}${removed.length ? `, ${removed.length} stale removed` : ''}`);
+    const touched = Array.isArray(swapped) ? copyRoots.filter(copyRoot => swapped.some(label => label.startsWith(`${copyRoot}/`))) : changed.length ? copyRoots : [];
+    // With nothing written, no root is named (Codex round 8).
+    const where = touched.length ? ` to ${touched.join(' and ')}` : '';
+    log(`skills: ${changed.length} written${where}${same ? `, ${same} already up to date` : ''}${removed.length ? `, ${removed.length} stale removed` : ''}`);
     if (warning) error(shown(`skills: ${warning}`));
     return 0;
   } catch (failure) {

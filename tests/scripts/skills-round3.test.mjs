@@ -177,7 +177,8 @@ test('R26 (Low): a second run replaces no copy, and a changed source replaces on
   const { runCli } = await import('../../scripts/skills.mjs');
   const said = [];
   assert.equal(runCli(root, { log: line => said.push(line), error: () => {} }), 0);
-  assert.deepEqual(said, ['skills: 0 written to .claude/skills and .agents/skills, 2 already up to date']);
+  // No root is named when nothing was written to it (Codex round 8).
+  assert.deepEqual(said, ['skills: 0 written, 2 already up to date']);
   write('skills/beta/scripts/run.mjs', 'console.log(2);\n');
   mkdirSync(join(root, '.agents/skills/alpha/empty'));
   assert.deepEqual(generateSkills(root, { rename }).swapped, ['.claude/skills/beta', '.agents/skills/alpha', '.agents/skills/beta'], 'a changed source, or a copy with an extra folder, is replaced');
