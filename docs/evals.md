@@ -26,6 +26,7 @@ Since H17 each card's acceptance eval and review rounds are in `docs/evals/<ID>.
 - [F3](evals/F3.md): F3 — Project skills with one source for Claude Code and Codex (defined 2026-12-05, before the code)
 - [F4](evals/F4.md): F4 — Measure whether a routed correction stops (defined 2026-12-05, before the code)
 - [F5](evals/F5.md): F5 — The user's view in the spec (defined 2026-12-05, before the code)
+- [F6](evals/F6.md): F6 — Tune correction finding on real history (defined 2026-12-05, before the catalogue changes)
 - [G6](evals/G6.md): G6 — Product and eval review (run 2026-11-17)
 - [G7](evals/G7.md): G7 — Quoted or inferred nodes (defined 2026-11-17, before the code)
 - [G8](evals/G8.md): G8 — One-command agent setup (defined 2026-11-17, before the code; narrowed after review round 3)
