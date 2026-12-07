@@ -353,3 +353,17 @@ test('R27: a boundary line is one rule character repeated, or an all-= or all-- 
     assert.match(usersViewProblem('X1.md', evalText(`### User's view\n- Empty\n${rule}\n- Loaded`)), /needs/u, rule);
   }
 });
+
+// Codex round 6 regressions (R28 and R29).
+test('R28: leaving a nested list item returns to the item around it', () => {
+  const text = `- Notes\n  - Detail\n    ${fence}\n    nested example\n  Back in parent\n     ${fence}\n  browser\n     ${fence}\nafter`;
+  assert.deepEqual(visibleLines(text).map(line => line.number), [0, 1, 4, 8], 'the second fence is three columns past the parent item content, so it hides "browser"');
+  assert.equal(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${text}\n`), null, "a browser named only inside the fence asks for no User's view");
+});
+
+test('R29: a thematic break such as "- - -" is not a list item', () => {
+  for (const rule of ['- - -', '* * *', '---', ' - - - ']) {
+    assert.deepEqual(visibleLines(`${rule}\n    ${fence}\n  The browser displays results`).map(line => line.number), [0, 1, 2], rule);
+    assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${rule}\n    ${fence}\n  The browser displays results\n`) ?? '', /needs a "User's view" heading/u, rule);
+  }
+});

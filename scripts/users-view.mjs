@@ -26,6 +26,8 @@ const hasLabel = /[\p{L}\p{N}]|(?!\p{ASCII})\p{S}/u;
 const hasWord = /[\p{L}\p{N}]/u;
 // A list marker up to three columns in; its length is the item's content column.
 const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/u;
+// A thematic break up to three columns in: three or more of one of -, * or _, spaces between.
+const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/u;
 const fenceRun = /^(`{3,}|~{3,})(.*)$/u;
 const fenceClose = /^(`{3,}|~{3,}) *$/u;
 
@@ -71,10 +73,10 @@ export function visibleLines(text) {
   lines.forEach((line, number) => { if (line.includes('-->')) lastClose = number; });
   const visible = [];
   // The open fence as { run, item }: item is the content column of the list item it opened
-  // in, or null at the top level. item below is the content column of the list item the
-  // scan is in, or null.
+  // in, or null at the top level. items holds the content columns of the open list items,
+  // innermost last, so leaving a nested item returns to the one around it (Codex round 6).
   let fence = null;
-  let item = null;
+  const items = [];
   let comment = false;
   for (const [number, line] of lines.entries()) {
     const indent = line.length - line.trimStart().length;
@@ -84,10 +86,7 @@ export function visibleLines(text) {
     if (!comment) {
       // A fence opened in a list item ends with the item, at a non-blank line indented less
       // than the item's content; that line is then read as usual (Codex round 5).
-      if (fence && fence.item !== null && nonBlank && indent < fence.item) {
-        fence = null;
-        item = null;
-      }
+      if (fence && fence.item !== null && nonBlank && indent < fence.item) fence = null;
       if (fence) {
         // The closer sits zero to three columns past the item's content, or past column 0 at
         // the top level; four or more columns in, it is indented code (Codex round 5).
@@ -96,15 +95,18 @@ export function visibleLines(text) {
         if (close && close[1][0] === fence.run[0] && close[1].length >= fence.run.length) fence = null;
         continue;
       }
-      const inner = item !== null && indent >= item ? listMarker.exec(line.slice(item)) : null;
-      const outer = inner ? null : listMarker.exec(line);
-      if (inner) item += inner[0].length;
-      else if (outer) item = outer[0].length;
-      else if (nonBlank && item !== null && indent < item) item = null;
+      // A non-blank line ends every item whose content it is indented less than.
+      while (nonBlank && items.length && indent < items.at(-1)) items.pop();
+      const base = items.at(-1) ?? 0;
+      // A thematic break such as "- - -" is not a list item (Codex round 6).
+      const rest = line.slice(base);
+      const marker = thematicBreak.test(rest) ? null : listMarker.exec(rest);
+      if (marker) items.push(base + marker[0].length);
+      const item = items.at(-1) ?? null;
       // An opener on a list item's line, or zero to three columns past the item's content,
       // or zero to three columns in at the top level.
       let run = null;
-      if (inner || outer) run = opener(line.slice(item));
+      if (marker) run = opener(line.slice(item));
       else if (item !== null) run = indent - item <= 3 ? opener(line.slice(indent)) : null;
       else if (indent <= 3) run = opener(line.slice(indent));
       if (run) {
