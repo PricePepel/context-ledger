@@ -2,7 +2,7 @@
 
 Status: proposed, 2026-11-06. Inputs: [product plan](https://github.com/PricePepel/context-ledger/blob/product/v1/docs/strategy/product-plan.md), [engineering gaps](https://github.com/PricePepel/context-ledger/blob/product/v1/docs/strategy/research-engineering-gaps.md) (both on `product/v1`), [handoff](handoff.md), [evals](evals.md).
 
-> **Landed on `main` 2026-11-17 (card P1, design part).** The text below is the 2026-11-06 design from `product/v1`, unchanged except for these links. It stays a proposal: "accepted" in section 9 means accepted once P1's owner approves the pull request that lands it. Until ADR-003 is decided (card P1a), no new runtime dependency is added. Section 11 lists where `main` has moved since the design was written. **P1a proposes revising ADR-003 (§5.1).** Every mention of better-sqlite3 below (the §3 diagram, the §5 table and its mitigations, the supply-chain row in §6, the §7 store row and the §10 driver gate) is the original 2026-11-06 plan. While P1a is pending, the original stands. Once the user approves P1a, §5.1 supersedes those passages: they stay only as the record of the earlier plan, better-sqlite3 is not a dependency, and FTS5-only behaviour in §§4, 6 and 7 applies only where FTS5 is present. If P1a is rejected, §5.1 is removed, ADR-003 in §9 goes back to its original entry, and the lifecycle text that refers to §5.1 (this note, the sentence on newer builds in the paragraph below it, §4's store-managed index block and `fts_pending`, and the FTS5 clauses in §6) returns to the original design.
+> **Landed on `main` 2026-11-17 (card P1, design part).** The text below is the 2026-11-06 design from `product/v1`, unchanged except for these links. It stays a proposal: "accepted" in section 9 means accepted once P1's owner approves the pull request that lands it. Until ADR-003 is decided (card P1a), no new runtime dependency is added. Section 11 lists where `main` has moved since the design was written. **P1a proposes revising ADR-003 (§5.1).** Every mention of better-sqlite3 below (the §3 diagram, the §5 table and its mitigations, the supply-chain row in §6, the §7 store row and the §10 driver gate) is the original 2026-11-06 plan. While P1a is pending, the original stands. Once the user approves P1a, §5.1 supersedes those passages: they stay only as the record of the earlier plan, better-sqlite3 is not a dependency, and FTS5-only behaviour in §§4, 6 and 7 applies only where FTS5 is present. If P1a is rejected, §5.1 is removed, ADR-003 in §9 goes back to its original entry, and the lifecycle text that refers to §5.1 (this note, the sentence on newer builds in the paragraph below it, §4's store-managed index block and `fts_pending`, and the FTS5 clauses in §6) returns to the original design. **P1g (§20, proposed) goes further:** with Node 24.15 or later required (ADR-21), ADR-21a makes FTS5 required and replaces §5.1's optional index once card P1j ships its migration.
 
 Checked locally on 2026-11-06: Node 22.14.0's `node:sqlite` bundles SQLite 3.47.2 built without FTS3, FTS4, FTS5 or R-Tree. `CREATE VIRTUAL TABLE t USING fts5(x)` fails with `no such module: fts5`. That result was the reason for the original ADR-003; §5.1 records newer builds that do have FTS5.
 
@@ -152,7 +152,7 @@ CREATE TABLE exports (id TEXT PRIMARY KEY, packet_id TEXT NOT NULL REFERENCES pa
   bundle_sha256 TEXT NOT NULL, manifest TEXT NOT NULL, signature TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
 ```
 
-Under §5.1 the full-text index is not part of this migration. The store creates it, only where FTS5 is available, and keeps it in sync itself:
+Under §5.1 the full-text index is not part of this migration. The store creates it, only where FTS5 is available, and keeps it in sync itself. (**ADR-21a, §20, proposed:** once P1j ships, a migration creates the index over decoded text with triggers, and `fts_pending` goes.)
 
 ```sql
 -- store-managed, created on an open that finds FTS5 (§5.1); never in a migration, no triggers
@@ -181,7 +181,7 @@ INSERT INTO messages_fts(messages_fts, rank) VALUES ('secure-delete', 1);
 | `better-sqlite3` | Compiled in | Prebuilt binaries for Node LTS on win-x64, darwin-x64/arm64, linux-x64/arm64 | **Chosen.** Stable synchronous API close to `DatabaseSync`; `better-sqlite3-multiple-ciphers` is the SQLCipher path |
 | Our own inverted index on `node:sqlite` | Hand-rolled | Zero deps | Rejected: ~70M posting rows at 1.2M messages, far larger than FTS5 doclists |
 | sql.js (wasm) | Yes | Zero native | Rejected: whole database in memory, no WAL |
-| Require a newer Node whose SQLite has FTS5 | Not confirmed | Forces a Node upgrade | Revisit once `node:sqlite` is stable |
+| Require a newer Node whose SQLite has FTS5 | Not confirmed | Forces a Node upgrade | Revisit once `node:sqlite` is stable. Taken up by ADR-21 (§20, proposed) |
 
 Search is a v1 feature, and without FTS5 it has no ranking, snippets or acceptable latency at the §7 target. The native-binary risk is contained three ways:
 - `ledger doctor` names the platform on a load failure.
@@ -204,7 +204,7 @@ Open sets WAL, `busy_timeout = 5000`, `foreign_keys = ON` and `secure_delete = O
 These are capability checks of particular builds. They suggest, but do not prove, that FTS5 arrived in a 22.x release after 22.19, so the code must probe rather than trust a version number.
 
 - **Decision:** keep `node:sqlite` and add no runtime dependency. At open, probe FTS5 with `CREATE VIRTUAL TABLE … USING fts5` on an in-memory database.
-- **FTS5 is an optional index, never part of the canonical schema** (review round 1, high), so one database stays readable and writable on builds with and without FTS5:
+- **FTS5 is an optional index, never part of the canonical schema** (review round 1, high), so one database stays readable and writable on builds with and without FTS5. (**ADR-21a, §20, proposed,** replaces this bullet, its sub-bullets and the fallback and "degraded search" bullets after them once P1j ships: FTS5 becomes required, and the index moves into a migration with triggers.)
   - Migrations never create it. The store creates `messages_fts` only when the probe finds FTS5, and no trigger on `messages` refers to it, since a trigger naming a missing module would break every write on a build without FTS5.
   - The store indexes message rows itself, with no watermark over `messages.id`: that is a plain `INTEGER PRIMARY KEY`, and SQLite can reuse a deleted row's ID (review round 2, medium). Instead, every message insert made while the index cannot be updated (no FTS5 in this build, but an index exists from an earlier one) also adds the row's ID to an ordinary `fts_pending` table, in the same transaction as the insert.
   - A process with FTS5 drains `fts_pending` whenever it may be behind, not only at open (review round 3, medium): at open; for each indexed search, inside one write transaction that drains and then runs the `MATCH` query, so the search sees one snapshot that includes every message committed before it began (review round 4, medium); and inside the transaction of each delete or purge, before it issues FTS5 `delete` commands. Draining indexes those rows from `messages` and removes them from `fts_pending` in one transaction, so index changes and their bookkeeping commit together. This covers a module-free CLI appending while an FTS5 server has the same file open. The check is one indexed lookup when the table is empty. Because a delete drains first, the FTS5 `delete` command is only ever issued for rows that are indexed, with the text they were indexed with (messages are never edited in place). Deletes are refused on a build without FTS5 while an index exists (below), so a pending ID cannot be deleted and reused before it is drained.
@@ -216,7 +216,7 @@ These are capability checks of particular builds. They suggest, but do not prove
 - **The fallback search contract** (review rounds 1 and 2) is today's, unchanged: a session matches when every distinct whitespace-separated term, lowercased, appears somewhere in the session's lowercased title or message text (across messages, not within one); results are sessions in descending session `rowid` order (most recently imported first), paged by the same cursor of the last ID shown; the optional provider filter applies as today; an empty or whitespace-only query matches every session the filter allows; and there is no ranking or snippet. §7's latency targets apply only with FTS5. With FTS5, search returns ranked message hits with snippets.
 - The server, CLI and `ledger doctor` name the "degraded search" mode. `doctor` tells the user to rerun its capability check after upgrading Node, rather than naming a version. CI keeps a switch that forces the fallback, so both paths stay tested.
 - **Why not better-sqlite3:** it is a native addon per platform and Node ABI. Prebuilt binaries cover the common targets, but where none fits, `npm install` falls back to compiling from source, which is the riskiest part of an `npx` install on three systems (the wave-5 gate). It would also be a second runtime dependency, which AGENTS.md allows only with an approved ADR. Its synchronous API is close to `node:sqlite`'s, so switching later stays cheap if `node:sqlite` proves unstable or too slow.
-- **Still open:** the same probe on Windows and macOS CI runners (P5a, #38, runs Node suites on all three, so its first run after this lands records them); and whether `package.json` should require a minimum Node 22.x once the first release with FTS5 is known.
+- **Still open:** the same probe on Windows and macOS CI runners (P5a, #38, runs Node suites on all three, so its first run after this lands records them); and whether `package.json` should require a minimum Node 22.x once the first release with FTS5 is known. **Answered since:** CI run [46516044178](https://github.com/PricePepel/context-ledger/actions/runs/46516044178) (2026-11-30) reports Node 22.23.5 with SQLite 3.54.1 and FTS5 on linux-x64, win32-x64 and darwin-arm64. P1g (§20, proposed) answers the second question with Node 24.15 or later on an LTS line. P1h repeats the probe on Node 24 and 26, and ADR-21a then makes FTS5 required.
 - **Accepted when:** P1's owner (the user, who approved the P1 takeover) approves the pull request that lands this section. Until then, ADR-003 stands as written and no dependency is added either way.
 
 **Storage port.** Every method is async, so a Postgres implementation needs no caller changes.
@@ -246,7 +246,7 @@ Locally, blobs are files in the data directory. The hosted implementation maps t
 **Data at rest.** v1 relies on OS account isolation, the 0700 directory and full-disk encryption, which `ledger doctor` checks where the OS reports it. The signing key is passphrase-encrypted PKCS#8 (AES-256 via `node:crypto`). SQLCipher is deferred to Enterprise, because key recovery for a local tool costs more than it protects once full-disk encryption is on.
 
 **Purge and retention.**
-- Purge is one transaction: set `purge_guard`, remove the project's messages from the FTS5 index with the `delete` command when an index exists (§5.1; a build without FTS5 refuses while an index exists), delete the project (cascading to sessions, messages, packets, events), clear the guard. Then FTS5 `optimize` (only when an index exists), `wal_checkpoint(TRUNCATE)`, `VACUUM`, and backup deletion.
+- Purge is one transaction: set `purge_guard`, remove the project's messages from the FTS5 index with the `delete` command when an index exists (§5.1; a build without FTS5 refuses while an index exists), delete the project (cascading to sessions, messages, packets, events), clear the guard. Then FTS5 `optimize` (only when an index exists), `wal_checkpoint(TRUNCATE)`, `VACUUM`, and backup deletion. (**ADR-21a, §20, proposed:** once P1j ships, the delete trigger removes the rows from the index inside the cascade, and purge no longer issues `delete` commands or refuses on a build without FTS5.)
 - The eval scans raw `.sqlite`, `-wal` and `backups/` bytes for fixture text.
 - Retention removes uncited messages older than `retention_days` (startup and hourly). "Evidence-only" mode keeps only cited messages after export.
 
@@ -313,7 +313,7 @@ Each is accepted once P1's owner approves this design (see the note at the top).
 
 1. Local-first, no egress in v1 [cloud ingest, day-one sync].
 2. One in-process `createLedger` core behind CLI, HTTP and MCP [CLI as HTTP client, MCP daemon].
-3. ~~better-sqlite3 with FTS5, §5 [`node:sqlite`, custom index, wasm].~~ **Proposed revision (P1a, 2026-11-17), accepted only when the user approves the P1a pull request; until then the original stands:** `node:sqlite`, with FTS5 when the running Node has it and `instr` search with a named "degraded search" warning when it does not; see §5.1 [better-sqlite3, custom index, wasm].
+3. ~~better-sqlite3 with FTS5, §5 [`node:sqlite`, custom index, wasm].~~ **Proposed revision (P1a, 2026-11-17), accepted only when the user approves the P1a pull request; until then the original stands:** `node:sqlite`, with FTS5 when the running Node has it and `instr` search with a named "degraded search" warning when it does not; see §5.1 [better-sqlite3, custom index, wasm]. ADR-21a (§20, proposed) would make FTS5 required and drop the `instr` fallback once P1j ships.
 4. Session is `provider:uuid`; message key is the record UUID or a line-and-bytes hash [whole-file hash breaks on append; line-only misses rewrites].
 5. Forward-only migrations with backups; refuse newer schemas [`IF NOT EXISTS` drift, untested down-migrations].
 6. Append-only, hash-chained review events; state is a fold [mutable status columns].
@@ -449,3 +449,77 @@ The recommended default, taken under the user's standing instruction.
     - Section nodes. They would cost the 100-node bound; sections are cited as digest messages instead.
     - Rebuilding on ledger start. That is background collection.
   - **Limits.** The digest is stored as a `claude` session, because the ledger has two import formats and adding a third would touch the store. Its title and first message say it is a docs digest. Card-to-card mentions have no matching edge type, so the graphs have no edges.
+
+## 20. Node baseline (P1g, 2026-11-30)
+
+**Proposed.** These are recommended defaults under the user's standing instruction. The change raises what every user must install, so it is accepted only when the user approves the pull request that lands this section. The evidence and sources are in [the stack research](stack-research-2026-11.md) (§3 storage, §1 typing). P1g is docs only. Three Backlog cards carry it out (P1h, P1i, P1j, below). There are three milestones, and each changes what governs:
+
+1. **Approval of this section.** ADR-21, 21a and 21b are accepted as designs. Nothing in the code changes, and search stays today's `instr` search.
+2. **P1h ships.** The baseline, the start-up check and the CI lanes are in place, and the FTS5 probe passes on every lane.
+3. **P1j ships the index migration.** Only then does ADR-21a replace §5.1's optional index. Until then §5.1's index stays unbuilt, as it is today.
+
+- **ADR-21, Node 24.15 or later on an LTS line.** `engines` becomes `^24.15.0 || >=26.0.0`. That covers both supported LTS lines, 24 (support ends 2028-04-30) and 26 (support ends 2029-04-30), and leaves out 25, an odd line with no LTS whose support ended 2026-06-01 ([release schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json)). There are four reasons:
+  - **Node 22's support ends 2027-04-30.** Staying on 22 means another baseline change by then, five months away.
+  - **`node:sqlite` is further along on 24.** On 22.x it is "1.1 Active development". On 24.15+ and on 26 it is "1.2 Release candidate" ([v24 docs](https://nodejs.org/download/release/latest-v24.x/docs/api/sqlite.html)). `main` marked it stable on 2026-11-22 ([#67654](https://github.com/nodejs/node/pull/67654)); the research found no backport to 24 or 26 as of 2026-11-30.
+  - **FTS5 is in the official builds.** Node's bundled SQLite has been compiled with FTS5 since 22.16.0 ([#57621](https://github.com/nodejs/node/pull/57621)), so every version this ADR allows has it in the build file. The current build file also enables FTS3, R-Tree and the session extension. In our own CI, run [46516044178](https://github.com/PricePepel/context-ledger/actions/runs/46516044178) (2026-11-30) reports Node 22.23.5, SQLite 3.54.1 and FTS5 on linux-x64, win32-x64 and darwin-arm64. The only build we have seen fail is 22.14 on this machine (§5.1). §5.1's unchecked report of a 22.19 build without FTS5 stays unresolved; once 22 is dropped it no longer matters. A version number is not proof, so the probe stays (ADR-21a).
+  - **Type stripping is stable since 24.12.** It may be used for tests and scripts. `src/` stays plain `.mjs`, because Node does not strip types in published packages; 26.14's new flag covers only private ones (stack research §1.1).
+- **P1h, the baseline in code.**
+  - **`engines`** in `package.json` and `package-lock.json`, the assertion in `tests/npx-entry.test.mjs`, the README, `docs/integrations/capy.md` and `t3code.md` (all say 22.14 today), and the "Node 22" rule in AGENTS.md section 6. AGENTS.md is a shared agent rule, so its change is agreed with the coordinating session first.
+  - **A start-up check that runs before anything else loads.** ES modules link and evaluate every static import before a file's own code runs, and a Node without `node:sqlite` fails at link time. So the check is a new file with no imports, `src/node-version.mjs`, and every entry runs it first and then loads its real module with `await import()`:
+    - `bin/context-ledger.mjs`, whose static imports move behind the check;
+    - `npm start`, through a thin wrapper around `src/server.mjs`, which imports the store statically (Playwright's `webServer` uses `npm start`);
+    - `src/cli.mjs`;
+    - `src/mcp.mjs`, which global installs and checkouts register directly. It never loads SQLite (it is an HTTP client of the server), but one rule for every entry is simpler to test than an exception.
+
+    On a Node outside the range, every entry writes one line to stderr naming the range and the Node it ran (`process.execPath` and its version), writes nothing to stdout, and exits 1. Naming the path matters because an agent started from a desktop app may find an older `node` than the user's shell does. npm only warns about `engines` unless `engine-strict` is set, and `npx` runs the package anyway, so this check is what users see. Nodes too old to parse an ES module with top-level `await` are out of scope.
+  - **CI.**
+    - The Node suites and the probe run on `['24.15.0', '24', '26']` on all three systems, and the browser evals on `'24'`. Artifact names include the Node version, not only the system.
+    - `clean-install.yml` runs the packed tarball on `'24.15.0'` and `'26'`. It drives the agent registration exactly as `ledger install` writes it, including `npx -y --package <spec> context-ledger mcp` through `cmd /c` on Windows, and checks that the MCP handshake leaves stdout with protocol messages only.
+    - A rejection lane on `'22.14.0'` and `'24.14'` runs every entry above and checks the exit code, the single stderr line and the empty stdout.
+    - `tests/sqlite-fts5-probe.test.mjs` changes from a report to an assertion.
+    - `macos-latest` is arm64 only, so Intel Macs and the arm64 builds for Linux and Windows stay unprobed. They rely on the fail-closed probe.
+  - **`src/quiet.mjs` (U9) stays.** It is harmless where Node no longer prints the notice, and it can go once CI shows 24.15+ and 26 are both silent.
+- **ADR-21a, FTS5 becomes required (built by P1j).** Every official Node build this ADR allows has FTS5, so the full-text index becomes part of the canonical schema instead of something the store creates and syncs itself.
+  - **The index is fed decoded text.** `messages` keeps each turn as a JSON string literal (`text_json`, P1c). Indexing the column as it is would tokenize escapes (`"a\nfoo"` becomes `nfoo` under `unicode61`) and show them in snippets. The recommended design, which P1j confirms with tests:
+    - an external-content FTS5 table over a view, `messages_text(id, text)`, with `text` as `text_json ->> '$'`;
+    - §4's tokenizer (`unicode61 remove_diacritics 2`) and FTS5 `secure-delete` on, so deleted text leaves the index segments;
+    - an AFTER INSERT trigger that adds `new.id` with the decoded text;
+    - an AFTER DELETE trigger that issues the FTS5 `delete` command with `old.id` and the same expression over `old.text_json`, so deletion always sends exactly the text that was indexed;
+    - a BEFORE UPDATE OF `text_json` trigger that aborts. Messages are never edited in place today (no `UPDATE messages` in `src/`), and this enforces it.
+    - Rejected: a `contentless_delete=1` table. Its deletes are simpler, but it has no `snippet()` or `highlight()`, and §7's snippet target would move into application code.
+  - **The migration.**
+    - The store probes FTS5 before it migrates. A Node without it gets the plain message and the file is not touched; this fails closed, as ADR-11 does for unknown formats.
+    - In one transaction, the migration then creates the view, the table and the triggers, fills the index from every existing message (`'rebuild'`), runs FTS5 `'integrity-check'`, and only then advances `user_version`. If any step fails, the whole migration rolls back.
+    - Tests check that a message imported before the upgrade is found right after it, and that a failed rebuild leaves the old file unchanged.
+    - Any later step that rebuilds `messages` (as version 6 did) recreates the triggers and rebuilds the index in the same transaction.
+  - **One path for every delete.** The delete trigger is the only thing that maintains the index. Explicit delete, the purge cascade, scheduled retention, evidence-only cleanup, and the store's delete-and-reinsert paths (the agent-turn backfill, parcel merges) all go through it inside their own transactions, and the citation protections are unchanged. Purge keeps its steps after commit: FTS5 `optimize`, `wal_checkpoint(TRUNCATE)`, `VACUUM`, backup deletion, and the eval that scans raw bytes, which now covers the index too. P1j tests each of these paths.
+  - **What it removes:**
+    - from §4: `fts_pending` and the store-managed index block;
+    - from §5.1: the drains, the refused deletes, the "blocked" retention runs, the evidence-only export's pending-cleanup record in `settings`, the forced-fallback switch, the module-free CI job and the "degraded search" mode;
+    - from §6: the purge step that issues `delete` commands itself.
+
+    A test-only switch that makes the probe report "no FTS5" stays, so the failure message and the untouched file are both tested. §5.1 and §6 plan a `ledger doctor` that does not exist yet; P1j prints the Node version, the SQLite version and FTS5 there if it adds one.
+  - **Older ledger builds.**
+    - Builds from schema version 1 on refuse the migrated file (ADR-5).
+    - Builds from before schema versions never read `user_version`. On a Node with FTS5 their writes go through the triggers and work; on one without, their writes fail. That case is accepted, and P1j narrows the promise in `src/migrate.mjs` to match.
+    - A ledger process that opened the file before the migration keeps working on a Node with FTS5, because the triggers fire for it too. The upgrade notes still say to stop other ledger processes first.
+    - Read-only opens (P3c: signing, `reviews verify`) never migrate and never need the index. Search opens the file writable, which migrates it first.
+  - **If the probe fails on any lane** in milestone 2, ADR-21a is withdrawn, §5.1 stands, and ADR-21 is still worth doing for its first two reasons.
+- **ADR-21b, one module opens SQLite (P1i).** `node:sqlite`'s API still changes on 26:
+  - **The rename.** 26.11 renamed `DatabaseSync` and `StatementSync` to `Database` and `Statement`, keeping the old names as deprecated aliases ([DEP0210, DEP0211](https://nodejs.org/api/deprecations.html)).
+  - **`undefined` binding.** 26.10 binds `undefined` as NULL. Node 22.14 refuses it with `ERR_INVALID_ARG_TYPE` (checked locally on 2026-11-30); 24.x was not checked.
+  - **The rule, for `src/` only.** A new `src/sqlite.mjs` is the only file in `src/` that imports `node:sqlite`. It reads the class from a namespace import (`import * as sqlite from 'node:sqlite'`, then `sqlite.Database ?? sqlite.DatabaseSync`), because a named import of `Database` fails at link time on 24. Today `src/store.mjs` and `src/t3code.mjs` import it directly. Tests and evals may keep importing it. `tests/fixtures/count-opens.cjs` patches whichever class `src/sqlite.mjs` picks, and a test proves it still sees the opens (the P3c test depends on it).
+  - **Probe scope.** The FTS5 probe applies to the ledger's own store, not to `t3code.mjs`'s read-only open of T3's database.
+  - **Binding values.** Today every column of `review_events` and `messages` is `NOT NULL` or has a CHECK that refuses a stray NULL, and no table stores signatures (bundles are files). Code that binds values that feed a hash still checks each one first instead of relying on a throw, and any new nullable column in a hashed table gets a CHECK.
+- **Rejected.**
+  - **Require 22.16 or later:** that gets FTS5 now, but on a line with five months of support left, where `node:sqlite` is still 1.1.
+  - **Require 26:** it has the longest support and the new class names, but it became Active LTS only on 2026-10-28 (release schedule), its `node:sqlite` changed twice in 26.10 and 26.11, and it would shut out the other supported LTS line.
+  - **`>=24.15.0`:** this would also admit 25.x, which is out of support.
+  - **Keep §5.1's optional index on 24:** we would maintain a pending table, drains and refusals for builds we no longer support.
+  - **better-sqlite3 13:** its bundled prebuilds and lack of an install script lower the old install risk. But it is a native addon and a second runtime dependency, which we don't need while the built-in has FTS5. It stays the fallback if `node:sqlite` regresses, and would take an ADR of its own.
+  - **A single binary (Node SEA or `bun build --compile`):** this would remove the Node requirement altogether. But SEA is still "1.1 Active development", and a binary channel is a separate distribution decision, not a baseline.
+- **Consequences.**
+  - A user on Node 22, on 24 below 24.15, or on 25 must upgrade Node.
+  - Agent configs that `ledger install` wrote name `node` or `npx`, not a path. So they pick up the new Node only if the agent's own environment finds it. A desktop agent may not see a version manager's Node, and the start-up line shows which Node it ran.
+  - A registration pinned to an older package version keeps running that version until it is reinstalled.
+  - The next baseline review is due before Node 24's support ends in April 2028. Node 27, the first line on the yearly schedule, becomes LTS in October 2027 ([schedule announcement](https://nodejs.org/en/blog/announcements/evolving-the-nodejs-release-schedule)).
