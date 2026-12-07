@@ -367,3 +367,17 @@ test('R29: a thematic break such as "- - -" is not a list item', () => {
     assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${rule}\n    ${fence}\n  The browser displays results\n`) ?? '', /needs a "User's view" heading/u, rule);
   }
 });
+
+// Codex round 7 regressions (R30 and R31).
+test('R30: a dedented line that starts inside a comment still ends the list item', () => {
+  const body = `- Notes <!--\n-->\n    ${fence}\n  The browser displays results\n`;
+  assert.deepEqual(visibleLines(body).map(line => line.number), [0, 1, 2, 3, 4]);
+  assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${body}`) ?? '', /needs a "User's view" heading/u);
+});
+
+test('R31: a thematic break with a comment after it is not a list item', () => {
+  for (const rule of ['- - - <!-- divider -->', '* * *<!-- x -->', '___ <!-- a --> <!-- b -->']) {
+    const body = `${rule}\n    ${fence}\n  The browser displays results\n`;
+    assert.match(usersViewProblem('X1.md', `## X1\n\nA CLI flag.\n\n${body}`) ?? '', /needs a "User's view" heading/u, rule);
+  }
+});

@@ -28,6 +28,8 @@ const hasWord = /[\p{L}\p{N}]/u;
 const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/u;
 // A thematic break up to three columns in: three or more of one of -, * or _, spaces between.
 const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/u;
+// Comment text on one line: a closed comment, or one left open to the end of the line.
+const commentText = /<!--(?:.*?-->|.*$)/gu;
 const fenceRun = /^(`{3,}|~{3,})(.*)$/u;
 const fenceClose = /^(`{3,}|~{3,}) *$/u;
 
@@ -81,7 +83,7 @@ export function visibleLines(text) {
   for (const [number, line] of lines.entries()) {
     const indent = line.length - line.trimStart().length;
     const nonBlank = indent < line.length;
-    // Fences and list items are read only on a line that starts outside a comment (a fence
+    // Fences and new list items are read only on a line that starts outside a comment (a fence
     // and a comment are never open together).
     if (!comment) {
       // A fence opened in a list item ends with the item, at a non-blank line indented less
@@ -95,12 +97,16 @@ export function visibleLines(text) {
         if (close && close[1][0] === fence.run[0] && close[1].length >= fence.run.length) fence = null;
         continue;
       }
-      // A non-blank line ends every item whose content it is indented less than.
-      while (nonBlank && items.length && indent < items.at(-1)) items.pop();
+    }
+    // A non-blank line ends every item whose content it is indented less than, also a line that
+    // starts inside a comment, such as a "-->" at column 0 (Codex round 7).
+    while (nonBlank && items.length && indent < items.at(-1)) items.pop();
+    if (!comment) {
       const base = items.at(-1) ?? 0;
-      // A thematic break such as "- - -" is not a list item (Codex round 6).
+      // A thematic break such as "- - -" is not a list item, also with a comment after it
+      // (Codex rounds 6 and 7).
       const rest = line.slice(base);
-      const marker = thematicBreak.test(rest) ? null : listMarker.exec(rest);
+      const marker = thematicBreak.test(rest.replace(commentText, '')) ? null : listMarker.exec(rest);
       if (marker) items.push(base + marker[0].length);
       const item = items.at(-1) ?? null;
       // An opener on a list item's line, or zero to three columns past the item's content,
