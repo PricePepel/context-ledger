@@ -1,18 +1,324 @@
 {
   "about": "Card F1: phrases that mark a user message as a correction, phrases that only look like one (a signal overlapping such an exception does not count; the message itself is never changed), and the kinds a correction is sorted into, each with a suggested home. Kinds are tried in order; the first with a matching term wins. Edit freely; ledger corrections checks this file on load.",
   "signals": {
-    "start": ["no", "nope", "wrong", "actually", "undo", "revert"],
-    "anywhere": ["don't", "do not", "never", "instead", "i said", "i told you", "i asked", "you forgot", "you missed", "not what i", "should have", "from now on", "every time", "remember to", "again", "stop doing", "stop adding", "stop using"],
-    "exceptions": ["i don't", "we don't", "you don't", "i do not", "we do not", "no thanks", "no thank you", "no worries", "no problem", "don't know", "do not know", "don't understand", "do not understand", "never mind"]
+    "start": [
+      "wrong",
+      "actually",
+      "undo",
+      "revert"
+    ],
+    "startUnlessAsked": [
+      "no",
+      "nope"
+    ],
+    "anywhere": [
+      "don't",
+      "do not",
+      "never",
+      "instead",
+      "i said",
+      "i told you",
+      "i asked",
+      "you forgot",
+      "you missed",
+      "not what i",
+      "should have",
+      "from now on",
+      "every time",
+      "remember to",
+      "again",
+      "stop doing",
+      "stop adding",
+      "stop using",
+      "i meant",
+      "what i meant",
+      "remember that",
+      "still don't",
+      "wtf",
+      "redo",
+      "still not",
+      "still has not",
+      "still hasn't",
+      "still doesn't",
+      "doesn't work",
+      "does not work",
+      "not working",
+      "that's wrong"
+    ],
+    "exceptions": [
+      "i don't",
+      "we don't",
+      "you don't",
+      "i do not",
+      "we do not",
+      "no thanks",
+      "no thank you",
+      "no worries",
+      "no problem",
+      "don't know",
+      "do not know",
+      "don't understand",
+      "do not understand",
+      "never mind",
+      "instead of",
+      "don't we",
+      "do we not"
+    ]
   },
   "kinds": [
-    { "id": "unsafe-output", "label": "Unsafe text output", "home": "check", "terms": ["innerhtml", "escape", "escaped", "control character", "control characters", "bidi", "json.stringify", "textcontent"] },
-    { "id": "secrets-and-data", "label": "Secrets and real data", "home": "check", "terms": ["secret", "secrets", "token", "tokens", "password", ".env", "real transcript", "real transcripts", "sqlite", "credentials"] },
-    { "id": "git-workflow", "label": "Branches, commits and pushes", "home": "agents", "terms": ["commit", "commits", "branch", "branches", "push", "worktree", "merge", "rebase", "force-push", "on main", "pull request", "pr"] },
-    { "id": "tests-and-evals", "label": "Tests and evals first", "home": "agents", "terms": ["test", "tests", "eval", "evals", "playwright", "coverage", "regression"] },
-    { "id": "verify-before-claiming", "label": "Verify before saying it works", "home": "skill", "terms": ["verify", "verified", "check it", "did you run", "screenshot", "actually works", "evidence", "prove"] },
-    { "id": "scope", "label": "Stay in scope", "home": "agents", "terms": ["out of scope", "in scope", "scope creep", "unrelated", "didn't ask", "did not ask", "don't touch", "do not touch", "only change", "leave it"] },
-    { "id": "ask-or-act", "label": "When to ask and when to act", "home": "rule", "terms": ["ask me", "ask first", "stop asking", "just do", "without asking", "confirm"] },
-    { "id": "plain-language", "label": "Plain, short writing", "home": "rule", "terms": ["jargon", "plain", "simpler", "shorter", "wordy", "verbose", "em dash", "bold", "too long"] }
+    {
+      "id": "unsafe-output",
+      "label": "Unsafe text output",
+      "home": "check",
+      "terms": [
+        "innerhtml",
+        "escape",
+        "escaped",
+        "control character",
+        "control characters",
+        "bidi",
+        "json.stringify",
+        "textcontent"
+      ]
+    },
+    {
+      "id": "secrets-and-data",
+      "label": "Secrets and real data",
+      "home": "check",
+      "terms": [
+        "secret",
+        "secrets",
+        "token",
+        "tokens",
+        "password",
+        ".env",
+        "real transcript",
+        "real transcripts",
+        "sqlite",
+        "credentials"
+      ]
+    },
+    {
+      "id": "no-made-up-facts",
+      "label": "Don't make things up; use the context",
+      "home": "rule",
+      "terms": [
+        "make up",
+        "made up",
+        "making up",
+        "false info",
+        "hallucinate",
+        "hallucinating",
+        "invent",
+        "invented",
+        "get the context",
+        "from memory"
+      ]
+    },
+    {
+      "id": "use-my-tools",
+      "label": "Use the tool the person named",
+      "home": "rule",
+      "terms": [
+        "claude in chrome",
+        "my google chrome",
+        "my chrome",
+        "my browser",
+        "use chrome"
+      ],
+      "signals": [
+        "use my google chrome",
+        "use my googlechrome",
+        "use my chrome",
+        "use claude in chrome"
+      ]
+    },
+    {
+      "id": "git-workflow",
+      "label": "Branches, commits and pushes",
+      "home": "agents",
+      "terms": [
+        "commit",
+        "commits",
+        "branch",
+        "branches",
+        "push",
+        "worktree",
+        "merge",
+        "rebase",
+        "force-push",
+        "on main",
+        "pull request",
+        "pr"
+      ]
+    },
+    {
+      "id": "tests-and-evals",
+      "label": "Tests and evals first",
+      "home": "agents",
+      "terms": [
+        "test",
+        "tests",
+        "eval",
+        "evals",
+        "playwright",
+        "coverage",
+        "regression"
+      ]
+    },
+    {
+      "id": "verify-before-claiming",
+      "label": "Verify before saying it works",
+      "home": "skill",
+      "terms": [
+        "verify",
+        "verified",
+        "check it",
+        "did you run",
+        "screenshot",
+        "actually works",
+        "evidence",
+        "prove"
+      ]
+    },
+    {
+      "id": "scope",
+      "label": "Stay in scope",
+      "home": "agents",
+      "terms": [
+        "out of scope",
+        "in scope",
+        "scope creep",
+        "unrelated",
+        "didn't ask",
+        "did not ask",
+        "don't touch",
+        "do not touch",
+        "only change",
+        "leave it"
+      ]
+    },
+    {
+      "id": "ask-or-act",
+      "label": "When to ask and when to act",
+      "home": "rule",
+      "terms": [
+        "ask me",
+        "ask first",
+        "stop asking",
+        "just do",
+        "without asking",
+        "confirm",
+        "do it yourself",
+        "don't stop",
+        "i give permission",
+        "for me instead",
+        "keep going"
+      ]
+    },
+    {
+      "id": "your-voice",
+      "label": "Write in the person's voice",
+      "home": "skill",
+      "terms": [
+        "my voice",
+        "humanize",
+        "humanizer",
+        "sounds like ai",
+        "my style",
+        "like a human",
+        "/humanizer"
+      ],
+      "signals": [
+        "make it my voice",
+        "in my voice",
+        "sounds like ai",
+        "sounds like a robot"
+      ]
+    },
+    {
+      "id": "visual-design",
+      "label": "Visual design quality",
+      "home": "skill",
+      "terms": [
+        "look good",
+        "looks bad",
+        "looks ugly",
+        "ugly",
+        "aligned",
+        "alignment",
+        "centered",
+        "balanced",
+        "spacing",
+        "layout",
+        "ui",
+        "beautiful",
+        "design",
+        "lighter",
+        "darker",
+        "balance",
+        "balances",
+        "visible",
+        "background"
+      ],
+      "signals": [
+        "a little bit lighter",
+        "looks bad",
+        "looks ugly",
+        "looks off"
+      ]
+    },
+    {
+      "id": "plain-language",
+      "label": "Plain, short writing",
+      "home": "rule",
+      "terms": [
+        "jargon",
+        "plain",
+        "simpler",
+        "shorter",
+        "wordy",
+        "verbose",
+        "em dash",
+        "bold",
+        "too long",
+        "bloated",
+        "short answer",
+        "plainly",
+        "easier",
+        "concise"
+      ],
+      "signals": [
+        "more plainly",
+        "explain it simpler",
+        "explain it easier",
+        "too wordy",
+        "adhd-friendly",
+        "adhd friendly",
+        "plain english",
+        "make it shorter",
+        "keep it simple",
+        "in simple words"
+      ]
+    },
+    {
+      "id": "misread-request",
+      "label": "Misread what was asked",
+      "home": "rule",
+      "terms": [
+        "i meant",
+        "i mean",
+        "what i meant",
+        "not what i",
+        "i said",
+        "i told you",
+        "i asked",
+        "like i said",
+        "try again",
+        "one more time",
+        "the whole",
+        "all the"
+      ]
+    }
   ]
 }
