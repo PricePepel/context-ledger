@@ -1,8 +1,8 @@
 // Card F3: the file system steps of scripts/skills.mjs's generator, kept apart so that file
 // stays under the H18 size budget. Nothing here knows about front matter.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { terminalLabel } from '../src/text.mjs';
 
 const shown = text => terminalLabel(String(text));
@@ -54,14 +54,67 @@ export function refuseLinkAt(root, path) {
   if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw notPlain(root, path);
 }
 
-// The files git tracks under a copy root, relative to it. When git cannot list them (not a
-// repository, or git refuses it), null: nothing is removed and the caller says so (Codex round 2).
+// The files git tracks under a copy root, relative to it, as { files, problem }. When git cannot
+// list them (not a repository, or git refuses it), files is null: nothing is removed and the
+// caller says why (Codex round 2). So it is when a name is not UTF-8: decoding it could give the
+// name of an untracked file, which would then be removed (Codex round 3; scripts/check.mjs makes
+// the same byte round trip for its utf8 rule).
 export function trackedFiles(root, copyRoot) {
+  let listed;
   try {
-    const listed = execFileSync('git', ['ls-files', '-z', '--', copyRoot], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return listed.split('\0').filter(Boolean).map(path => path.slice(copyRoot.length + 1));
+    listed = execFileSync('git', ['ls-files', '-z', '--', copyRoot], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
-    return null;
+    return { files: null, problem: 'git could not list the tracked copies' };
+  }
+  const files = [];
+  for (let start = 0; start < listed.length;) {
+    const end = listed.indexOf(0, start) === -1 ? listed.length : listed.indexOf(0, start);
+    const raw = listed.subarray(start, end);
+    start = end + 1;
+    if (raw.length === 0) continue;
+    const path = raw.toString('utf8');
+    if (!Buffer.from(path, 'utf8').equals(raw)) return { files: null, problem: 'a tracked file name is not UTF-8' };
+    files.push(path.slice(copyRoot.length + 1));
+  }
+  return { files, problem: null };
+}
+
+// True when two paths are one folder on disk: on a case-insensitive file system Review and
+// review are (Codex round 3).
+export function sameEntry(a, b) {
+  const one = lstatSync(a, { bigint: true, throwIfNoEntry: false });
+  const two = lstatSync(b, { bigint: true, throwIfNoEntry: false });
+  return Boolean(one && two && one.dev === two.dev && one.ino === two.ino);
+}
+
+/**
+ * True when folder, spelled exactly so in its parent, holds exactly these files with the same
+ * bytes and permission bits and no other entry, so a second run leaves it alone (Codex round 3).
+ */
+export function upToDate(folder, files) {
+  const want = new Map(files.map(file => [file.rest, file]));
+  let seen = 0;
+  const walk = dir => {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    if (entries.length === 0 && dir !== folder) return false;
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!walk(path)) return false;
+        continue;
+      }
+      const file = want.get(relative(folder, path));
+      if (!entry.isFile() || !file) return false;
+      if ((lstatSync(path).mode & 0o777) !== (file.mode & 0o777) || !readFileSync(path).equals(file.bytes)) return false;
+      seen += 1;
+    }
+    return true;
+  };
+  try {
+    if (!lstatSync(folder).isDirectory() || !readdirSync(dirname(folder)).includes(basename(folder))) return false;
+    return walk(folder) && seen === want.size;
+  } catch {
+    return false;
   }
 }
 
@@ -74,11 +127,12 @@ function removeEmptyUp(at, first) {
 }
 
 /**
- * Builds every copy in a new staging folder of its own, for each copy root and each skill,
- * before any copy is touched. On failure every staging folder (and any copy root it created)
- * is removed, so nothing was changed.
+ * Builds every copy that is not already up to date in a new staging folder of its own, for
+ * each copy root and each skill, before any copy is touched. On failure every staging folder
+ * (and any copy root it created) is removed, so nothing was changed. io.writeFile is
+ * replaceable so a test can fail a write part way (Codex round 3).
  */
-export function stageAll(root, copyRoots, plan) {
+export function stageAll(root, copyRoots, plan, io) {
   const staged = [];
   const made = [];
   try {
@@ -87,13 +141,14 @@ export function stageAll(root, copyRoots, plan) {
       const first = mkdirSync(at, { recursive: true });
       if (first) made.push({ at, first });
       for (const { name, files } of plan) {
+        if (upToDate(join(at, name), files)) continue;
         // A new folder of its own: an existing folder with any name is never reused or removed.
         const building = mkdtempSync(join(at, '.skills-new-'));
-        staged.push({ label: `${copyRoot}/${name}`, building, to: join(at, name) });
+        staged.push({ root, label: `${copyRoot}/${name}`, building, to: join(at, name) });
         for (const { rest, bytes, mode } of files) {
           const path = join(building, rest);
           mkdirSync(dirname(path), { recursive: true });
-          writeFileSync(path, bytes);
+          io.writeFile(path, bytes);
           // The source's permission bits, so a script stays executable (code-reviewer round).
           chmodSync(path, mode & 0o777);
         }
@@ -107,43 +162,64 @@ export function stageAll(root, copyRoots, plan) {
   }
 }
 
+const shownPath = (root, path) => shown(relative(root, path).split(sep).join('/'));
+
 // Puts the built folder at to. The old copy is moved aside first and moved back if the new one
-// cannot be put in place, so a failed rename never leaves the skill missing (Codex round 2).
-function swapIn(building, to, rename) {
+// cannot be put in place, so a failed rename never leaves the skill missing unless the move
+// back fails too, which error.oldAt then records (Codex rounds 2 and 3). Returns the old copy's
+// path when the new one is in place but the old one could not be removed, else null.
+function swapIn(building, to, io) {
   const aside = `${building}.old`;
   const hadOld = lstatSync(to, { throwIfNoEntry: false }) !== undefined;
-  if (hadOld) rename(to, aside);
+  if (hadOld) io.rename(to, aside);
   try {
-    rename(building, to);
+    io.rename(building, to);
   } catch (error) {
     if (hadOld) {
-      try { rename(aside, to); } catch { error.oldAt = aside; }
+      try { io.rename(aside, to); } catch { error.oldAt = aside; }
+    } else {
+      // There was no old copy to keep (Codex round 4).
+      error.noOld = true;
     }
     throw error;
   }
-  if (hadOld) rmSync(aside, { recursive: true, force: true });
+  if (!hadOld) return null;
+  try {
+    io.remove(aside, { recursive: true, force: true });
+    return null;
+  } catch {
+    return aside;
+  }
 }
 
 /**
- * Swaps each staged copy in, in order. If one fails, the staging folders not yet used are
- * removed and the error says which copies were already updated and that the generator can
- * be run again (code-reviewer round, Medium).
+ * Swaps each staged copy in, in order, and returns the labels swapped in and any old copy left
+ * behind. The error and the leftovers are worded from what happened at each step, not from what
+ * should have (Codex round 3): if a swap fails, the staging folders not yet used are removed and
+ * the error says whether that copy still has its old version or where the old version is, which
+ * copies were already updated, and to run the generator again (code-reviewer round, Medium).
  */
-export function swapAll(staged, rename, regenerate) {
+export function swapAll(staged, io, regenerate) {
   const done = [];
-  for (const [index, { label, building, to }] of staged.entries()) {
+  const leftovers = [];
+  for (const [index, { root, label, building, to }] of staged.entries()) {
     try {
-      swapIn(building, to, rename);
+      const left = swapIn(building, to, io);
+      if (left) leftovers.push(`the old copy of ${label} could not be removed and is at ${shownPath(root, left)}; delete it`);
     } catch (error) {
-      for (const left of staged.slice(index)) rmSync(left.building, { recursive: true, force: true });
-      const old = error.oldAt ? `its old copy could not be put back and is at ${error.oldAt}` : 'its old copy was kept';
-      const state = done.length
-        ? `${done.join(', ')} ${done.length === 1 ? 'was' : 'were'} already updated and no stale copy was removed; ${regenerate} again to finish`
-        : 'no other copy was changed';
-      throw new Error(`skills: could not put ${label} in place (${error.message}); ${old}; ${state}`);
+      for (const unused of staged.slice(index)) {
+        try { rmSync(unused.building, { recursive: true, force: true }); } catch { /* a leftover staging folder is ignored by git (R17) */ }
+      }
+      let old = 'its old copy was kept';
+      if (error.oldAt) old = `its old copy could not be put back and is at ${shownPath(root, error.oldAt)}, so ${label} is missing until the generator runs again`;
+      else if (error.noOld) old = `it had no old copy, so ${label} is missing until the generator runs again`;
+      const others = done.length ? `${done.join(', ')} ${done.length === 1 ? 'was' : 'were'} already updated` : 'no other copy was changed';
+      const extra = leftovers.length ? `; ${leftovers.join('; ')}` : '';
+      throw new Error(`skills: could not put ${label} in place (${shown(error.message)}); ${old}; ${others} and no stale copy was removed; ${regenerate} again to finish${extra}`);
     }
     done.push(label);
   }
+  return { swapped: done, leftovers };
 }
 
 /**

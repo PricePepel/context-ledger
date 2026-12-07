@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { draftFiles, markerIn, unfinished, writeDraft } from '../../corrections-draft.mjs';
-import { effectOf, effectReport, loadRoutes } from '../../corrections-effect.mjs';
+import { customRoutes, effectOf, effectReport, loadRoutes, shippedRoutes } from '../../corrections-effect.mjs';
 import { correctionsReport, findCorrections, loadCatalogue } from '../../corrections.mjs';
 import { ledgerDatabasePath } from '../../sign.mjs';
 import { terminalJson, terminalLine } from '../../text.mjs';
@@ -19,11 +19,11 @@ import { usage } from '../usage.mjs';
  * memory is the list of summaries, one session's messages and the citations found so far.
  * Throws on a broken row; the command turns that into a fixed message.
  */
-export function* storedSessions(store, project) {
+export function* storedSessions(store, project, summaries = store.list('', undefined, project)) {
   // A session to skip is skipped before its messages are decoded, so its rows cannot fail the scan
   // (Codex round 8); the same checks run again on the detail read below.
   const skipped = session => (project !== undefined && session.project !== project) || session.excerpts;
-  for (const summary of store.list('', undefined, project)) {
+  for (const summary of summaries) {
     if (skipped(summary)) continue;
     const session = store.get(summary.id);
     if (!session) continue;
@@ -40,6 +40,32 @@ export function* storedSessions(store, project) {
   }
 }
 
+/**
+ * Card F4 (Codex round 1 after merge): one read of the session list gives the scan its order
+ * and eligibility and gives the report its full order and newest ID, so an import, or a delete
+ * and import again, by another process during the scan cannot put a session in two places or
+ * name a newest session the scan never saw. A session read after the list is the transcript it
+ * was listed as (an imported session's ID is the hash of its transcript), one deleted since is
+ * skipped, and one moved to another project or completed from a parcel is judged on the detail
+ * read (storedSessions). The store has no read transaction across calls, so this is the snapshot.
+ * Returns findCorrections's result, every session ID newest import first, and the IDs scanned.
+ * Only --effect needs the whole ledger's order (Codex round 2): without whole, the list is the
+ * project's alone, as F1 reads it, so a scoped report or draft does not sort the whole ledger,
+ * and order is then the scoped list.
+ */
+export function scanLedger(store, catalogue, project, { whole = true } = {}) {
+  const listed = store.list('', undefined, whole ? undefined : project);
+  const counted = new Set();
+  const scanned = (function* () {
+    for (const session of storedSessions(store, project, listed)) {
+      counted.add(session.id);
+      yield session;
+    }
+  })();
+  const result = findCorrections(scanned, catalogue);
+  return { result, order: listed.map(summary => summary.id), counted };
+}
+
 // What a stat finds at path, or undefined when nothing is there, including when a folder on
 // the way is a file (ENOTDIR), so the command can say which in its own words.
 function entryAt(stat, path) {
@@ -51,7 +77,8 @@ function entryAt(stat, path) {
   }
 }
 
-export async function correctionsCommand(args) {
+/** open is the store opener, replaceable only so a test can watch the reads (Codex round 2); the default is the read-only one. */
+export async function correctionsCommand(args, { open } = {}) {
   let values;
   try {
     ({ values } = parseArgs({
@@ -70,7 +97,8 @@ export async function correctionsCommand(args) {
   // --effect reads; it does not combine with a draft, and --routes needs it.
   if ((values.effect && values.draft !== undefined) || (values.effect && values.out !== undefined) || (!values.effect && values.routes !== undefined)) throw new Error(usage);
   const catalogue = await loadCatalogue();
-  const routes = values.effect ? await loadRoutes(new Set(catalogue.kinds.map(kind => kind.id)), values.routes === undefined ? undefined : pathToFileURL(resolve(values.routes))) : undefined;
+  const routesName = values.routes === undefined ? shippedRoutes : customRoutes;
+  const routes = values.effect ? await loadRoutes(new Set(catalogue.kinds.map(kind => kind.id)), values.routes === undefined ? undefined : pathToFileURL(resolve(values.routes)), routesName) : undefined;
   const catalogueKind = values.draft === undefined ? undefined : catalogue.kinds.find(kind => kind.id === values.draft);
   let out;
   if (values.draft !== undefined) {
@@ -88,22 +116,13 @@ export async function correctionsCommand(args) {
     if (!parent) throw new Error(`The parent folder does not exist: ${terminalLine(dirname(out))}`);
     if (!parent.isDirectory()) throw new Error(`The parent of the output folder is not a folder: ${terminalLine(dirname(out))}`);
   }
-  const store = await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
-  let result;
-  // The IDs of the sessions scanned, the only ones counted (card F4).
-  const order = [];
-  const scanned = (function* () {
-    for (const session of storedSessions(store, values.project)) {
-      order.push(session.id);
-      yield session;
-    }
-  })();
-  // Every session ID in the ledger, newest import first: a marker may name a session the scan
-  // skips (another project, a parcel), and the newest ID printed must be valid without a filter.
-  let all = [];
+  const store = open ? await open(ledgerDatabasePath()) : await openCurrentStore(ledgerDatabasePath(), 'run ledger corrections');
+  // order is every session ID in the ledger, newest import first: a marker may name a session
+  // the scan skips (another project, a parcel), and the newest ID printed must be valid without
+  // a filter. counted is the IDs scanned, the only ones counted (card F4).
+  let result, order, counted;
   try {
-    result = findCorrections(scanned, catalogue);
-    if (values.effect) all = store.list('', undefined, undefined).map(summary => summary.id);
+    ({ result, order, counted } = scanLedger(store, catalogue, values.project, { whole: values.effect }));
   } catch {
     // A fixed message, as handoff --sign gives: a broken row's error could quote stored text (Codex round 1).
     throw new Error('Cannot read the ledger database.');
@@ -111,8 +130,8 @@ export async function correctionsCommand(args) {
     store.close();
   }
   if (values.effect) {
-    const effects = effectOf(all, result, routes, new Set(order));
-    console.log(values.json ? terminalJson({ sessions: result.sessions, effects, newest: all[0] ?? null }) : effectReport(effects, all[0]));
+    const effects = effectOf(order, result, routes, counted);
+    console.log(values.json ? terminalJson({ sessions: result.sessions, effects, newest: order[0] ?? null }) : effectReport(effects, order[0], routesName));
     return;
   }
   if (values.draft === undefined) {
