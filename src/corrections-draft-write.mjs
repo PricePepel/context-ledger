@@ -163,6 +163,12 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     // goes on, so the marker is still restored below (Codex round 7).
     for (const [path, identity] of [...made].reverse()) {
       if (path === marker) continue;
+      // out is checked before each removal: once it is moved or replaced (a link left in its
+      // place would lead into the moved folder), nothing more is removed (Codex round 12).
+      if (!ours()) {
+        complete = false;
+        break;
+      }
       try {
         if (identityAt(path) === undefined && !changedFolder(path)) continue;
         if (changedFolder(path) || !stillAt(path, identity)) {
@@ -185,6 +191,7 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
       const markerNow = empty ? identityAt(marker) : undefined;
       const markerOk = markerNow === undefined || (ownMarker !== null && stillAt(marker, ownMarker));
       if (empty && markerOk) {
+        if (!ours()) throw replaced();
         if (markerNow) unlinkSync(marker);
         // out is checked again right before it is removed, so a folder put in its place during
         // the scan is not removed (Codex round 11).
@@ -201,15 +208,24 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
       // moved away, or removed before out could not be; Codex rounds 5 and 6), but only into the
       // folder this call made, never into one put in its place (Codex round 6).
       if (!ours()) throw new Error(`${error.message} The output folder was moved or replaced during the cleanup; nothing more in it was removed or written.`, { cause: error });
+      // A marker this call writes again counts only once its text is fully written: an empty one
+      // would explain nothing (Codex round 12).
+      let restored = null;
       try {
         if (identityAt(marker) === undefined) {
+          restored = false;
           const fd = openSync(marker, 'wx');
-          try { writeFileSync(fd, unfinishedText); } finally { closeSync(fd); }
+          try {
+            writeFileSync(fd, unfinishedText);
+            restored = true;
+          } finally {
+            closeSync(fd);
+          }
         }
       } catch {}
       // Only a file counts: a folder or link put at the marker's path is not the marker (Codex
       // rounds 7 and 8).
-      if (markerIn(out)) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; move out any file of your own, then delete the folder by hand.`, { cause: error });
+      if (restored !== false && markerIn(out)) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; move out any file of your own, then delete the folder by hand.`, { cause: error });
       throw new Error(`${error.message} The partial draft could not be removed entirely, and ${unfinished} could not be written into the output folder; move out any file of your own, then delete the folder by hand.`, { cause: error });
     }
     throw error;
