@@ -39,10 +39,12 @@ test('R39 (Medium, round 6): every field follows the plain-text rules, not only 
   assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\nlicense: MIT\n---\n'), [], 'a plain value in another field is fine');
 });
 
-test('R40 (Low, round 6): only a plain space or tab separates the key from its value', () => {
+test('R40 (Low, rounds 6 and 11): only a plain space separates the key from its value', () => {
   const nbsp = String.fromCodePoint(0xa0);
   assert.match(skillProblems('review', `---\nname: review\ndescription:${nbsp}d\n---\n`)[0] ?? '', /^front matter line 3: /u);
-  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription:\td\n---\n'), []);
+  // PyYAML's SafeLoader refuses a tab here (Codex round 11).
+  assert.match(skillProblems('review', '---\nname: review\ndescription:\td\n---\n')[0] ?? '', /^front matter line 3: .*a space after the colon/u);
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription:  d\n---\n'), []);
 });
 
 // Codex round 7 regressions (R41 to R44).
@@ -125,4 +127,11 @@ test('R49 (Low, round 10): bytes that are not UTF-8 are refused, not replaced', 
     assert.deepEqual(skillProblems('review', Buffer.concat([head, Buffer.from(bad), tail])), ['SKILL.md is not valid UTF-8'], bad.join(' '));
   }
   assert.deepEqual(skillProblems('review', Buffer.concat([head, Buffer.from(`caf${String.fromCodePoint(0xe9)}`), tail])), [], 'real UTF-8 is fine');
+});
+
+// Codex round 11 regression (R50; R40 changed in that round too).
+test('R50 (Medium, round 11): a key longer than 128 characters is refused', () => {
+  const long = 'x'.repeat(1025);
+  assert.match(skillProblems('review', `---\nname: review\ndescription: d\n${long}: v\n---\n`)[0] ?? '', /^front matter line 4: a key is at most 128 characters/u);
+  assert.deepEqual(skillProblems('review', `---\nname: review\ndescription: d\n${'x'.repeat(128)}: v\n---\n`), []);
 });

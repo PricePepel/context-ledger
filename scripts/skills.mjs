@@ -121,8 +121,13 @@ export function parseSkill(text) {
       continue;
     }
     // [^\n] rather than ., which stops at U+2028 and U+2029, so those reach the value check below.
-    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+([^\n]*?))?[ \t]*$/u);
-    if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line (no indented, continued or quoted-key lines)` };
+    // A space, not a tab, separates the key from its value: some YAML readers refuse the tab
+    // (Codex round 11).
+    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?: +([^\n]*?))?[ \t]*$/u);
+    if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line and a space after the colon (no indented, continued or quoted-key lines)` };
+    // YAML refuses a plain key longer than 1,024 characters; a key this long is no real field
+    // (Codex round 11).
+    if (pair[1].length > 128) return { error: `front matter line ${index + 2}: a key is at most 128 characters` };
     // A | or > block is named as such, before its indented lines are reported as continued.
     if (/^[|>]/u.test(pair[2] ?? '')) return { error: `${pair[1]}: use a one-line value, not a | or > block` };
     pairs.push([pair[1], pair[2] ?? '']);
