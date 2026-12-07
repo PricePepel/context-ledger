@@ -85,16 +85,25 @@ export function parseSkill(text) {
   // mismatch caused findings in rounds 2 to 5. Every line is blank, a comment, or `key: value` on
   // one line with a plain key at column 0. Nested, continued and quoted-key lines are refused, and
   // so is a key that appears twice: YAML readers refuse that or keep the later one (Codex round 5).
+  // Only the ASCII space and tab are white space here, as in YAML; any other space character is text
+  // (Codex round 6).
   const fields = {};
   for (const [index, line] of lines.slice(1, end).entries()) {
-    // Blank lines and comment lines, indented or not, are not part of any value (Codex round 5).
-    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
-    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t](.*))?$/u);
+    // A blank line, or a comment at column 0 or indented with spaces only: YAML refuses a tab
+    // before a comment there (Codex rounds 5 and 6).
+    if (/^[ \t]*$/u.test(line) || /^ *#/u.test(line)) continue;
+    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+(.*?))?[ \t]*$/u);
     if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line (no indented, continued or quoted-key lines)` };
     const key = pair[1];
     if (Object.hasOwn(fields, key)) return { error: `${key} appears twice` };
-    const parsed = scalar((pair[2] ?? '').trim());
-    if (parsed.error && (key === 'name' || key === 'description')) return { error: `${key}: ${parsed.error}` };
+    const raw = pair[2] ?? '';
+    // A value that starts or ends with another space character (U+00A0 and the like) would be
+    // checked trimmed, but YAML keeps it (Codex round 6).
+    if (/^\p{White_Space}|\p{White_Space}$/u.test(raw)) return { error: `${key}: no space characters other than plain spaces at the start or end of the value` };
+    // Every field is held to the same plain-text rules, so no field can make a YAML reader read
+    // a list, a map or an error instead (Codex round 6).
+    const parsed = scalar(raw);
+    if (parsed.error) return { error: `${key}: ${parsed.error}` };
     fields[key] = parsed.value;
   }
   return { name: fields.name, description: fields.description, body: lines.slice(end + 1).join('\n') };

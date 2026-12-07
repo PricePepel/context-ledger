@@ -301,12 +301,14 @@ test('R34 (Low): the PowerShell form of step 2 writes the prompt as the script\'
   assert.equal(posix, 'node skills/codex-review/scripts/review-prompt.mjs <card> <round> > prompt.txt');
   assert.equal(powershell, 'cmd /c "node skills/codex-review/scripts/review-prompt.mjs <card> <round> > prompt.txt"');
   if (process.platform !== 'win32') return t.skip('cmd and Windows PowerShell are Windows-only');
-  const folder = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const out = join(folder, 'prompt.txt');
-  // The path is quoted, so a temporary folder with spaces works (Codex round 5).
-  const command = powershell.replace('<card> <round>', 'F3 2').replace('> prompt.txt', `> "${out}"`);
-  const run = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' });
+  // The line runs as written, from the repository root, with only the file name changed to one no
+  // other file has. It writes a relative path, so the test no longer depends on whether the
+  // temporary folder's path holds a space (Codex rounds 5 and 6).
+  const name = `.f3-r34-${process.pid}-${Date.now()}.txt`;
+  const out = join(process.cwd(), name);
+  t.after(() => rmSync(out, { force: true }));
+  const command = powershell.replace('<card> <round>', 'F3 2').replace('> prompt.txt', `> ${name}`);
+  const run = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', cwd: process.cwd() });
   // Skipped only when PowerShell itself can't start; a line that runs and fails is a failure (Codex round 5).
   if (run.error) return t.skip(`Windows PowerShell is not available (${run.error.message})`);
   assert.equal(run.status, 0, run.stderr);
@@ -330,9 +332,9 @@ test('R35 (Medium, round 5): one fixed front matter format; quoted keys, repeate
   ]) assert.match(skillProblems('review', text)[0] ?? '', message, text.slice(0, 50));
 });
 
-test('R36 (Low, round 5): an indented comment is not a continued value', () => {
+test('R36 (Low, rounds 5 and 6): a space-indented comment is not a continued value; a tab-indented one is refused, as YAML does', () => {
   assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: first\n  # a comment\n---\n'), []);
-  assert.deepEqual(skillProblems('review', '---\nname: review\n\t# tab comment\ndescription: d\n---\n'), []);
+  assert.match(skillProblems('review', '---\nname: review\n\t# tab comment\ndescription: d\n---\n')[0] ?? '', /^front matter line 3: /u);
 });
 
 test('R37 (Low, round 5): a case-different file beside a tracked copy folder is no obstruction', () => {
@@ -346,4 +348,31 @@ test('R37 (Low, round 5): a case-different file beside a tracked copy folder is 
   assert.deepEqual(checkSkills(files).filter(finding => finding.rule === 'skill-copy'), [], 'a case-sensitive checkout holds both');
   files.delete('.claude/skills/review/SKILL.md');
   assert.ok(checkSkills(files).some(finding => finding.rule === 'skill-copy' && finding.path === '.claude/skills/Review'), 'without the copy folder the file still blocks it');
+});
+
+// Codex round 6 regressions (R38 to R40; R34 and R36 above were changed in that round too).
+test('R38 (Medium, round 6): a value may not start or end with a space character other than a plain space', () => {
+  for (const space of [0xa0, 0x2003, 0x3000, 0x85]) {
+    const edge = String.fromCodePoint(space);
+    for (const value of [`${'x'.repeat(1024)}${edge}`, `${edge}Use when testing.`]) {
+      assert.match(skillProblems('review', skill('review', value))[0] ?? '', /^description: no space characters/u, space.toString(16));
+    }
+  }
+  assert.equal(parseSkill(skill('review', 'Use when testing.   ')).description, 'Use when testing.', 'plain trailing spaces are not part of the value');
+  const inner = `Use${String.fromCodePoint(0xa0)}when testing.`;
+  assert.equal(parseSkill(skill('review', inner)).description, inner, 'inside the value it is text');
+});
+
+test('R39 (Medium, round 6): every field follows the plain-text rules, not only name and description', () => {
+  for (const value of ['[a, b]', '[', '{a: b}', '{', '"open', 'a: b', '- x', '*anchor', '&anchor x', '!tag x', '|', '>']) {
+    const text = `---\nname: review\ndescription: d\nmetadata: ${value}\n---\n`;
+    assert.match(skillProblems('review', text)[0] ?? '', /^metadata: /u, value);
+  }
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\nlicense: MIT\n---\n'), [], 'a plain value in another field is fine');
+});
+
+test('R40 (Low, round 6): only a plain space or tab separates the key from its value', () => {
+  const nbsp = String.fromCodePoint(0xa0);
+  assert.match(skillProblems('review', `---\nname: review\ndescription:${nbsp}d\n---\n`)[0] ?? '', /^front matter line 3: /u);
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription:\td\n---\n'), []);
 });
