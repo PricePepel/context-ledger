@@ -2,7 +2,7 @@
 // which terms and IDs it refuses (Codex round 3 regressions, commit d92dbe0, after merge, and
 // round 4 on PR #196; docs/evals/F2.md). Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -241,6 +241,46 @@ test('M3: when --out itself cannot be removed, the marker is written again', t =
   const busy = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
   assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), failOnce(3), undefined, busy), /no space The partial draft could not be removed entirely, so the output folder keeps DRAFT-NOT-FINISHED\.txt/u);
   assert.deepEqual(readdirSync(out), [unfinished], 'the folder left behind says it is unfinished');
+});
+
+// Codex round 6 regressions (PR #196 at cec04d0).
+test('N1: when --out is replaced by a full folder before the cleanup removes it, the marker is not written into the replacement', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const swap = () => {
+    renameSync(out, join(dir, 'moved'));
+    mkdirSync(out);
+    writeFileSync(join(out, 'theirs.txt'), 'theirs');
+    rmdirSync(out);
+  };
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), failOnce(3), undefined, swap), /no space The output folder was moved or replaced during the cleanup/u);
+  assert.deepEqual(readdirSync(out), ['theirs.txt'], 'nothing is written into their folder');
+});
+
+test('N2: a cleanup that leaves part of the draft writes the marker again when it was moved away', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const stub = join(out, 'scripts', 'check-rules', 'unsafe-output.mjs');
+  const between = path => {
+    if (path !== stub) return;
+    renameSync(join(out, unfinished), join(dir, 'away.txt'));
+    renameSync(join(out, 'scripts'), join(out, 'moved'));
+  };
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /keeps DRAFT-NOT-FINISHED\.txt/u);
+  assert.ok(existsSync(join(out, unfinished)), 'the error is true: the marker is there');
+  assert.ok(existsSync(join(out, 'moved')), 'the moved folder is left');
+});
+
+test('N3: a file that appears beside the draft stops it from being called complete', t => {
+  for (const where of ['', 'scripts']) {
+    const dir = scratch(t);
+    const out = join(dir, 'draft');
+    const stub = join(out, 'scripts', 'check-rules', 'unsafe-output.mjs');
+    const between = path => { if (path === stub) writeFileSync(join(out, where, 'theirs.txt'), 'theirs'); };
+    assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), undefined, between), /not part of the draft appeared in the output folder.*keeps DRAFT-NOT-FINISHED\.txt/u, where || 'out');
+    assert.equal(readFileSync(join(out, where, 'theirs.txt'), 'utf8'), 'theirs', 'their file stays');
+    assert.ok(existsSync(join(out, unfinished)), 'the folder says it is unfinished');
+  }
 });
 
 test('M4: a backtick in a term is written by its code in the skill description too', () => {
