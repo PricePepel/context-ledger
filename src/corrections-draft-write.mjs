@@ -1,7 +1,7 @@
 // Card F2: writes drafted files into a new folder, so that a failed, raced or killed run never
 // writes outside it and leaves either the whole draft or a folder marked unfinished. Split out
 // of corrections-draft.mjs, which drafts the files (Codex round 6).
-import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 // Written first and removed last, so a folder that a killed process leaves behind says it is
@@ -116,6 +116,11 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     for (const [path, identity] of made.slice(1)) {
       if (!stillAt(path, identity)) throw new Error('A file or folder inside the output folder was moved or replaced while the draft was written.');
     }
+    // Each file must still hold what was written: a file changed in place keeps its inode (Codex
+    // round 7).
+    for (const [relative, text] of files) {
+      if (readFileSync(join(out, ...relative.split('/')), 'utf8') !== text) throw new Error('A file inside the output folder was changed while the draft was written.');
+    }
     // ...and nothing else may be beside them: out holds exactly the draft when this returns
     // (Codex round 6).
     const madePaths = new Set(made.map(([path]) => path));
@@ -126,16 +131,25 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     }
     unlinkSync(marker);
   } catch (error) {
-    if (!stillAt(out, mine)) throw replaced();
+    const ours = () => {
+      try {
+        return stillAt(out, mine);
+      } catch {
+        return false;
+      }
+    };
+    if (!ours()) throw replaced();
     let complete = true;
+    // Any step of the cleanup that fails (a folder made unreadable, say) leaves that entry and
+    // goes on, so the marker is still restored below (Codex round 7).
     for (const [path, identity] of [...made].reverse()) {
       if (path === marker) continue;
-      if (identityAt(path) === undefined && !changedFolder(path)) continue;
-      if (changedFolder(path) || !stillAt(path, identity)) {
-        complete = false;
-        continue;
-      }
       try {
+        if (identityAt(path) === undefined && !changedFolder(path)) continue;
+        if (changedFolder(path) || !stillAt(path, identity)) {
+          complete = false;
+          continue;
+        }
         if (identity.directory) rmdirSync(path);
         else unlinkSync(path);
       } catch {
@@ -146,16 +160,9 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
     // marker is still the one this call wrote: another process's file at that path stays (Codex
     // round 5).
     const ownMarker = made[0]?.[0] === marker ? made[0][1] : null;
-    const markerNow = identityAt(marker);
-    const markerOk = markerNow === undefined || (ownMarker !== null && stillAt(marker, ownMarker));
-    const ours = () => {
-      try {
-        return stillAt(out, mine);
-      } catch {
-        return false;
-      }
-    };
     try {
+      const markerNow = identityAt(marker);
+      const markerOk = markerNow === undefined || (ownMarker !== null && stillAt(marker, ownMarker));
       if (complete && markerOk && ours() && readdirSync(out).every(name => name === unfinished)) {
         if (markerNow) unlinkSync(marker);
         removeOut(out);
@@ -176,8 +183,9 @@ export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, t
           try { writeFileSync(fd, unfinishedText); } finally { closeSync(fd); }
         }
       } catch {}
+      // Only a file counts: a folder put at the marker's path is not the marker (Codex round 7).
       let kept = false;
-      try { kept = identityAt(marker) !== undefined; } catch {}
+      try { kept = identityAt(marker)?.directory === false; } catch {}
       if (kept) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; delete it by hand.`, { cause: error });
       throw new Error(`${error.message} The partial draft could not be removed entirely, and ${unfinished} could not be written into the output folder; delete the folder by hand.`, { cause: error });
     }
