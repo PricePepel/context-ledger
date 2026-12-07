@@ -397,3 +397,13 @@ test('R33: a non-breaking space is text, not indentation, so it cannot close a f
   assert.match(usersViewProblem('X1.md', evalText(`${fence}md\n${nbsp}${fence}\n${states}\n${fence}`)) ?? '', /needs/u, 'the example stays inside the fence');
   assert.deepEqual(visibleLines(`${fence}\n${nbsp}${fence}\nhidden\n${fence}\nshown`).map(line => line.number), [4]);
 });
+
+// Codex round 10 regression (R34).
+test('R34: a line or paragraph separator inside a line does not stop a fence opener or a comment', () => {
+  for (const code of [0x2028, 0x2029]) {
+    const sep = String.fromCodePoint(code);
+    assert.match(usersViewProblem('X1.md', evalText(`${fence}md${sep}example\n${states}\n${fence}`)) ?? '', /needs/u, `${code.toString(16)}: the example stays inside the fence`);
+    assert.deepEqual(visibleLines(`${fence}md${sep}x\nhidden\n${fence}\nshown`).map(line => line.number), [3], code.toString(16));
+    assert.deepEqual(visibleLines(`<!-- a${sep}b -->shown`).map(line => line.text.trim()), ['shown'], `${code.toString(16)}: a closed comment`);
+  }
+});

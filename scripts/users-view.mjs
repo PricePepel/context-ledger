@@ -8,6 +8,8 @@ export const baselinePath = 'scripts/users-view-baseline.json';
 
 // The eval is read in one fixed format, not as all of Markdown (eval, "The fixed format";
 // Codex round 3: reading every Markdown container by hand kept missing cases).
+// Patterns that match "the rest of the line" use the s flag: lines are already split on newlines,
+// and without it . stops at U+2028 or U+2029 inside a line (Codex round 10).
 const browserFeature = /\b(?:playwright|browsers?)\b/iu;
 const apostrophe = `['${String.fromCodePoint(0x2019)}]`;
 // At column 0: two to four #, one space, "User's view", then anything.
@@ -17,9 +19,9 @@ const anyHeading = /^#{1,6}(?: |$)/u;
 // setext underline (all = or all -) (Codex round 5: mixed characters such as -=* are neither).
 const ruleLine = /^(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,}|=+ *|-+ *)$/u;
 // A list item: -, * or +, or digits and a dot, then a space. The first item must be -, *, + or 1.
-const listItem = /^(?:[-*+]|\d{1,9}\.) +(.*)$/u;
+const listItem = /^(?:[-*+]|\d{1,9}\.) +(.*)$/su;
 const firstItem = /^(?:[-*+]|1\.) /u;
-const none = new RegExp(`^User${apostrophe}s view: *none(?![\\p{L}\\p{N}_-])(.*)$`, 'iu');
+const none = new RegExp(`^User${apostrophe}s view: *none(?![\\p{L}\\p{N}_-])(.*)$`, 'isu');
 // A state's visible label: a letter, a digit or a non-ASCII symbol such as a check mark.
 const hasLabel = /[\p{L}\p{N}]|(?!\p{ASCII})\p{S}/u;
 // An opt-out's reason: a letter or a digit.
@@ -29,9 +31,9 @@ const listMarker = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/u;
 // A thematic break up to three columns in: three or more of one of -, * or _, spaces between.
 const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/u;
 // Comment text on one line: a comment closed on it, and one left open to the end of the line.
-const closedComment = /<!--.*?-->/gu;
-const openComment = /<!--.*$/u;
-const fenceRun = /^(`{3,}|~{3,})(.*)$/u;
+const closedComment = /<!--.*?-->/gsu;
+const openComment = /<!--.*$/su;
+const fenceRun = /^(`{3,}|~{3,})(.*)$/su;
 const fenceClose = /^(`{3,}|~{3,}) *$/u;
 
 /** The fence run that `rest` (a line from its first non-space character) opens, or null; a backtick opener has no backtick after it. */
