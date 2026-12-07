@@ -123,7 +123,7 @@ export function parseSkill(text) {
     // [^\n] rather than ., which stops at U+2028 and U+2029, so those reach the value check below.
     // A space, not a tab, separates the key from its value: some YAML readers refuse the tab
     // (Codex round 11).
-    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?: +([^\n]*?))?[ \t]*$/u);
+    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?: +([^\n]*?))? *$/u);
     if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line and a space after the colon (no indented, continued or quoted-key lines)` };
     // YAML refuses a plain key longer than 1,024 characters; a key this long is no real field
     // (Codex round 11).
@@ -141,11 +141,13 @@ export function parseSkill(text) {
     // An empty value is null to a YAML reader, not text. An empty name or description is reported
     // by skillProblems as missing; any other field is refused here (Codex round 7).
     if (raw === '' && key !== 'name' && key !== 'description') return { error: `${key}: give it a value, or write '' for empty text` };
+    // PyYAML's SafeLoader refuses a tab in a plain value, at its end included (Codex round 12).
+    if (raw.includes('\t')) return { error: `${key}: no tabs in the value` };
     // A value that starts or ends with another space character (U+00A0 and the like) would be
     // checked trimmed, but YAML keeps it (Codex round 6).
     if (/^\p{White_Space}|\p{White_Space}$/u.test(raw)) return { error: `${key}: no space characters other than plain spaces at the start or end of the value` };
     // YAML reads U+0085, U+2028 and U+2029 as line breaks and refuses other control characters,
-    // anywhere in the value; only the tab is kept (Codex round 7). The name has its own, stricter
+    // anywhere in the value (Codex round 7; the tab is refused above). The name has its own, stricter
     // slug rule, which already refuses these with a clearer message.
     if (key !== 'name' && yamlUnprintable.test(raw)) return { error: `${key}: no line break or control characters in the value` };
     // Every field is held to the same plain-text rules, so no field can make a YAML reader read

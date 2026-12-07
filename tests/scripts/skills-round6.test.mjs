@@ -56,9 +56,11 @@ test('R41 (Medium, round 7): a value starting with | or > is refused, whatever f
 });
 
 test('R42 (Medium, round 7): an empty value is null to YAML, so it is refused; quoted empty text is allowed', () => {
-  for (const line of ['metadata:', 'metadata:   ', 'metadata:\t']) {
+  for (const line of ['metadata:', 'metadata:   ']) {
     assert.match(skillProblems('review', `---\nname: review\ndescription: d\n${line}\n---\n`)[0] ?? '', /^metadata: give it a value/u, JSON.stringify(line));
   }
+  // Since round 12 a tab after the colon is refused as a line shape (R51).
+  assert.match(skillProblems('review', '---\nname: review\ndescription: d\nmetadata:\t\n---\n')[0] ?? '', /^front matter line 4: /u);
   assert.deepEqual(skillProblems('review', "---\nname: review\ndescription: d\nmetadata: ''\n---\n"), []);
 });
 
@@ -71,7 +73,8 @@ test('R43 (Medium, round 7): no line break or control character anywhere in a va
       assert.match(skillProblems('review', skill('review', written))[0] ?? '', message, `${code.toString(16)} ${written[0]}`);
     }
   }
-  assert.deepEqual(skillProblems('review', skill('review', 'Use when\ttesting.')), [], 'a tab inside the value is kept');
+  // Since round 12 a tab in a value is refused too (R51).
+  assert.match(skillProblems('review', skill('review', 'Use when\ttesting.'))[0] ?? '', /^description: no tabs in the value/u);
 });
 
 test('R44 (Low, round 7): the command line names only the copy roots it wrote to', async t => {
@@ -134,4 +137,12 @@ test('R50 (Medium, round 11): a key longer than 128 characters is refused', () =
   const long = 'x'.repeat(1025);
   assert.match(skillProblems('review', `---\nname: review\ndescription: d\n${long}: v\n---\n`)[0] ?? '', /^front matter line 4: a key is at most 128 characters/u);
   assert.deepEqual(skillProblems('review', `---\nname: review\ndescription: d\n${'x'.repeat(128)}: v\n---\n`), []);
+});
+
+// Codex round 12 regression (R51; R43 changed in that round too).
+test('R51 (Low, round 12): a tab inside or at the end of a value is refused, as PyYAML does', () => {
+  for (const value of ['Use when\ttesting.', 'Use when testing.\t', "'Use when\ttesting.'", 'Use when testing. \t ']) {
+    assert.match(skillProblems('review', skill('review', value))[0] ?? '', /^description: no tabs in the value/u, JSON.stringify(value));
+  }
+  assert.deepEqual(skillProblems('review', skill('review', 'Use when testing.   ')), [], 'trailing spaces are fine');
 });
