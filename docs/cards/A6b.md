@@ -1,0 +1,1 @@
+| A6b Room view text in a helper | Unassigned | — | From A6 review round 2 (low): the choice line of the room view in `public/app.js` grew to about 680 characters to keep H18's line budget. Move the per-party choice text (made, carried, reset, pulled) into a small module once `public/index.html` is free to take another script tag, or once app.js shrinks | Backlog |
