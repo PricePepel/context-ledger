@@ -80,7 +80,8 @@ test('the catalogue is checked on load and the committed one passes', () => {
   const good = JSON.parse(readFileSync('rules/correction-kinds.json', 'utf8'));
   assert.ok(checkCatalogue(good).kinds.length > 0);
   const broken = [
-    [{ ...good, signals: { start: [], anywhere: [] } }, /at least one start or anywhere phrase/],
+    // Card F6: a kind's own signals count too, so they are taken away here.
+    [{ ...good, signals: { start: [], anywhere: [] }, kinds: good.kinds.map(({ signals, ...kind }) => kind) }, /at least one start or anywhere phrase/],
     [{ ...good, signals: { start: [''], anywhere: ['x'] } }, /signals\.start/],
     [{ ...good, signals: { start: ['x'] } }, /signals\.anywhere/],
     [{ ...good, kinds: [] }, /kinds must be/],

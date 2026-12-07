@@ -24,5 +24,7 @@ export function ledgerWith(sessions) {
 
 export const run = (path, args = []) => execute(process.execPath, ['src/cli.mjs', 'corrections', ...args], { env: { ...process.env, CONTEXT_LEDGER_DB: path } });
 
-export const user = text => ({ role: 'user', text, line: 1, key: 'k' });
+// Each message gets its own key, as imports give one (card F6 counts a key seen in two sessions once).
+let keys = 0;
+export const user = text => ({ role: 'user', text, line: 1, key: `k${(keys += 1)}` });
 export const assistant = { role: 'assistant', text: 'Done.', line: 0, key: 'a' };
