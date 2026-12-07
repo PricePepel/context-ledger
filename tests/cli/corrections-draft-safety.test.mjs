@@ -1,11 +1,12 @@
 // Card F2: what `ledger corrections --draft` leaves on a failed, killed or raced write, and
-// which terms and IDs it refuses (Codex round 3 regressions, commit d92dbe0, after merge;
-// docs/evals/F2.md). Synthetic sessions only (AGENTS.md section 5).
+// which terms and IDs it refuses (Codex round 3 regressions, commit d92dbe0, after merge, and
+// round 4 on PR #196; docs/evals/F2.md). Synthetic sessions only (AGENTS.md section 5).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { formatFinding } from '../../scripts/check.mjs';
 import { skillProblems } from '../../scripts/skills.mjs';
 import { draftFiles, writeDraft } from '../../src/corrections-draft.mjs';
 import { checkCatalogue, classify } from '../../src/corrections.mjs';
@@ -23,10 +24,10 @@ test('K1: a process killed while writing leaves --out marked unfinished, and the
     `import { draftFiles, writeDraft } from ${JSON.stringify(draftModule)};`,
     "const kind = { id: 'unsafe-output', label: 'Unsafe', home: 'check', repeated: true, corrections: 2, sessions: 2, citations: [] };",
     'let writes = 0;',
-    `writeDraft(${JSON.stringify(out)}, draftFiles(kind, ['escape']), (...args) => {`,
+    `writeDraft(${JSON.stringify(out)}, draftFiles(kind, ['escape']), (fd, text) => {`,
     '  writes += 1;',
     "  if (writes === 3) process.kill(process.pid, 'SIGKILL');",
-    '  return writeFileSync(...args);',
+    '  return writeFileSync(fd, text);',
     '});',
   ].join('\n');
   await assert.rejects(execute(process.execPath, ['--input-type=module', '-e', code], { env: childEnv }));
@@ -42,15 +43,18 @@ test('K2: if --out is replaced while writing, nothing more goes into the replace
     const dir = scratch(t);
     const out = join(dir, 'draft');
     let writes = 0;
-    const swapping = (path, ...rest) => {
+    const counting = (fd, text) => {
       writes += 1;
-      writeFileSync(path, ...rest);
+      writeFileSync(fd, text);
+    };
+    // After the first file is closed (Windows will not rename a folder holding an open file).
+    const swapping = () => {
       if (writes !== 1) return;
       renameSync(out, join(dir, 'moved'));
       mkdirSync(out);
       for (const name of theirs) writeFileSync(join(out, name), 'theirs');
     };
-    assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), swapping), /The output folder was replaced while the draft was written/u, theirs.join());
+    assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), counting, swapping), /The output folder was replaced while the draft was written/u, theirs.join());
     assert.equal(writes, 1, 'nothing is written after the swap');
     assert.deepEqual(readdirSync(out, { recursive: true }).sort(), [...theirs].sort());
     for (const name of theirs) assert.equal(readFileSync(join(out, name), 'utf8'), 'theirs');
@@ -61,14 +65,15 @@ test('K3: after a failed write, a file another process put inside --out is left,
   const dir = scratch(t);
   const out = join(dir, 'draft');
   let writes = 0;
-  const failing = (path, ...rest) => {
+  const failing = (fd, text) => {
     writes += 1;
     if (writes === 1) writeFileSync(join(out, 'theirs.txt'), 'theirs');
     if (writes === 3) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
-    return writeFileSync(path, ...rest);
+    return writeFileSync(fd, text);
   };
-  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), failing), /no space/u);
-  assert.deepEqual(readdirSync(out, { recursive: true }), ['theirs.txt'], 'only what this call created is removed');
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), failing), /no space The partial draft could not be removed entirely, so the output folder keeps DRAFT-NOT-FINISHED\.txt/u);
+  // Codex round 4: the marker stays, since the folder could not be removed.
+  assert.deepEqual(readdirSync(out, { recursive: true }).sort(), [unfinished, 'theirs.txt'], 'only what this call created is removed, and the folder says it is unfinished');
 });
 
 test('K4: a draft names and matches the terms exactly as F1 matched them', async t => {
@@ -108,4 +113,91 @@ test('K6: an ID whose generated file name passes 255 characters is refused befor
 test('K7: a check term holding a line break is refused, since the stub reads one line at a time', () => {
   assert.throws(() => draftFiles(kindOf('unsafe-output', 'check'), [`two${cp(0x0a)}lines`]), /holds a line break.*rules\/correction-kinds\.json/u);
   assert.match(draftFiles(kindOf('unsafe-output', 'agents'), [`two${cp(0x0a)}lines`]).get('README.md'), /`two\{U\+000A\}lines`/u, 'other homes show it by its code');
+});
+
+// Codex round 4 regressions (PR #196 at 242b625).
+// Any character that does not print, other than a newline or tab.
+const hidden = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+test('L1: a file that fails part way through its write is removed with the rest', t => {
+  const dir = scratch(t);
+  let writes = 0;
+  const partial = (fd, text) => {
+    writes += 1;
+    if (writes !== 2) return writeFileSync(fd, text);
+    writeFileSync(fd, text.slice(0, 10));
+    throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+  };
+  assert.throws(() => writeDraft(join(dir, 'draft'), draftFiles(kindOf('unsafe-output', 'check'), terms), partial), error => error.message === 'no space', 'the error is the write\'s own, since everything was removed');
+  assert.deepEqual(readdirSync(dir), [], 'the half-written file, the marker and --out are all removed');
+});
+
+test('L2: a folder inside --out replaced by a link is not written through, and nothing under it is removed', t => {
+  const dir = scratch(t);
+  const out = join(dir, 'draft');
+  const outside = join(dir, 'outside');
+  mkdirSync(outside);
+  const files = new Map([['a/one.txt', '1'], ['b.txt', '2'], ['a/two.txt', '3']]);
+  const swapping = path => {
+    if (!path.endsWith('b.txt')) return;
+    renameSync(join(out, 'a'), join(out, 'a-moved'));
+    let linked = false;
+    for (const type of process.platform === 'win32' ? ['junction', 'dir'] : ['dir']) {
+      try {
+        symlinkSync(outside, join(out, 'a'), type);
+        linked = true;
+        break;
+      } catch { /* try the next kind of link */ }
+    }
+    // Without links, another folder in its place is the same replacement to the check.
+    if (!linked) mkdirSync(join(out, 'a'));
+  };
+  assert.throws(() => writeDraft(out, files, undefined, swapping), /A folder inside the output folder was replaced while the draft was written; nothing more was written\. The partial draft could not be removed entirely, so the output folder keeps DRAFT-NOT-FINISHED\.txt/u);
+  assert.deepEqual(readdirSync(outside), [], 'nothing was written at the link target');
+  assert.deepEqual(readdirSync(out).sort(), [unfinished, 'a', 'a-moved'].sort(), 'b.txt is removed; the replaced folder and what moved are left, and the folder says it is unfinished');
+  assert.deepEqual(readdirSync(join(out, 'a-moved')), ['one.txt']);
+});
+
+test('L3: the generated check prints no raw control, format or bidi character', async t => {
+  const rtl = `a${cp(0x202e)}b`;
+  const joiner = `x${cp(0x34f)}y`;
+  const root = scratch(t);
+  writeAll(root, draftFiles(kindOf('unsafe-output', 'check'), [rtl, joiner]));
+  const stub = await import(pathToFileURL(join(root, 'scripts/check-rules/unsafe-output.mjs')).href);
+  const found = [...stub.findings('a.md', `${rtl}\n${joiner}`)];
+  assert.equal(found.length, 2);
+  for (const finding of found) {
+    assert.doesNotMatch(finding.message, hidden, 'the message holds no raw character');
+    assert.doesNotMatch(formatFinding(finding), hidden, 'nor the printed line');
+  }
+  assert.match(found[0].message, /mentions "a\\u202eb";/u);
+  assert.match(found[1].message, /mentions "x\\u034fy";/u);
+  // Defence in depth: check.mjs escapes a raw message itself.
+  assert.doesNotMatch(formatFinding({ path: 'p', line: 1, column: 1, rule: `r${cp(0x202e)}`, message: rtl }), hidden);
+  const { stdout } = await execute(process.execPath, ['--test', '--test-reporter=tap', 'tests/scripts/check-rules/unsafe-output.test.mjs'], { cwd: root, env: childEnv });
+  assert.match(stdout, /# fail 0/u);
+});
+
+test('L4: backticks and default-ignorable characters are shown by their code, so every term reads exactly', async t => {
+  const tick = 'a`b';
+  const joiner = `x${cp(0x34f)}y`;
+  const quote = 'say "hi"';
+  for (const home of ['check', 'agents', 'skill', 'rule']) {
+    const files = draftFiles(kindOf('my-kind', home), [tick, joiner, quote]);
+    for (const [path, text] of files) {
+      if (path.endsWith('.mjs')) continue;
+      assert.doesNotMatch(text, hidden, `${home} ${path}: nothing raw`);
+      assert.match(text, /a\{U\+0060\}b/u, `${home} ${path}: the backtick is kept by its code`);
+      assert.match(text, /x\{U\+034F\}y/u, `${home} ${path}: the joiner is shown by its code`);
+    }
+    if (home === 'skill') {
+      const skill = files.get('skills/my-kind/SKILL.md');
+      assert.match(skill, /say \{U\+0022\}hi\{U\+0022\}/u, 'a quote in a term is kept by its code in the description');
+      assert.deepEqual(skillProblems('my-kind', skill), []);
+    }
+  }
+  const root = scratch(t);
+  writeAll(root, draftFiles(kindOf('my-kind', 'check'), [tick, joiner, quote]));
+  const stub = await import(pathToFileURL(join(root, 'scripts/check-rules/my-kind.mjs')).href);
+  assert.deepEqual(stub.terms, [tick, joiner, quote], 'the stub holds the exact terms');
 });

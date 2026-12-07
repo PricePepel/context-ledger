@@ -3,8 +3,8 @@
 // at the paths they would take in the repository, so applying one is a copy and a reviewed
 // commit. A draft holds counts, the kind's catalogue terms and citations as session ID and
 // line only: no transcript text, so it can be committed as it is (AGENTS.md section 5).
-import { lstatSync, mkdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { homes, straightApostrophes } from './corrections.mjs';
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -14,10 +14,13 @@ const plain = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
 // Terms are kept exactly as F1 matched them: trimmed, curly apostrophes straightened, inner
 // spacing untouched (Codex round 3), so a draft names and matches the same phrases.
 const catalogueTerm = term => straightApostrophes(String(term).trim());
-const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+// Control, format, separator and default-ignorable characters (such as U+034F COMBINING
+// GRAPHEME JOINER): none draws anything, so none is written raw (Codex round 4).
+const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+const codeOf = character => `{U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`;
 // Where a term is shown as text, an invisible character is written as {U+XXXX}, so nothing raw
 // reaches a committed file and the term can still be read exactly.
-const shownTerm = term => term.replace(invisible, character => `{U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
+const shownTerm = term => term.replace(invisible, codeOf);
 // A visible character: a letter, number, punctuation or symbol that is not ignorable and not
 // the blank braille pattern, which is a symbol that draws nothing (Codex round 3).
 const visible = new RegExp(`[[\\p{L}\\p{N}\\p{P}\\p{S}]--[\\p{Default_Ignorable_Code_Point}${String.fromCodePoint(0x2800)}]]`, 'v');
@@ -25,10 +28,11 @@ const visible = new RegExp(`[[\\p{L}\\p{N}\\p{P}\\p{S}]--[\\p{Default_Ignorable_
 const longestFileName = 255;
 // A session ID as the ledger writes it (a hex digest), capped so a stored value cannot be huge; shared with F4.
 export const sessionId = /^[A-Za-z0-9-]{1,200}$/u;
-// In Markdown a term is a code span, with any backtick made a quote so the span cannot end
-// early; a label has its Markdown punctuation escaped, and a leading list or heading marker
-// too, so neither can become a link, an HTML tag, a heading or a list (code-reviewer round).
-const code = term => `\`${shownTerm(term).replace(/`/gu, "'")}\``;
+// In Markdown a term is a code span, with any backtick written {U+0060} so the span cannot end
+// early and the term is not changed (Codex round 4); a label has its Markdown punctuation
+// escaped, and a leading list or heading marker too, so neither can become a link, an HTML
+// tag, a heading or a list (code-reviewer round).
+const code = term => `\`${shownTerm(term).replace(/`/gu, codeOf)}\``;
 // Terms as a JavaScript array: JSON, with every invisible character JSON leaves raw (U+007F to
 // U+009F, format and separator characters) written as a \u escape, so the strings are the same.
 const termsSource = terms => JSON.stringify(terms).replace(invisible, character => character.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
@@ -84,13 +88,16 @@ ${String.raw`
 // Whole words, as ledger corrections matches them (src/corrections.mjs): a term is neither
 // preceded nor followed by a letter, mark, decimal digit or underscore, so "line" does not
 // fire on "deadline". Curly apostrophes count as straight ones there too, one for one, so
-// "don't" fires on the word typed with a curly apostrophe and the column is unchanged. Matched on the line itself, so the
-// column is right in any case.
+// "don't" fires on the word typed with a curly apostrophe and the column is unchanged.
+// Matched on the line itself, so the column is right in any case.
 const word = '[\\p{L}\\p{M}\\p{Nd}_]';
 const escapeRegExp = text => text.replace(/[.*+?^$()|[\]{}\\]/gu, '\\$&');
 const curly = new RegExp('[' + String.fromCodePoint(0x2018, 0x2019) + ']', 'gu');
 const straight = text => text.replace(curly, "'");
 const patterns = terms.map(term => [term, new RegExp('(?<!' + word + ')' + escapeRegExp(straight(term)) + '(?!' + word + ')', 'iu')]);
+// A term as JSON with every control, format, separator and default-ignorable character written
+// as a \u escape (JSON leaves bidi controls raw), so a finding cannot drive a terminal.
+export const quoted = term => JSON.stringify(term).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, character => character.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join(''));
 
 /**
  * Findings for one file: each line that mentions a term. The content may be text or the bytes
@@ -104,7 +111,7 @@ export function findings(path, content) {
       const match = pattern.exec(straight(line));
       if (!match) continue;
       // Counted in code points of the original line, as an editor counts columns.
-      found.push({ path, line: index + 1, column: [...line.slice(0, match.index)].length + 1, rule, message: 'mentions ' + JSON.stringify(term) + '; replace this with the real rule' });
+      found.push({ path, line: index + 1, column: [...line.slice(0, match.index)].length + 1, rule, message: 'mentions ' + quoted(term) + '; replace this with the real rule' });
       break;
     }
   });
@@ -115,9 +122,9 @@ export function findings(path, content) {
 // Run it with: node --test "tests/**/*.test.mjs"
 ${String.raw`import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findings, terms } from '../../../scripts/check-rules/${id}.mjs';
+import { findings, quoted, terms } from '../../../scripts/check-rules/${id}.mjs';
 
-const first = 'mentions ' + JSON.stringify(terms[0]) + ';';
+const first = 'mentions ' + quoted(terms[0]) + ';';
 
 test('${id}: a line that mentions a term is found, an empty file has no finding', () => {
   // Line 1 is empty, so no other term can match there (Codex round 1).
@@ -163,7 +170,8 @@ function skillFile(id, label, terms, why) {
   const end = '. Draft from repeated corrections; edit before use.';
   // As many terms as fit in card F3's description limit.
   let listed = [];
-  for (const term of terms.map(shownTerm)) {
+  // A quote or backslash in a term is written by its code, so the term stays exact in YAML.
+  for (const term of terms.map(entry => shownTerm(entry).replace(/["\\]/gu, codeOf))) {
     if ([...`${start}: ${[...listed, term].join(', ')}${end}`].length > longestDescription) break;
     listed = [...listed, term];
   }
@@ -213,7 +221,7 @@ Written by \`ledger corrections --draft ${kind.id}\` (card F2). Nothing outside 
 
 ${why} Suggested home: ${homes[kind.home]}.
 
-Terms that sorted them (rules/correction-kinds.json): ${codes(terms)}.${terms.some(term => new RegExp(invisible.source, 'u').test(term)) ? ' A character that does not print is shown as {U+} and its code.' : ''}
+Terms that sorted them (rules/correction-kinds.json): ${codes(terms)}.${terms.some(term => new RegExp(invisible.source, 'u').test(term) || term.includes('`')) ? ' A character that does not print, or a backtick, is shown as {U+} and its code.' : ''}
 
 Citations, as the first 12 characters of the session ID and the line (no transcript text is copied; \`ledger corrections --json\` shows the excerpts in your own terminal):
 
@@ -242,9 +250,12 @@ function identityAt(path) {
     throw error;
   }
 }
+// On Windows, lstat reports device 0 while fstat on an open file reports the volume, so a device
+// of 0 on either side is not compared; the inode (file index) still is.
 const stillAt = (path, identity) => {
   const now = identityAt(path);
-  return now !== undefined && now.dev === identity.dev && now.ino === identity.ino && now.directory === identity.directory;
+  if (now === undefined || now.ino !== identity.ino || now.directory !== identity.directory) return false;
+  return now.dev === identity.dev || now.dev === 0n || identity.dev === 0n;
 };
 
 /**
@@ -255,17 +266,29 @@ const stillAt = (path, identity) => {
  *
  * What a run leaves (Codex round 3): when it returns, out holds exactly the files. When a step
  * throws, what this call created is removed and out with it, so the same command can be run
- * again. A process killed part way can leave out behind; it then holds DRAFT-NOT-FINISHED.txt,
+ * again; what cannot be removed is left with DRAFT-NOT-FINISHED.txt beside it. A process killed part way can leave out behind; it then holds DRAFT-NOT-FINISHED.txt,
  * written before any other file and removed after the last, or nothing if it was killed before
  * that first write.
  *
- * out's identity is kept from when it was created and checked before each folder or file is
- * made and before anything is removed. If out has been replaced (renamed away and another folder
- * put there), nothing more is written and nothing is removed. Removal is one entry at a time,
- * only entries this call created and that are still the same entries, and folders only when
- * empty; nothing is removed recursively, so a file another process put inside out stays.
+ * The identity of out and of every folder this call creates inside it is kept from when it was
+ * made, and checked (lstat: the same device and inode, so not a link put in its place) before
+ * each folder or file is made under it and before anything under it is removed (Codex rounds 3
+ * and 4). If out has been replaced (renamed away and another folder put there), nothing more is
+ * written and nothing is removed. If a folder inside it has been replaced, nothing more is
+ * written and nothing under that folder is removed. A file counts as created as soon as its
+ * exclusive open succeeds, so a write that fails part way is removed too (Codex round 4).
+ * Removal is one entry at a time, only entries this call created that are still the same
+ * entries, folders only when empty; nothing is removed recursively, so a file another process
+ * put inside out stays. When the rollback cannot remove everything, DRAFT-NOT-FINISHED.txt stays
+ * and the error says so.
+ *
+ * Known limit: these are path-based calls, so a swap in the instant between a check and the
+ * next mkdir, open or removal is not caught.
+ *
+ * write(fd, text, path) writes one file's text to the open file, and between(path) runs after
+ * each file is closed; tests pass their own to inject failures and races.
  */
-export function writeDraft(out, files, write = writeFileSync) {
+export function writeDraft(out, files, write = (fd, text) => writeFileSync(fd, text), between = () => {}) {
   try {
     mkdirSync(out);
   } catch (error) {
@@ -274,12 +297,16 @@ export function writeDraft(out, files, write = writeFileSync) {
   }
   const mine = identityAt(out);
   if (!mine?.directory) throw new Error('The output folder was replaced while the draft was written; nothing was written to it.');
-  // Everything this call created inside out, in order: [path, identity].
+  // Everything this call created inside out, in order: [path, identity]; and the folders among them.
   const made = [];
-  const folders = new Set();
+  const folders = new Map();
+  const marker = join(out, unfinished);
   const replaced = () => new Error('The output folder was replaced while the draft was written; nothing more was written to it and nothing in it was removed.');
-  const guard = () => {
+  // The folder this call created, between out and path, that is no longer the one it created.
+  const changedFolder = path => [...folders].find(([folder, identity]) => path.startsWith(folder + sep) && !stillAt(folder, identity));
+  const guard = path => {
     if (!stillAt(out, mine)) throw replaced();
+    if (changedFolder(path)) throw new Error('A folder inside the output folder was replaced while the draft was written; nothing more was written.');
   };
   const create = (relative, text) => {
     const names = relative.split('/');
@@ -287,38 +314,59 @@ export function writeDraft(out, files, write = writeFileSync) {
     for (const name of names.slice(0, -1)) {
       at = join(at, name);
       if (folders.has(at)) continue;
-      guard();
+      guard(at);
       mkdirSync(at);
-      folders.add(at);
-      made.push([at, identityAt(at)]);
+      const identity = identityAt(at);
+      folders.set(at, identity);
+      made.push([at, identity]);
     }
     const path = join(at, names.at(-1));
-    guard();
-    write(path, text, { flag: 'wx' });
-    made.push([path, identityAt(path)]);
+    guard(path);
+    const fd = openSync(path, 'wx');
+    try {
+      const entry = fstatSync(fd, { bigint: true });
+      made.push([path, { dev: entry.dev, ino: entry.ino, directory: false }]);
+      write(fd, text, path);
+    } finally {
+      closeSync(fd);
+    }
+    between(path);
   };
   try {
     create(unfinished, unfinishedText);
     for (const [path, text] of files) create(path, text);
-    const [marker, identity] = made[0];
-    guard();
-    if (!identity || !stillAt(marker, identity)) throw new Error(`${unfinished} was changed while the draft was written.`);
+    guard(marker);
+    if (!stillAt(marker, made[0][1])) throw new Error(`${unfinished} was changed while the draft was written.`);
     unlinkSync(marker);
-    made.shift();
   } catch (error) {
     if (!stillAt(out, mine)) throw replaced();
-    for (const [path, identity] of made.reverse()) {
-      if (!identity || !stillAt(path, identity)) continue;
+    let complete = true;
+    for (const [path, identity] of [...made].reverse()) {
+      if (path === marker) continue;
+      if (identityAt(path) === undefined && !changedFolder(path)) continue;
+      if (changedFolder(path) || !stillAt(path, identity)) {
+        complete = false;
+        continue;
+      }
       try {
         if (identity.directory) rmdirSync(path);
         else unlinkSync(path);
-      } catch { /* left in place: not empty, or already gone */ }
+      } catch {
+        complete = false;
+      }
     }
-    if (stillAt(out, mine)) {
-      try {
+    // The marker goes, and out with it, only when nothing else is left inside.
+    try {
+      if (complete && stillAt(out, mine) && readdirSync(out).every(name => name === unfinished)) {
+        if (identityAt(marker)) unlinkSync(marker);
         rmdirSync(out);
-      } catch { /* left in place: something this call did not create is inside */ }
+      } else {
+        complete = false;
+      }
+    } catch {
+      complete = false;
     }
+    if (!complete) throw new Error(`${error.message} The partial draft could not be removed entirely, so the output folder keeps ${unfinished}; delete it by hand.`, { cause: error });
     throw error;
   }
 }

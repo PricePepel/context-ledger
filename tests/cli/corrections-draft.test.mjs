@@ -140,10 +140,10 @@ test('R2: a failed write leaves nothing at --out, and the same folder can be use
   const out = join(dir, 'draft');
   const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
   let writes = 0;
-  const failing = (...args) => {
+  const failing = (fd, text) => {
     writes += 1;
     if (writes === 2) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
-    return writeFileSync(...args);
+    return writeFileSync(fd, text);
   };
   assert.throws(() => writeDraft(out, files, failing), /no space/u);
   assert.deepEqual(readdirSync(dir), [], 'no folder and no partial folder is left');
@@ -181,7 +181,7 @@ test('R7: a folder that appears at --out after the command checked is left alone
   mkdirSync(out);
   writeFileSync(join(out, 'theirs.txt'), 'theirs');
   let writes = 0;
-  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), (...args) => { writes += 1; return writeFileSync(...args); }), /The output folder appeared while the draft was written/u);
+  assert.throws(() => writeDraft(out, draftFiles(kindOf('unsafe-output', 'check'), terms), (fd, text) => { writes += 1; return writeFileSync(fd, text); }), /The output folder appeared while the draft was written/u);
   assert.equal(writes, 0, 'nothing is written');
   assert.deepEqual(readdirSync(dir), ['draft']);
   assert.deepEqual(readdirSync(out), ['theirs.txt']);
@@ -193,10 +193,10 @@ test('C1: files are written straight inside --out, so the parent never holds a s
   const out = join(dir, 'x'.repeat(200));
   const files = draftFiles(kindOf('unsafe-output', 'check'), terms);
   const seen = [];
-  writeDraft(out, files, (path, ...rest) => {
+  writeDraft(out, files, (fd, text, path) => {
     assert.deepEqual(readdirSync(dir), [basename(out)], 'only --out is in the parent while writing');
     seen.push(path);
-    return writeFileSync(path, ...rest);
+    return writeFileSync(fd, text);
   });
   assert.deepEqual(seen.sort(), ['DRAFT-NOT-FINISHED.txt', ...files.keys()].map(path => join(out, path)).sort());
   assert.ok(!existsSync(join(out, 'DRAFT-NOT-FINISHED.txt')), 'the marker is removed once the draft is complete');
@@ -208,10 +208,10 @@ test('C1: a failed write or folder removes --out entirely and leaves the parent 
     const dir = scratch(t);
     writeFileSync(join(dir, 'keep.txt'), 'keep');
     let writes = 0;
-    const failing = (...args) => {
+    const failing = (fd, text) => {
       writes += 1;
       if (writes === failAt) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
-      return writeFileSync(...args);
+      return writeFileSync(fd, text);
     };
     assert.throws(() => writeDraft(join(dir, 'draft'), files, failing), /no space/u);
     assert.deepEqual(readdirSync(dir), ['keep.txt'], `write ${failAt}`);
@@ -241,7 +241,7 @@ test('C3: terms are code spans and labels are escaped in every Markdown file', (
     for (const [path, text] of files) {
       if (!path.endsWith('.md')) continue;
       const body = text.replace(/^---\n[\s\S]*?\n---\n/u, '');
-      assert.match(body, /`\[x\]\(http:\/\/e\)`, `<img src=x>`, `a'b`/u, `${home} ${path}: terms in code spans`);
+      assert.match(body, /`\[x\]\(http:\/\/e\)`, `<img src=x>`, `a\{U\+0060\}b`/u, `${home} ${path}: terms in code spans`);
       const outside = body.replace(/`[^`\n]*`/gu, '');
       assert.doesNotMatch(outside, /<img|<b>|(?<!\\)\[x|\]\(/u, `${home} ${path}: no link or tag outside code`);
       assert.doesNotMatch(outside, /^(?:#+|-) +#/mu, `${home} ${path}: a label starting with # is not a heading`);
