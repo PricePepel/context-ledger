@@ -219,8 +219,8 @@ test('R10: the docs-index command exits 1 on the F5 problem alone, refuses to re
   const message = `docs-index: docs/evals/X1.md: a browser feature's eval needs a "User's view" heading with one list item per state the user sees (at least two), or "User's view: none" and a reason (card F5)`;
   const only = docsIndexIn(t, { 'X1.md': `## X1 — Ex (defined 2026-12-05)${browser}` });
   assert.equal(only.status, 1);
-  // Every docs-index line, not only those about docs/, and nothing on stderr (Codex round 14).
-  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(line => line.startsWith('docs-index:')), [message], 'the F5 problem is the only problem');
+  // Every line of output, not only those about docs/, and nothing on stderr (Codex rounds 14 and 15).
+  assert.deepEqual(only.stdout.split(/\r?\n/u).filter(Boolean), [message], 'the F5 problem is the only problem');
   assert.equal(only.stderr, '', 'and --check prints nothing on stderr');
   assert.equal(only.rebuild.status, 1, 'a plain rebuild exits 1');
   // Its whole output is the F5 problem: no other problem, stale notice or error (Codex round 5).
