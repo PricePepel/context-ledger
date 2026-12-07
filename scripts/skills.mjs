@@ -51,7 +51,8 @@ const nonText = [
 // forms YAML reads as a plain string (Codex rounds 1 and 2, the code-reviewer round and Codex
 // round 3 each found another form a deny-list missed).
 function scalar(raw) {
-  if (/^[|>][0-9+-]*$/u.test(raw)) return { error: 'use a one-line value, not a | or > block' };
+  // A plain value starting with | or > is always a block to YAML, or an error (Codex round 7).
+  if (/^[|>]/u.test(raw)) return { error: 'use a one-line value, not a | or > block' };
   // Single quotes: '' is a quote, and any other ' ends the value (Codex round 3).
   if (raw.startsWith("'")) {
     const quoted = raw.match(/^'((?:[^']|'')*)'$/u);
@@ -87,19 +88,33 @@ export function parseSkill(text) {
   // so is a key that appears twice: YAML readers refuse that or keep the later one (Codex round 5).
   // Only the ASCII space and tab are white space here, as in YAML; any other space character is text
   // (Codex round 6).
-  const fields = {};
+  // First the shape of every line, then the values, so a nested or continued line is reported as
+  // such even after an empty `key:` line (Codex round 7).
+  const pairs = [];
   for (const [index, line] of lines.slice(1, end).entries()) {
     // A blank line, or a comment at column 0 or indented with spaces only: YAML refuses a tab
     // before a comment there (Codex rounds 5 and 6).
     if (/^[ \t]*$/u.test(line) || /^ *#/u.test(line)) continue;
-    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+(.*?))?[ \t]*$/u);
+    // [^\n] rather than ., which stops at U+2028 and U+2029, so those reach the value check below.
+    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+([^\n]*?))?[ \t]*$/u);
     if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line (no indented, continued or quoted-key lines)` };
-    const key = pair[1];
+    // A | or > block is named as such, before its indented lines are reported as continued.
+    if (/^[|>]/u.test(pair[2] ?? '')) return { error: `${pair[1]}: use a one-line value, not a | or > block` };
+    pairs.push([pair[1], pair[2] ?? '']);
+  }
+  const fields = {};
+  for (const [key, raw] of pairs) {
     if (Object.hasOwn(fields, key)) return { error: `${key} appears twice` };
-    const raw = pair[2] ?? '';
+    // An empty value is null to a YAML reader, not text. An empty name or description is reported
+    // by skillProblems as missing; any other field is refused here (Codex round 7).
+    if (raw === '' && key !== 'name' && key !== 'description') return { error: `${key}: give it a value, or write '' for empty text` };
     // A value that starts or ends with another space character (U+00A0 and the like) would be
     // checked trimmed, but YAML keeps it (Codex round 6).
     if (/^\p{White_Space}|\p{White_Space}$/u.test(raw)) return { error: `${key}: no space characters other than plain spaces at the start or end of the value` };
+    // YAML reads U+0085, U+2028 and U+2029 as line breaks and refuses other control characters,
+    // anywhere in the value; only the tab is kept (Codex round 7). The name has its own, stricter
+    // slug rule, which already refuses these with a clearer message.
+    if (key !== 'name' && /[\p{Zl}\p{Zp}]|(?!\t)\p{Cc}/u.test(raw)) return { error: `${key}: no line break or control characters in the value` };
     // Every field is held to the same plain-text rules, so no field can make a YAML reader read
     // a list, a map or an error instead (Codex round 6).
     const parsed = scalar(raw);
@@ -289,7 +304,10 @@ export function runCli(rootArgument, { log = console.log, error = console.error,
     // A skill whose copies were all up to date was skipped, so it is not counted as written (Codex round 5).
     const changed = Array.isArray(swapped) ? written.filter(name => swapped.some(label => label.endsWith(`/${name}`))) : written;
     const same = written.length - changed.length;
-    log(`skills: ${changed.length} written to ${copyRoots.join(' and ')}${same ? `, ${same} already up to date` : ''}${removed.length ? `, ${removed.length} stale removed` : ''}`);
+    // Name only the copy roots that were written to, when the swap list says (Codex round 7).
+    const touched = Array.isArray(swapped) ? copyRoots.filter(copyRoot => swapped.some(label => label.startsWith(`${copyRoot}/`))) : [];
+    const where = (touched.length ? touched : copyRoots).join(' and ');
+    log(`skills: ${changed.length} written to ${where}${same ? `, ${same} already up to date` : ''}${removed.length ? `, ${removed.length} stale removed` : ''}`);
     if (warning) error(shown(`skills: ${warning}`));
     return 0;
   } catch (failure) {

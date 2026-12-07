@@ -349,30 +349,3 @@ test('R37 (Low, round 5): a case-different file beside a tracked copy folder is 
   files.delete('.claude/skills/review/SKILL.md');
   assert.ok(checkSkills(files).some(finding => finding.rule === 'skill-copy' && finding.path === '.claude/skills/Review'), 'without the copy folder the file still blocks it');
 });
-
-// Codex round 6 regressions (R38 to R40; R34 and R36 above were changed in that round too).
-test('R38 (Medium, round 6): a value may not start or end with a space character other than a plain space', () => {
-  for (const space of [0xa0, 0x2003, 0x3000, 0x85]) {
-    const edge = String.fromCodePoint(space);
-    for (const value of [`${'x'.repeat(1024)}${edge}`, `${edge}Use when testing.`]) {
-      assert.match(skillProblems('review', skill('review', value))[0] ?? '', /^description: no space characters/u, space.toString(16));
-    }
-  }
-  assert.equal(parseSkill(skill('review', 'Use when testing.   ')).description, 'Use when testing.', 'plain trailing spaces are not part of the value');
-  const inner = `Use${String.fromCodePoint(0xa0)}when testing.`;
-  assert.equal(parseSkill(skill('review', inner)).description, inner, 'inside the value it is text');
-});
-
-test('R39 (Medium, round 6): every field follows the plain-text rules, not only name and description', () => {
-  for (const value of ['[a, b]', '[', '{a: b}', '{', '"open', 'a: b', '- x', '*anchor', '&anchor x', '!tag x', '|', '>']) {
-    const text = `---\nname: review\ndescription: d\nmetadata: ${value}\n---\n`;
-    assert.match(skillProblems('review', text)[0] ?? '', /^metadata: /u, value);
-  }
-  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\nlicense: MIT\n---\n'), [], 'a plain value in another field is fine');
-});
-
-test('R40 (Low, round 6): only a plain space or tab separates the key from its value', () => {
-  const nbsp = String.fromCodePoint(0xa0);
-  assert.match(skillProblems('review', `---\nname: review\ndescription:${nbsp}d\n---\n`)[0] ?? '', /^front matter line 3: /u);
-  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription:\td\n---\n'), []);
-});

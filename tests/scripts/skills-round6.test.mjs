@@ -1,0 +1,82 @@
+// Card F3: regressions from Codex rounds 6 and 7, after the merge (docs/evals/F3.md, R38 to R44).
+// Rounds 3 to 5 are in skills-round3.test.mjs.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { generateSkills, parseSkill, skillProblems } from '../../scripts/skills.mjs';
+
+const skill = (name, description = 'Use when testing.', body = '\n# Steps\n') => `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
+function scratch(t, { git = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  if (git) execFileSync('git', ['init', '-q'], { cwd: root });
+  return { root, write, stage: (...paths) => execFileSync('git', ['add', '--', ...paths], { cwd: root }) };
+}
+
+// Codex round 6 regressions (R38 to R40; R34 and R36 above were changed in that round too).
+test('R38 (Medium, round 6): a value may not start or end with a space character other than a plain space', () => {
+  for (const space of [0xa0, 0x2003, 0x3000, 0x85]) {
+    const edge = String.fromCodePoint(space);
+    for (const value of [`${'x'.repeat(1024)}${edge}`, `${edge}Use when testing.`]) {
+      assert.match(skillProblems('review', skill('review', value))[0] ?? '', /^description: no space characters/u, space.toString(16));
+    }
+  }
+  assert.equal(parseSkill(skill('review', 'Use when testing.   ')).description, 'Use when testing.', 'plain trailing spaces are not part of the value');
+  const inner = `Use${String.fromCodePoint(0xa0)}when testing.`;
+  assert.equal(parseSkill(skill('review', inner)).description, inner, 'inside the value it is text');
+});
+
+test('R39 (Medium, round 6): every field follows the plain-text rules, not only name and description', () => {
+  for (const value of ['[a, b]', '[', '{a: b}', '{', '"open', 'a: b', '- x', '*anchor', '&anchor x', '!tag x', '|', '>']) {
+    const text = `---\nname: review\ndescription: d\nmetadata: ${value}\n---\n`;
+    assert.match(skillProblems('review', text)[0] ?? '', /^metadata: /u, value);
+  }
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\nlicense: MIT\n---\n'), [], 'a plain value in another field is fine');
+});
+
+test('R40 (Low, round 6): only a plain space or tab separates the key from its value', () => {
+  const nbsp = String.fromCodePoint(0xa0);
+  assert.match(skillProblems('review', `---\nname: review\ndescription:${nbsp}d\n---\n`)[0] ?? '', /^front matter line 3: /u);
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription:\td\n---\n'), []);
+});
+
+// Codex round 7 regressions (R41 to R44).
+test('R41 (Medium, round 7): a value starting with | or > is refused, whatever follows', () => {
+  for (const value of ['|oops', '> nope', '|-', '>+2', '|x y']) {
+    assert.match(skillProblems('review', `---\nname: review\ndescription: d\nmetadata: ${value}\n---\n`)[0] ?? '', /^metadata: use a one-line value/u, value);
+  }
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: "| in quotes"\n---\n'), [], 'quoted, it is text');
+});
+
+test('R42 (Medium, round 7): an empty value is null to YAML, so it is refused; quoted empty text is allowed', () => {
+  for (const line of ['metadata:', 'metadata:   ', 'metadata:\t']) {
+    assert.match(skillProblems('review', `---\nname: review\ndescription: d\n${line}\n---\n`)[0] ?? '', /^metadata: give it a value/u, JSON.stringify(line));
+  }
+  assert.deepEqual(skillProblems('review', "---\nname: review\ndescription: d\nmetadata: ''\n---\n"), []);
+});
+
+test('R43 (Medium, round 7): no line break or control character anywhere in a value', () => {
+  for (const code of [0x85, 0x2028, 0x2029, 0x01, 0x7f, 0x9b]) {
+    const value = `first${String.fromCodePoint(code)}second`;
+    for (const written of [value, `'${value}'`, `"${value}"`]) {
+      assert.match(skillProblems('review', skill('review', written))[0] ?? '', /^description: no line break or control characters/u, `${code.toString(16)} ${written[0]}`);
+    }
+  }
+  assert.deepEqual(skillProblems('review', skill('review', 'Use when\ttesting.')), [], 'a tab inside the value is kept');
+});
+
+test('R44 (Low, round 7): the command line names only the copy roots it wrote to', async t => {
+  const { root, write, stage } = scratch(t, { git: true });
+  write('skills/alpha/SKILL.md', skill('alpha'));
+  generateSkills(root);
+  stage('.');
+  mkdirSync(join(root, '.agents/skills/alpha/empty'));
+  const { runCli } = await import('../../scripts/skills.mjs');
+  const said = [];
+  assert.equal(runCli(root, { log: line => said.push(line), error: () => {} }), 0);
+  assert.deepEqual(said, ['skills: 1 written to .agents/skills']);
+});
