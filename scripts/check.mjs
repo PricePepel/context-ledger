@@ -439,7 +439,7 @@ export function checkTree(root) {
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function formatFinding({ path, line, column, rule, message }) {
-  return `${terminalLabel(path)}:${line}:${column}  ${rule}  ${message}`;
+  return `${terminalLabel(path)}:${terminalLabel(line)}:${terminalLabel(column)}  ${terminalLabel(rule)}  ${terminalLabel(message)}`; // All escaped: a card F2 draft rule quotes stored terms (Codex round 4).
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

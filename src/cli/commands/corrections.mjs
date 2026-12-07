@@ -6,7 +6,7 @@ import { lstatSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { draftFiles, writeDraft } from '../../corrections-draft.mjs';
+import { draftFiles, markerIn, unfinished, writeDraft } from '../../corrections-draft.mjs';
 import { customRoutes, effectOf, effectReport, loadRoutes, shippedRoutes } from '../../corrections-effect.mjs';
 import { correctionsReport, findCorrections, loadCatalogue } from '../../corrections.mjs';
 import { ledgerDatabasePath } from '../../sign.mjs';
@@ -106,7 +106,12 @@ export async function correctionsCommand(args, { open } = {}) {
     if (!catalogueKind) throw new Error(`No kind ${terminalLine(values.draft)} in the correction catalogue.`);
     out = resolve(values.out);
     // lstat, not exists: a link whose target is missing is still something at out (code-reviewer round).
-    if (entryAt(lstatSync, out)) throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
+    const existing = entryAt(lstatSync, out);
+    if (existing) {
+      // A folder a killed draft left behind says so; it is never removed for the person (Codex round 3).
+      if (existing.isDirectory() && markerIn(out)) throw new Error(`${terminalLine(out)} holds a draft that was not finished (${unfinished}); move out any file of your own, then delete that folder and run the command again, or choose a new folder.`);
+      throw new Error(`${terminalLine(out)} already exists; choose a new folder.`);
+    }
     const parent = entryAt(statSync, dirname(out));
     if (!parent) throw new Error(`The parent folder does not exist: ${terminalLine(dirname(out))}`);
     if (!parent.isDirectory()) throw new Error(`The parent of the output folder is not a folder: ${terminalLine(dirname(out))}`);
@@ -137,7 +142,8 @@ export async function correctionsCommand(args, { open } = {}) {
   if (!kind) throw new Error(`No correction of kind ${values.draft} was found.`);
   const sessions = `${kind.sessions} session${kind.sessions === 1 ? '' : 's'}`;
   if (!kind.repeated) throw new Error(`Kind ${values.draft} was seen in ${sessions} only; only a kind seen in two or more can be drafted.`);
-  const files = draftFiles(kind, catalogueKind.terms);
+  // A kind's own signals sort corrections into it as its terms do, so the draft names and matches both (Codex round 9).
+  const files = draftFiles(kind, [...new Set([...catalogueKind.terms, ...catalogueKind.signals])]);
   writeDraft(out, files);
   console.log(terminalLine(`corrections: drafted ${kind.id} (${kind.corrections} correction${kind.corrections === 1 ? '' : 's'} in ${sessions}) in ${out}`));
   for (const path of files.keys()) console.log(terminalLine(`  ${path}`));
