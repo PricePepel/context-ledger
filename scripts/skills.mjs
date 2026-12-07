@@ -33,7 +33,7 @@ function sameBytes(value, path) {
   }
   return Buffer.from(out);
 }
-const textOf = value => (typeof value === 'string' ? value : Buffer.from(value).toString('utf8'));
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // What a YAML 1.1 or 1.2 reader types as something other than text when it is written plain:
 // null, a boolean, a number (sexagesimal 1:20 included), a date or time, or a merge key.
@@ -84,7 +84,15 @@ function scalar(raw) {
 
 /** The front matter of a SKILL.md: { name, description, body }, or { error } naming what is wrong. */
 export function parseSkill(text) {
-  const lines = textOf(text).replace(/\r\n/gu, '\n').split('\n');
+  // Bytes that are not UTF-8 would be replaced by U+FFFD here and pass, while the copy keeps the
+  // bytes and a YAML reader refuses them (Codex round 10).
+  let decoded;
+  try {
+    decoded = typeof text === 'string' ? text : strictUtf8.decode(text);
+  } catch {
+    return { error: 'SKILL.md is not valid UTF-8' };
+  }
+  const lines = decoded.replace(/\r\n/gu, '\n').split('\n');
   if (lines[0] !== '---') return { error: 'SKILL.md must start with a --- front matter line' };
   // Trailing spaces after the closing --- are allowed, as YAML front matter readers allow them.
   const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/u.test(line));
@@ -104,7 +112,9 @@ export function parseSkill(text) {
     if (yamlBreak.test(line)) return { error: `front matter line ${index + 2}: no line break characters other than a plain newline` };
     // A blank line, or a comment at column 0 or indented with spaces only: YAML refuses a tab
     // before a comment there (Codex rounds 5 and 6).
-    if (/^[ \t]*$/u.test(line)) continue;
+    if (/^ *$/u.test(line)) continue;
+    // YAML refuses a tab on an otherwise blank line inside the mapping (Codex round 10).
+    if (/^[ \t]*$/u.test(line)) return { error: `front matter line ${index + 2}: no tabs on a blank line` };
     if (/^ *#/u.test(line)) {
       // YAML refuses the whole file for one such character, comment or not (Codex round 9).
       if (yamlUnprintable.test(line)) return { error: `front matter line ${index + 2}: no control characters, even in a comment` };

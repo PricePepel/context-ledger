@@ -109,3 +109,20 @@ test('R47 (Medium, round 9): characters a YAML reader refuses are refused in val
   }
   assert.deepEqual(skillProblems('review', `---\nname: review\n# note\twith a tab and ${String.fromCodePoint(0x1f600)}\ndescription: d\n---\n`), [], 'a tab or an emoji in a comment is fine');
 });
+
+// Codex round 10 regressions (R48 and R49).
+test('R48 (Medium, round 10): a blank line holding a tab is refused, as YAML does', () => {
+  for (const blank of ['\t', '  \t', '\t  ']) {
+    assert.match(skillProblems('review', `---\nname: review\ndescription: d\n${blank}\nnotes: x\n---\n`)[0] ?? '', /^front matter line 4: no tabs on a blank line/u, JSON.stringify(blank));
+  }
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\n   \nnotes: x\n---\n'), [], 'spaces alone are a blank line');
+});
+
+test('R49 (Low, round 10): bytes that are not UTF-8 are refused, not replaced', () => {
+  const head = Buffer.from('---\nname: review\ndescription: Use when ');
+  const tail = Buffer.from(' testing.\n---\n');
+  for (const bad of [[0xed, 0xa0, 0x80], [0xff], [0xc3]]) {
+    assert.deepEqual(skillProblems('review', Buffer.concat([head, Buffer.from(bad), tail])), ['SKILL.md is not valid UTF-8'], bad.join(' '));
+  }
+  assert.deepEqual(skillProblems('review', Buffer.concat([head, Buffer.from(`caf${String.fromCodePoint(0xe9)}`), tail])), [], 'real UTF-8 is fine');
+});
