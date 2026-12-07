@@ -81,21 +81,19 @@ export function parseSkill(text) {
   // Trailing spaces after the closing --- are allowed, as YAML front matter readers allow them.
   const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/u.test(line));
   if (end === -1) return { error: 'SKILL.md front matter has no closing --- line' };
+  // One fixed format, so the checker and a YAML reader can't read two different texts. That
+  // mismatch caused findings in rounds 2 to 5. Every line is blank, a comment, or `key: value` on
+  // one line with a plain key at column 0. Nested, continued and quoted-key lines are refused, and
+  // so is a key that appears twice: YAML readers refuse that or keep the later one (Codex round 5).
   const fields = {};
-  let last = null;
-  for (const line of lines.slice(1, end)) {
-    // Blank lines and comment lines at column 0 are not part of any value.
-    if (line.trim() === '' || line.startsWith('#')) continue;
-    const colon = line.indexOf(':');
-    // A line after name or description that is not a new key continues that value in YAML,
-    // which would read a longer text than the one checked, so it is refused (Codex round 4).
-    if ((last === 'name' || last === 'description') && (colon <= 0 || /^\s/u.test(line))) return { error: `${last}: keep the value on one line; a next line that is indented or not a key continues it in YAML` };
-    // Only top-level keys: an indented line belongs to a nested value (Codex round 2).
-    if (colon <= 0 || /^\s/u.test(line)) continue;
-    const key = line.slice(0, colon).trim();
-    last = key;
-    if (Object.hasOwn(fields, key) && (key === 'name' || key === 'description')) return { error: `${key} appears twice` };
-    const parsed = scalar(line.slice(colon + 1).trim());
+  for (const [index, line] of lines.slice(1, end).entries()) {
+    // Blank lines and comment lines, indented or not, are not part of any value (Codex round 5).
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+    const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t](.*))?$/u);
+    if (!pair) return { error: `front matter line ${index + 2}: write each field as key: value on one line, with a plain key at the start of the line (no indented, continued or quoted-key lines)` };
+    const key = pair[1];
+    if (Object.hasOwn(fields, key)) return { error: `${key} appears twice` };
+    const parsed = scalar((pair[2] ?? '').trim());
     if (parsed.error && (key === 'name' || key === 'description')) return { error: `${key}: ${parsed.error}` };
     fields[key] = parsed.value;
   }
@@ -157,8 +155,10 @@ export function checkSkills(files) {
     else {
       // Compared without case: on a case-insensitive checkout a file named Review blocks the
       // review copy just the same (Codex round 4; R23 is the generator's side).
+      // When the copy folder itself is tracked too, the checkout keeps the two apart, so nothing is
+      // blocked (Codex round 5).
       const blocked = [...sources.keys()].find(source => source.toLowerCase() === name.toLowerCase());
-      if (blocked !== undefined) add(path, 'skill-copy', `a file stands where the copy of ${shown(`${sourceRoot}/${blocked}`)} belongs (names that differ only in case are one entry on Windows and macOS); remove it, then ${regenerate}`);
+      if (blocked !== undefined && !trees.get(root).has(blocked)) add(path, 'skill-copy', `a file stands where the copy of ${shown(`${sourceRoot}/${blocked}`)} belongs (names that differ only in case are one entry on Windows and macOS); remove it, then ${regenerate}`);
     }
   }
   for (const [name, source] of sources) {
@@ -276,8 +276,11 @@ export function runCli(rootArgument, { log = console.log, error = console.error,
   const root = resolve(rootArgument ?? join(fileURLToPath(new URL('.', import.meta.url)), '..'));
   try {
     if (!lstatSync(join(root, sourceRoot), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`skills: no ${sourceRoot} folder in ${shown(root)}`);
-    const { written, removed, warning } = generate(root);
-    log(`skills: ${written.length} written to ${copyRoots.join(' and ')}${removed.length ? `, ${removed.length} stale removed` : ''}`);
+    const { written, swapped, removed, warning } = generate(root);
+    // A skill whose copies were all up to date was skipped, so it is not counted as written (Codex round 5).
+    const changed = Array.isArray(swapped) ? written.filter(name => swapped.some(label => label.endsWith(`/${name}`))) : written;
+    const same = written.length - changed.length;
+    log(`skills: ${changed.length} written to ${copyRoots.join(' and ')}${same ? `, ${same} already up to date` : ''}${removed.length ? `, ${removed.length} stale removed` : ''}`);
     if (warning) error(shown(`skills: ${warning}`));
     return 0;
   } catch (failure) {

@@ -247,7 +247,8 @@ test('R10: front matter must be top-level text', () => {
   for (const value of ['null', '~', '[]', '{}', '|2', '>-', '&anchor x', '*alias', '!tag x', 'true']) {
     assert.match(skillProblems('review', `---\nname: review\ndescription: ${value}\n---\n`)[0], /description: use/u, value);
   }
-  assert.match(skillProblems('review', '---\nname: review\nmetadata:\n  description: nested\n---\n')[0], /must not be empty/u, 'a nested description is not the description');
+  // Round 5 narrowed the format: a nested value is refused outright, so it can't hide a description.
+  assert.match(skillProblems('review', '---\nname: review\nmetadata:\n  description: nested\n---\n')[0], /^front matter line 4: write each field as key: value on one line/u, 'a nested value is refused');
   assert.match(skillProblems('review', '---\nname: review\ndescription: a\ndescription: b\n---\n')[0], /description appears twice/u);
 });
 

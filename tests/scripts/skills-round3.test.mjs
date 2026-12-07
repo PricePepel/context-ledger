@@ -159,7 +159,7 @@ test('R25b (Low): a staging write that fails after other copies were staged inst
   }
 });
 
-test('R26 (Low): a second run replaces no copy, and a changed source replaces only its copies', t => {
+test('R26 (Low): a second run replaces no copy, and a changed source replaces only its copies', async t => {
   const { root, write, stage } = scratch(t, { git: true });
   write('skills/alpha/SKILL.md', skill('alpha'));
   write('skills/beta/SKILL.md', skill('beta'));
@@ -173,6 +173,11 @@ test('R26 (Low): a second run replaces no copy, and a changed source replaces on
   assert.equal(renames, 0, 'nothing is moved');
   assert.deepEqual(again.swapped, []);
   assert.equal(statSync(join(root, '.claude/skills/alpha/SKILL.md')).mtimeMs, mtime);
+  // The command line counts only skills it wrote (Codex round 5: it said "2 written" here).
+  const { runCli } = await import('../../scripts/skills.mjs');
+  const said = [];
+  assert.equal(runCli(root, { log: line => said.push(line), error: () => {} }), 0);
+  assert.deepEqual(said, ['skills: 0 written to .claude/skills and .agents/skills, 2 already up to date']);
   write('skills/beta/scripts/run.mjs', 'console.log(2);\n');
   mkdirSync(join(root, '.agents/skills/alpha/empty'));
   assert.deepEqual(generateSkills(root, { rename }).swapped, ['.claude/skills/beta', '.agents/skills/alpha', '.agents/skills/beta'], 'a changed source, or a copy with an extra folder, is replaced');
@@ -271,9 +276,9 @@ test('R30 (Medium): a front matter value continued on the next line is refused',
     `---\nname: review\ndescription: first\n${long}\n---\n`,
     '---\nname: review\n  more\ndescription: d\n---\n',
   ]) {
-    assert.match(skillProblems('review', text)[0] ?? '', /^(?:name|description): keep the value on one line/u, text.slice(0, 60));
+    assert.match(skillProblems('review', text)[0] ?? '', /^front matter line \d+: write each field as key: value on one line/u, text.slice(0, 60));
   }
-  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\n# a comment\nmetadata:\n  nested: x\n---\n'), [], 'a comment and a nested value under another key are fine');
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: d\n# a comment\nlicense: MIT\n---\n'), [], 'a comment and another one-line key are fine');
 });
 
 test('R32 (Medium): the F3 eval opts out of the User\'s view rule with a reason', async () => {
@@ -299,12 +304,46 @@ test('R34 (Low): the PowerShell form of step 2 writes the prompt as the script\'
   const folder = mkdtempSync(join(tmpdir(), 'ledger-f3-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const out = join(folder, 'prompt.txt');
-  const command = powershell.replace('<card> <round>', 'F3 2').replace('> prompt.txt', `> ${out}`);
+  // The path is quoted, so a temporary folder with spaces works (Codex round 5).
+  const command = powershell.replace('<card> <round>', 'F3 2').replace('> prompt.txt', `> "${out}"`);
   const run = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' });
-  if (run.error || run.status !== 0 || !existsSync(out)) return t.skip(`Windows PowerShell could not run the line (${run.error?.message ?? run.stderr?.trim() ?? run.status})`);
+  // Skipped only when PowerShell itself can't start; a line that runs and fails is a failure (Codex round 5).
+  if (run.error) return t.skip(`Windows PowerShell is not available (${run.error.message})`);
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(out), 'the prompt file was written');
   const written = readFileSync(out);
   const expected = execFileSync(process.execPath, ['skills/codex-review/scripts/review-prompt.mjs', 'F3', '2']);
   assert.ok(!written.includes(0), 'no NUL bytes, so not UTF-16');
   assert.notDeepEqual([...written.subarray(0, 2)], [0xff, 0xfe], 'no UTF-16 byte order mark');
   assert.ok(written.equals(expected), 'the same bytes the script prints');
+});
+
+test('R35 (Medium, round 5): one fixed front matter format; quoted keys, repeated keys and nested values are refused', () => {
+  const long = 'x'.repeat(1025);
+  for (const [text, message] of [
+    [`---\nname: review\ndescription: first\n'description': ${long}\n---\n`, /^front matter line 4: /u],
+    [`---\nname: review\ndescription: first\n"description": ${long}\n---\n`, /^front matter line 4: /u],
+    ['---\nname: review\ndescription: d\nlicense: MIT\nlicense: BSD\n---\n', /^license appears twice$/u],
+    ['---\nname: review\ndescription: d\nmetadata:\n  nested: x\n---\n', /^front matter line 5: /u],
+    ['---\nname: review\ndescription: d\n- item\n---\n', /^front matter line 4: /u],
+    ['---\nname: review\ndescription:d\n---\n', /^front matter line 3: /u],
+  ]) assert.match(skillProblems('review', text)[0] ?? '', message, text.slice(0, 50));
+});
+
+test('R36 (Low, round 5): an indented comment is not a continued value', () => {
+  assert.deepEqual(skillProblems('review', '---\nname: review\ndescription: first\n  # a comment\n---\n'), []);
+  assert.deepEqual(skillProblems('review', '---\nname: review\n\t# tab comment\ndescription: d\n---\n'), []);
+});
+
+test('R37 (Low, round 5): a case-different file beside a tracked copy folder is no obstruction', () => {
+  const bytes = skill('review');
+  const files = new Map([
+    ['skills/review/SKILL.md', bytes],
+    ['.claude/skills/review/SKILL.md', bytes],
+    ['.agents/skills/review/SKILL.md', bytes],
+    ['.claude/skills/Review', 'unrelated'],
+  ]);
+  assert.deepEqual(checkSkills(files).filter(finding => finding.rule === 'skill-copy'), [], 'a case-sensitive checkout holds both');
+  files.delete('.claude/skills/review/SKILL.md');
+  assert.ok(checkSkills(files).some(finding => finding.rule === 'skill-copy' && finding.path === '.claude/skills/Review'), 'without the copy folder the file still blocks it');
 });
