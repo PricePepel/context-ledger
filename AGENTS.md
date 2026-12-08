@@ -72,3 +72,7 @@ Do not start coding until you know which card you are working on.
 
 - Write commit messages that say what changed and why.
 - Credit agents with a trailer, for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or the equivalent for your agent.
+
+## 9. Answering the person
+
+- Work at the scope the person asked for. "The whole X" means all of X, not the part you worked on last; when a request could mean a narrow or a wide thing, say in one line which one you are doing before you start, and widen it if they asked for the wide one. (Learning loop: the `misread-request` kind of `ledger corrections` came back in two sessions; card F7.)
