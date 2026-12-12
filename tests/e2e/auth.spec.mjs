@@ -7,7 +7,7 @@ import { expect, ledgerToken, test } from './fixtures.mjs';
 
 const signInHelp = 'Search failed. Sign in first: run npm run ledger -- login and open the link it prints.';
 const storageKey = 'context-ledger-session';
-const searchDone = /^(\d+ transcripts?|The archive is empty\. Add a transcript to get started\.)$/u;
+const searchDone = /^(\d+ transcripts?|The archive is empty\. Add a transcript above: .+)$/u;
 
 async function mint(request) {
   const minted = await request.post('/api/login');

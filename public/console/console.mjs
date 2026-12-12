@@ -28,7 +28,7 @@ let model;
 let source;
 let evidence;
 const office = createOffice($('#office'));
-const brain = createBrain($('#brain'), { onSelect: select });
+const brain = createBrain($('#brain'), { onSelect: select, demoLink: !demo });
 createBand($('.band'));
 const panels = createPanels(document);
 // Card U7: the local swarm in its own room; it asks the server nothing until Run but its mode.

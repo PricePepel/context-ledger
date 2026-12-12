@@ -9,6 +9,8 @@
 export const staticFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  // Card E1: first-run help on the library page (the localhost note, graph suggestions).
+  ['/first-run.js', ['first-run.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
   // Card U8: the pixel look the library and the swarm page share with the console.
   ['/pixel.css', ['pixel.css', 'text/css']],

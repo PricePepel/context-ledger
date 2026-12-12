@@ -35,7 +35,7 @@ Do not start coding until you know which card you are working on.
 
 ## 4. Definition of done for a feature
 
-1. Write the acceptance eval first in `docs/evals/<ID>.md` (what is tested, expected result, synthetic data used). Under it, write `Clarifications:` with up to five questions whose answer would change the design or the eval, each as `- Q: … → A: …` (when the owner is away, take the recommended answer and say so), or `Clarifications: none`.
+1. Write the acceptance eval first in `docs/evals/<ID>.md` (what is tested, expected result, synthetic data used). Under it, write `Clarifications:` with up to five questions whose answer would change the design or the eval, each as `- Q: … → A: …` (when the owner is away, take the recommended answer and say so), or `Clarifications: none`. For a browser feature, add a `User's view` section: one list item per state the user sees, so the person can check the agent understood before any code (card F5; `docs-index --check` enforces it).
 2. Implement it with tests: `node:test` for units and APIs, Playwright for browser journeys.
 3. Run everything locally: `node scripts/check.mjs` (the section 6 rules, on every tracked file; its messages say what to write instead), `node scripts/docs-index.mjs --check --base origin/main` (card files well formed, generated parts not edited), `npm run -s test:graph`, `node --test "tests/**/*.test.mjs"`, `npx playwright test`, and in `runtime/` the Python checks `python -m unittest discover -s tests -t .` (standard library only; torch checks skip). Claim a result only from output you ran after your last change to the files it checks (and run the check again after the last docs edit), and quote each command's summary line in the PR.
 4. Get an independent review from a different agent or model than the one that wrote the code (for example Claude reviews Codex work and Codex reviews Claude work), plus a human for anything touching security, export or signing. The review has two parts:
@@ -72,3 +72,7 @@ Do not start coding until you know which card you are working on.
 
 - Write commit messages that say what changed and why.
 - Credit agents with a trailer, for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or the equivalent for your agent.
+
+## 9. Answering the person
+
+- Work at the scope the person asked for. "The whole X" means all of X, not the part you worked on last; when a request could mean a narrow or a wide thing, say in one line which one you are doing before you start, and widen it if they asked for the wide one. (Learning loop: the `misread-request` kind of `ledger corrections` came back in two sessions; card F7.)
