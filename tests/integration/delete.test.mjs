@@ -427,9 +427,9 @@ test('ledger delete sends one DELETE with the local Origin, and prints only fixe
 
 test('the MCP adapter has no way to delete', async () => {
   const { toolList } = await import('../../src/mcp/tools.mjs');
-  // The thirteen tools from before P1d, and G11's read-only graph_diff.
+  // The thirteen tools from before P1d, G11's read-only graph_diff, and CR1's code-review tools, which add rounds and statuses and remove nothing.
   assert.deepEqual(toolList.map(tool => tool.name), ['session_search', 'session_read', 'graph_schema', 'graph_publish', 'graph_read',
-    'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team', 'graph_list', 'room_list', 'graph_diff']);
+    'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team', 'graph_list', 'room_list', 'graph_diff', 'code_review_brief', 'code_review_record', 'code_review_resolve']);
   for (const tool of toolList) {
     // graph_diff is read-only: it reports the nodes a newer graph no longer has.
     const text = JSON.stringify(tool).replace('nodes added, removed and changed', 'nodes added, dropped and changed');
