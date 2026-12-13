@@ -214,9 +214,13 @@ export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
         expectInBlock('modes', more);
       }
     } else if (stage === 'modes') {
-      if (field.at(-1) & 3) throw damaged();
-      // The sequences are a bit stream read from its last byte: there is at least one.
-      if (blockLeft < 1) throw damaged();
+      const modes = field.at(-1);
+      if (modes & 3) throw damaged();
+      // Three tables follow, for literal lengths, offsets and match lengths, each in the
+      // mode two bits name: a run-length table (1) is one byte and a compressed one (2) at
+      // least one. Then the sequences, a bit stream read from its last byte: at least one.
+      const tables = [modes >> 6, (modes >> 4) & 3, (modes >> 2) & 3].filter(mode => mode === 1 || mode === 2).length;
+      if (blockLeft < tables + 1) throw damaged();
       skip = blockLeft;
       blockLeft = 0;
       stage = 'content';

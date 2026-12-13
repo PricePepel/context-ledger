@@ -79,6 +79,8 @@ const damaged = {
   'literals that state more than a block holds': frameOf([0x00, 0x00], [[2, 4, [0x0d, 0x80, 0x61, 0x00], true]]),
   'sequences with reserved mode bits': frameOf([0x00, 0x00], [[2, 4, [0x00, 0x01, 0x01, 0x00], true]]),
   'sequences with no bit stream': frameOf([0x00, 0x00], [[2, 3, [0x00, 0x01, 0x00], true]]),
+  'sequences whose three tables do not fit the block': frameOf([0x00, 0x00], [[2, 4, [0x00, 0x01, 0x54, 0x01], true]]),
+  'sequences with their tables and no bit stream': frameOf([0x00, 0x00], [[2, 6, [0x00, 0x01, 0x54, 0x00, 0x02, 0x01], true]]),
   'a literals header cut by the end of its block': frameOf([0x00, 0x00], [[2, 2, [0x0e, 0x00], true]]),
   // Review round 1: these two went through the decompressor only.
   'a skippable frame cut off, after a frame': Buffer.concat([sessionZst, skippable('four').subarray(0, 10)]),

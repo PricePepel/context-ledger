@@ -120,9 +120,12 @@ test('I4: what a compressed block\'s sequences point at is the decoder\'s to rea
   const alone = frameOf([0x00, 0x00], [[2, block.length, block, true]]);
   assert.equal(inflateSync(afterText).toString(), 'abbbbb');
   assert.deepEqual([...inflateSync(alone)], [0, 0, 0, 0]);
-  // A frame that states its size, or has a checksum, is held to it all the same.
+  // A stated size catches it only when the length is another: a frame that states five
+  // bytes is refused, and one made to state four is taken, zero bytes and all.
   const stated = frameOf([0x20, 0x05], [[2, block.length, block, true]]);
   assert.throws(() => inflateSync(stated), refusedWith(damagedZstd));
+  assert.deepEqual([...inflateSync(frameOf([0x80, 0x00, 4, 0, 0, 0], [[2, block.length, block, true]]))], [0, 0, 0, 0]);
+  // A checksum catches it, unless it is made for the zero bytes too.
   const checked = Buffer.concat([frameOf([0x04, 0x00], [[2, block.length, block, true]]), Buffer.from([1, 2, 3, 4])]);
   assert.throws(() => inflateSync(checked), refusedWith(damagedZstd));
   if (typeof zlib.zstdDecompressSync === 'function') {
