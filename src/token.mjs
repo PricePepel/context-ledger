@@ -294,13 +294,13 @@ export function emptyIfOwnRecord(path, line) {
 }
 
 // Node's lstat (a \\?\ path) speaks for the .NET read (legacy path handling) only for one
-// spelling both take as is: resolved and absolute, no control or format character, no
-// colon after the drive, no name ending in a dot or whitespace (.NET trims those, so
-// C:\data.\x opens C:\data\x). Any other path goes to PowerShell as before H31.
-const plainPath = path => resolve(path) === path && !/\p{C}/u.test(path) && !path.includes(':', 2)
-  && path.split('\\').every(name => !/[\s.]$/u.test(name));
+// spelling both take as is: resolved, on a drive letter (not UNC), no control or format
+// character, no colon after the drive, no name ending in a dot or whitespace (.NET trims
+// those: C:\data.\x opens C:\data\x). Any other path goes to PowerShell as before H31.
+const plainPath = path => resolve(path) === path && /^[A-Za-z]:\\/u.test(path) && !/\p{C}/u.test(path)
+  && !path.includes(':', 2) && path.split('\\').every(name => !/[\s.]$/u.test(name));
 // True only when nothing is at this path or a folder above it is missing. An lstat still
-// out after 2 s (a stalled network share) leaves the answer to PowerShell and its bound.
+// out after 2 s (a mapped drive that stalls) leaves the answer to PowerShell's bound.
 const missing = path => new Promise(settle => {
   const timer = setTimeout(settle, 2000, false);
   lstat(path).then(() => false, error => error?.code === 'ENOENT' || error?.code === 'ENOTDIR')

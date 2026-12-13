@@ -47,6 +47,24 @@ test('H31: the counter sees asynchronous and synchronous child processes', async
   assert.equal(started, 2);
 });
 
+// Replaces lstat (as token.mjs sees it) with one that never answers and records each
+// call; restored when the test ends, even if a read never settles (Codex round 4).
+function stalledLstat(t) {
+  const promises = createRequire(import.meta.url)('node:fs/promises');
+  const original = promises.lstat;
+  t.after(() => {
+    promises.lstat = original;
+    syncBuiltinESMExports();
+  });
+  const asked = [];
+  promises.lstat = target => {
+    asked.push({ target, at: Date.now() });
+    return new Promise(() => {});
+  };
+  syncBuiltinESMExports();
+  return asked;
+}
+
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), 'context-ledger-h31-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -102,22 +120,27 @@ test('H31: on Windows a name ending in a dot or space is left to the PowerShell 
 
 // Codex round 3: an lstat that stalls (a network share that stops answering) must not
 // add its wait to PowerShell's 30 s bound; after 2 s the read is left to PowerShell.
-test('H31: on Windows an lstat that does not answer leaves the read to PowerShell', { skip: process.platform !== 'win32' }, async t => {
+test('H31: on Windows an lstat that does not answer leaves the read to PowerShell', { skip: process.platform !== 'win32', timeout: 60_000 }, async t => {
   const directory = await temporary(t);
   const path = tokenFileFor(join(directory, 'none.sqlite'), 4317);
-  const promises = createRequire(import.meta.url)('node:fs/promises');
-  const original = promises.lstat;
-  promises.lstat = () => new Promise(() => {});
-  syncBuiltinESMExports();
-  try {
-    const began = Date.now();
-    const read = await processesStarted(() => readTokenFile(path));
-    assert.deepEqual(read, { value: undefined, started: 1 });
-    assert.ok(Date.now() - began >= 1900, 'waited for the lstat first');
-  } finally {
-    promises.lstat = original;
-    syncBuiltinESMExports();
-  }
+  const asked = stalledLstat(t);
+  let spawnedAt;
+  const spawned = () => { spawnedAt ??= Date.now(); };
+  subscribe('child_process', spawned);
+  t.after(() => unsubscribe('child_process', spawned));
+  const read = await processesStarted(() => readTokenFile(path));
+  assert.deepEqual(read, { value: undefined, started: 1 });
+  assert.deepEqual(asked.map(call => call.target), [path], 'the path went to lstat first');
+  assert.ok(spawnedAt - asked[0].at >= 1900, `PowerShell started ${spawnedAt - asked[0].at} ms after the lstat, not before its 2 s ran out`);
+});
+
+test('H31: on Windows a UNC path is left to the PowerShell read, with no lstat', { skip: process.platform !== 'win32', timeout: 60_000 }, async t => {
+  // Codex round 4: an lstat that stalls on a share keeps its native request, and so the
+  // process, alive; a UNC path never starts one. The share name is synthetic.
+  const asked = stalledLstat(t);
+  const read = await processesStarted(() => readTokenFile('\\\\h31-no-such-host.invalid\\share\\ledger.sqlite.4317.token'));
+  assert.deepEqual(read, { value: undefined, started: 1 });
+  assert.deepEqual(asked, []);
 });
 
 test('H31: a token file that exists is still read through its private-file checks', async t => {
