@@ -30,10 +30,10 @@ test('U13: the demo shows the orchestration preview; the live console neither sh
   await page.goto('/console/');
   await expect(page.locator('#office')).toBeVisible();
   await expect(panel).toBeHidden();
-  // Give the live page time to poll once, then check it never asked for the panel's code
-  // (its stylesheet is linked from the page, like the others, and holds no script).
+  // Give the live page time to poll once, then check it never asked for the panel's
+  // code or its stylesheet (Codex review: the panel adds the stylesheet in demo mode).
   await page.waitForTimeout(500);
-  expect(seen.filter(entry => /orchestra[^/]*\.mjs$/u.test(entry))).toEqual([]);
+  expect(seen.filter(entry => entry.includes('orchestra'))).toEqual([]);
   expect(seen.filter(entry => !entry.startsWith('GET '))).toEqual([]);
 });
 
@@ -119,7 +119,10 @@ test('U13: a briefing is quoted data, escaped, with the command that would run',
   expect(text).toContain('\\u202e');
   await expect(task.locator('.dispatch-command')).toContainText('claude -p --output-format stream-json');
   await expect(task.locator('.dispatch-stdin')).toContainText('standard input');
+  // A step rebuilds the cards; what the person opened stays open.
+  await page.locator('#orchestra-step').click();
+  await expect(task.locator('.briefing')).toBeVisible();
   const codex = card(page, 'supersession-fields');
   await codex.locator('summary').click();
-  await expect(codex.locator('.dispatch-command')).toContainText('codex exec --json --sandbox workspace-write');
+  await expect(codex.locator('.dispatch-command')).toContainText('codex exec --json --profile orchestra-sol --sandbox workspace-write');
 });

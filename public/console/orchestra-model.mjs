@@ -13,7 +13,7 @@ export const workers = {
   'claude-opus': { agent: 'claude', label: 'Claude Code · Opus 5.5', alias: 'opus' },
   'claude-sonnet': { agent: 'claude', label: 'Claude Code · Sonnet 5.5', alias: 'sonnet' },
   'claude-haiku': { agent: 'claude', label: 'Claude Code · Haiku 5.5', alias: 'haiku' },
-  'codex-sol': { agent: 'codex', label: 'Codex · GPT-6.1 Sol' },
+  'codex-sol': { agent: 'codex', label: 'Codex · GPT-6.1 Sol', profile: 'orchestra-sol' },
 };
 
 export const reviewerInfo = {
@@ -120,10 +120,12 @@ export function addTask(state, input) {
 export function readiness(task) {
   const evidence = task?.evidence;
   const reasons = [];
-  if (!evidence || !Number.isSafeInteger(evidence.passed) || !Number.isSafeInteger(evidence.failed)) reasons.push('The tests have not run yet.');
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  // Codex review: counts that cannot happen (negative, fractional) are no evidence either.
+  if (!evidence || !count(evidence.passed) || !count(evidence.failed)) reasons.push('The tests have not run yet, or their counts cannot be read.');
   else {
     if (evidence.failed > 0) reasons.push(`${evidence.failed} ${evidence.failed === 1 ? 'test fails' : 'tests fail'}.`);
-    if (evidence.passed + evidence.failed === 0) reasons.push('No tests ran.');
+    if (evidence.passed === 0) reasons.push('No test passed.');
     if (evidence.testFilesChanged !== false) reasons.push('The worker changed a test file. A person must look before this can be merged.');
   }
   return { ready: reasons.length === 0, reasons };
@@ -205,8 +207,10 @@ export function workerPrompt(task) {
     'You are a worker on one task in this repository.',
     `Work only in the worktree ${task.worktree}, on the branch ${task.branch}. Do not push, merge or switch branches.`,
     '', `Task: ${visibleText(task.title)}`,
-    '', 'Spec:', visibleText(task.spec),
-    '', 'Definition of done:', visibleText(task.done),
+    // Codex review: the spec and the definition of done are fenced too, so a fence or a
+    // heading typed into them cannot swallow the rules that follow.
+    '', 'Spec:', fence(task.spec),
+    '', 'Definition of done:', fence(task.done),
     '', 'Rules:',
     `- Do not edit anything under ${task.testPaths.join(', ')}. The coordinator runs \`${task.testCommand}\` after you finish and checks that those files did not change.`,
     '- End with the commands you ran and their output, not a claim that the tests pass.',
@@ -219,9 +223,12 @@ export function dispatchCommand(task) {
   const worker = workers[task.worker];
   const stdin = workerPrompt(task);
   if (worker.agent === 'codex') {
-    return { program: 'codex', args: ['exec', '--json', '--sandbox', 'workspace-write', '-C', task.worktree, '-'], cwd: task.worktree, stdin };
+    // The profile names the model (GPT-6.1 Sol) in ~/.codex/config.toml; its ID was not verified.
+    return { program: 'codex', args: ['exec', '--json', '--profile', worker.profile, '--sandbox', 'workspace-write', '-C', task.worktree, '-'], cwd: task.worktree, stdin };
   }
-  const frozen = task.testPaths.flatMap(path => [`Edit(${path}**)`, `Write(${path}**)`]).join(' ');
+  // Edit rules cover every built-in tool that edits files. A shell command can still write,
+  // so the coordinator checks the tests itself (docs/orchestration-panel.md, section 3.4).
+  const frozen = task.testPaths.map(path => `Edit(${path}**)`).join(' ');
   return {
     program: 'claude',
     args: ['-p', '--output-format', 'stream-json', '--verbose', '--model', worker.alias, '--permission-mode', 'acceptEdits', '--disallowedTools', frozen],

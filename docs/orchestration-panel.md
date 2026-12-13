@@ -58,14 +58,14 @@ There is no merge route. Merging stays a person's act in git or on GitHub.
 
 The command comes from `dispatchCommand` in `orchestra-model.mjs`, the same function the preview shows, so the preview and a future server cannot drift apart:
 
-- **Claude Code:** `claude -p --output-format stream-json --verbose --model <opus|sonnet|haiku> --permission-mode acceptEdits --disallowedTools "Edit(tests/**) Write(tests/**)"`, run in the task's worktree. Checked against `claude --help` of Claude Code 2.1.114 on 2026-12-12.
-- **Codex:** `codex exec --json --sandbox workspace-write -C <worktree> -`, where `-` reads the prompt from standard input. Checked against `codex exec --help` of codex-cli 0.171.0 on 2026-12-12. The plan says to upgrade past 0.175; the flags must be checked again then. GPT-6.1 Sol is chosen through a Codex profile, not a flag, because its model ID was not verified.
+- **Claude Code:** `claude -p --output-format stream-json --verbose --model <opus|sonnet|haiku> --permission-mode acceptEdits --disallowedTools "Edit(tests/**)"`, run in the task's worktree. Checked against `claude --help` of Claude Code 2.1.114 on 2026-12-12. An `Edit` rule covers every built-in tool that edits files, but not a shell command that writes one. It makes an honest worker's mistake less likely; it is not a boundary (section 3.4 is).
+- **Codex:** `codex exec --json --profile orchestra-sol --sandbox workspace-write -C <worktree> -`, where `-` reads the prompt from standard input. Checked against `codex exec --help` of codex-cli 0.171.0 on 2026-12-12. The plan says to upgrade past 0.175; the flags must be checked again then. The `orchestra-sol` profile in `~/.codex/config.toml` names GPT-6.1 Sol, whose model ID was not verified, so the routing the panel shows is the one that runs.
 
 Rules for the server:
 
 - **Prompt on standard input.** Never in the arguments, so nothing in a spec or briefing can become a flag, and Windows' 32 KB command-line limit does not cut it.
 - **No shell.** `spawn` with `shell: false`. On Windows both CLIs are `.cmd` shims, which Node only runs through a shell. The server resolves the shim to its `node <script>` and spawns that.
-- **Environment allowlist** (`workerEnv`): PATH, the home and profile folders, temp, locale and the Windows system variables, nothing else. Anything whose name looks like a token, key, secret or password is dropped even if allowlisted. The ledger's own token never reaches a worker. The CLIs sign in from their own credential stores.
+- **Environment allowlist** (`workerEnv`): PATH, the home and profile folders, temp, locale and the Windows system variables, nothing else. Anything whose name looks like a token, key, secret or password is dropped even if allowlisted. Values are copied as they are, so the allowlist holds only paths and system settings. The ledger's token is never put in a worker's environment. **This is not isolation:** a worker that runs as the same OS user can still read the home folder, where the CLIs keep their sign-ins, git and `gh` keep theirs, and the ledger keeps its token file. Only a separate OS account or a VM without those credentials removes that (decision 3).
 - **Worktree per task**, cut from `origin/main` by the server with `git worktree add`, under `.claude/worktrees/<slug>` for Claude and `../context-ledger-<slug>` for Codex, as the repository's rules already ask. Ports and databases are not isolated by worktrees, so the prompt names a port and a database path for each worker.
 - **Caps:** at most three open tasks (a setting, default 3), a wall-clock limit per worker, and for Claude `--max-budget-usd`. Codex has no spend flag; its limit is the wall clock.
 - **Nothing autostarts.** Dispatch is off until the person turns it on for a run of the server (`start --dispatch`), and every worker starts from a click.
@@ -78,7 +78,14 @@ Rules for the server:
 
 - `stream-json` and `codex exec --json` both print one JSON event per line. The server keeps the last few events of each worker, and the panel shows the latest one as text. A worker ends with a result event (Claude) or `turn.completed` (Codex), or by exiting.
 - When a worker ends, its transcript is imported into the ledger as any other session is, from the path its CLI reports. The worker's own graph is its hand-off, and it is the "latest cited graph" on the card.
-- **The coordinator runs the tests, not the worker.** The server runs the command the task names in the worktree and stores the command, its exit status and the counts. It then compares the test paths against the dispatch base (`git diff --name-only <base> -- <test paths>`) and flags any change. This is the git-level gate the plan asks for: Claude hooks do not run under `--bare`, and a worker can skip git hooks.
+- **The coordinator runs the tests, not the worker, and treats the run as untrusted code.** A worker controls everything in its worktree, including package scripts, test setup and runner configuration, so running "the tests" there runs the worker's code with the server's rights (Codex review, high). Instead:
+  1. The test command is the coordinator's, fixed per repository in the server's settings, never read from the task or the worktree.
+  2. The worker's change is taken as a commit. The server records its SHA and checks it out into a fresh, throwaway checkout.
+  3. The test paths and the runner's configuration (`package.json`, lockfile, test config) are overwritten there from the dispatch base, so the tests that run are the reviewed ones, whatever the worker did to its copy. `git status --porcelain` before the run catches untracked additions.
+  4. The run happens in an isolated runner: a restricted environment as in `workerEnv`, no network, a wall-clock limit, and for unattended use a container or VM.
+  5. The evidence (command, exit status, counts, SHA) is bound to that SHA. A later commit on the branch makes it stale.
+  
+  Separately, `git diff --name-only <base> <sha> -- <test paths>` flags a worker that changed test files, which a person then reads. That check alone cannot prove which tests ran, since a test can be changed and restored, which is why step 3 exists. Claude hooks do not run under `--bare`, and a worker can skip git hooks, so none of this relies on hooks.
 - The cross-model review is a second, read-only dispatch, using the commands in AGENTS.md section 7 (`claude -p --permission-mode plan`, `codex exec --sandbox read-only`). Its verdict is stored next to the test evidence and never moves the task.
 
 ### 3.5 Threats
@@ -87,9 +94,10 @@ Rules for the server:
 | --- | --- | --- |
 | A web page or another local program starts workers | Loopback only, Host and Origin checks, the start route needs a browser session and a same-origin fetch, dispatch off unless turned on | Same-user malware can already run the CLIs |
 | An agent with the ledger's MCP access starts workers | No MCP tool for dispatch; the bearer token cannot start a worker | None known |
-| Poisoned memory steers a worker | The briefing is fenced and labelled as data; the worker cannot merge or push; tests and a person decide | A worker can still be misled inside its worktree |
+| Poisoned memory steers a worker | The briefing, spec and definition of done are each fenced, the briefing labelled as data; tests from the base snapshot and a person decide | The fence marks where text came from; it does not stop a model from following it. The prompt's "do not push or merge" is a request: as the same OS user, a worker can use the user's git and `gh` credentials. Only a separate account or VM, or branch protection that needs a person's approval, enforces it |
 | A worker leaks secrets | Environment allowlist; no ledger token; workers get the graph IDs they need, not the whole ledger | A worker reads files the OS lets it read; Claude's sandbox is not a boundary on Windows, so unattended runs belong in a VM |
-| A worker edits the tests that judge it | `--disallowedTools` for Claude, the git diff check for both | A worker can still write weak code that passes |
+| A worker edits the tests, or the runner, that judge it | Tests and runner config restored from the base before the run, the coordinator's own command, an isolated runner; the git diff flags changes for a person | A worker can still write weak code that passes |
+| The test run executes the worker's code | Throwaway checkout, restricted environment, no network, time limit; a container or VM for unattended use | Without a VM the run has the OS user's file access |
 | Cost runs away | Three open tasks, wall clock, Claude's budget flag | Codex spend is bounded by time only |
 | Argument or shell injection from a spec | Prompt on stdin, `shell: false`, fixed argument list | None known |
 
@@ -102,7 +110,7 @@ The lethal trifecta (private data, untrusted content, a way out) is present once
 3. **Permission level for workers:** `acceptEdits` and `workspace-write` (proposed), or something stricter, and whether unattended runs must happen in a VM.
 4. **Cost caps:** a dollar cap per Claude worker, a wall-clock cap per worker, and the open-task cap (proposed: 3).
 5. **Terms:** whether a `claude -p` that the ledger starts counts as a third-party harness under Anthropic's billing since 2026-04-04. The plan marks this as unclear.
-6. **Where the test command comes from:** named per task by the person (proposed), or read from the repository.
+6. **The test command:** one per repository, set in the server's settings by the person (proposed). It is never read from the task or from the worker's worktree.
 
 ## 5. Cards that would follow
 

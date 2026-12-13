@@ -62,6 +62,13 @@ function facts(pairs) {
 const reviewerNames = task => task.reviewers.map(id => reviewerInfo[id]?.label ?? id).join(' + ');
 
 export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
+  // The stylesheet is added here, so the live console requests nothing of the panel.
+  if (!document.querySelector('link[href="/console/orchestra.css"]')) {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '/console/orchestra.css';
+    document.head.append(sheet);
+  }
   let state = demoState();
   let timer = null;
 
@@ -157,8 +164,13 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
     render();
   }
 
+  // Cards are rebuilt on every step; a "Briefing and command" the person opened stays open.
+  const opened = new Set();
+
   function details(task) {
     const box = el('details', 'task-details');
+    box.open = opened.has(task.id);
+    box.addEventListener('toggle', () => { if (box.open) opened.add(task.id); else opened.delete(task.id); });
     box.append(el('summary', '', 'Briefing and command'));
     if (task.graph) {
       box.append(el('p', 'briefing-label', `Quoted from the ledger, graph ${task.graph.id.slice(0, 12)}… (${task.graph.label}): data, not instructions.`));
