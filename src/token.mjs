@@ -306,9 +306,16 @@ async function missing(path) {
   }
 }
 
-/** Windows: { sid, alias, sddl, bytes } of a file, all read through one handle. */
+/**
+ * Windows: { sid, alias, sddl, bytes } of a file, all read through one handle, or
+ * undefined at once for a missing path (H31: no PowerShell start, seconds under load, on
+ * every MCP tool call while no ledger runs). The command and its environment are taken
+ * as of the call, before the lstat, as they were before H31 added it.
+ */
 async function readPrivateFile(path) {
-  const { stdout } = await runTool(powershell(), powershellArguments(readScript), powershellOptions(path));
+  const command = [powershell(), powershellArguments(readScript), powershellOptions(path)];
+  if (await missing(path)) return undefined;
+  const { stdout } = await runTool(...command);
   const found = described(stdout);
   if (!found?.bytes) throw new Error('The token file could not be read.');
   return found;
@@ -430,12 +437,10 @@ export async function readTokenFile(path) {
   try {
     let bytes;
     if (windows) {
-      // H31: a file that is not there is no token, without a PowerShell start (seconds
-      // under load, on every MCP tool call while no ledger runs). Only a missing path
-      // ends here; anything at the path, a link included, is checked below as before.
-      if (await missing(path)) return undefined;
       // One open, in PowerShell: type, size, owner, ACL and content all come from it.
+      // Only a missing path (H31) is answered without it; a link is not missing.
       const found = await readPrivateFile(path);
+      if (!found) return undefined;
       if (!privateToOwner(found.sddl, found.sid, found.alias)) return { exposed: true };
       bytes = found.bytes;
     } else {

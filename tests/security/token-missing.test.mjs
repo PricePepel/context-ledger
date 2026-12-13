@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,18 +13,39 @@ import { restrictToOwner } from '../helpers/ledger-auth.mjs';
 // every MCP test) each call waited for a PowerShell start, 5 to 9 s each on a loaded
 // machine, and tests/mcp/paging.test.mjs ran past the 300 s timeout. Synthetic data only.
 
-// Counts the child processes this process starts while `run` is awaited.
+// Counts the child processes this process starts while `run` is awaited: the channel
+// sees every ChildProcess (spawn, execFile, exec, fork); the synchronous calls make none,
+// so they are wrapped (Codex review round 1).
+const childProcess = createRequire(import.meta.url)('node:child_process');
+const synchronous = ['spawnSync', 'execFileSync', 'execSync'];
 async function processesStarted(run) {
   let started = 0;
   const count = () => { started += 1; };
+  const originals = synchronous.map(name => childProcess[name]);
+  synchronous.forEach((name, index) => {
+    childProcess[name] = (...args) => { count(); return originals[index](...args); };
+  });
+  syncBuiltinESMExports();
   subscribe('child_process', count);
   try {
     const value = await run();
     return { value, started };
   } finally {
     unsubscribe('child_process', count);
+    synchronous.forEach((name, index) => { childProcess[name] = originals[index]; });
+    syncBuiltinESMExports();
   }
 }
+
+test('H31: the counter sees asynchronous and synchronous child processes', async () => {
+  // A namespace import reads the live binding, as token.mjs's named imports do.
+  const tools = await import('node:child_process');
+  const { started } = await processesStarted(async () => {
+    tools.execFileSync(process.execPath, ['-e', '0']);
+    await new Promise((resolve, reject) => tools.execFile(process.execPath, ['-e', '0'], error => (error ? reject(error) : resolve())));
+  });
+  assert.equal(started, 2);
+});
 
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), 'context-ledger-h31-'));
