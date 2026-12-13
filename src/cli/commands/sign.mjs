@@ -2,7 +2,7 @@
 // `reviews verify`, `redact`), moved from cli.mjs without edits apart from the import lines
 // and the export keyword. Signing reads the session through the one read-only store helper.
 import { handoffMarkdown } from '../../handoff.mjs';
-import { redactSession } from '../../secrets.mjs';
+import { redactSession } from '../../redact-session.mjs';
 import { buildBundle, ledgerDatabasePath, loadSigningKey, signingKeyPath, verifyBundle, writeBundle } from '../../sign.mjs';
 import { inlineText, terminalJson, terminalLabel } from '../../text.mjs';
 import { openCurrentStore } from '../common.mjs';
