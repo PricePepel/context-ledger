@@ -112,7 +112,9 @@ test('E1.6: a title is a suggestion label, never markup, with hidden characters 
   await expect(options.nth(2)).toHaveAttribute('label', ['leo · plan ', 'u202e10-21-6202 · 2026-12-01 · v2'].join(String.fromCodePoint(0x5c)));
   expect(await page.locator('#graph-options *:not(option)').count()).toBe(0);
 
-  // A list that fails keeps what was there and writes nothing on the page.
+  // A list that fails keeps what was there and writes nothing on the page. The archive search
+  // starts on load and fills `main` on its own, so it must settle before the page is compared.
+  await expect(page.locator('#search-status')).not.toHaveText(/^Searching/u);
   const before = await page.locator('main').innerText();
   answer = { status: 500 };
   await refocus();
