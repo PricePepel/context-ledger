@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,6 +81,30 @@ test('H20g: write routes refuse a foreign Host, a missing token and a foreign Or
     assert.equal(foreignOrigin.status, 403, name);
     assert.deepEqual(foreignOrigin.body, { error: `${route.operation} requires the same origin.` }, name);
   }
+
+  // Coordinator's condition (2): auth now reaches the handlers through
+  // src/server/state.mjs, so every route of the pre-split table (the fixture) is tried
+  // without credentials and with a foreign Host. Only POST /api/session is open without
+  // the token, by design; it still refuses a foreign Host.
+  const fixture = JSON.parse(await readFile(new URL('../fixtures/server-routes.json', import.meta.url), 'utf8')).routes;
+  const open = [];
+  for (const entry of fixture) {
+    const [method, source] = entry.split(' ');
+    const path = source.startsWith('^')
+      ? source.replace(/^\^|\$$/gu, '').replaceAll('([a-f0-9]{64})', 'b'.repeat(64)).replaceAll('\\/', '/')
+      : source;
+    const headers = method === 'GET' || method === 'DELETE' ? { Origin: origin } : { Origin: origin, 'Content-Type': 'application/json' };
+    const body = method === 'POST' ? '{}' : undefined;
+    const foreign = await raw(port, { method, path, body, headers: { ...token, ...headers, Host: `evil.example:${port}` } });
+    assert.equal(foreign.status, 403, `${entry} with a foreign Host`);
+    assert.deepEqual(foreign.body, { error: 'Unrecognized local host.' }, entry);
+    const bare = await raw(port, { method, path, body, headers });
+    // The token check answers 401 with this header; POST /api/session's own 401 for a bad
+    // code has none.
+    if (bare.status !== 401 || bare.headers['www-authenticate'] !== 'Bearer realm="Context Ledger"') open.push(entry);
+  }
+  assert.deepEqual(open, ['POST /api/session'], 'every other route needs the token or a browser session');
+  assert.ok(fixture.length >= 30, 'the fixture lists the API routes');
 
   // Nothing was written or deleted: the seeded session is still there and is the only one,
   // and every other list is still empty. (The refused round and swarm run carried an
