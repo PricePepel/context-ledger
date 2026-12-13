@@ -8,7 +8,7 @@
 //   node evals/review-memory/run.mjs --arm prompt|ledger --out <dir> [--rounds 3] [--label a]
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { overlap, titleWords } from '../../src/code-reviews.mjs';
@@ -242,12 +242,34 @@ export function trialSettings(argv, saved) {
 }
 
 /**
- * One trial of eval 3. review stands in for the Codex CLI in tests. --resume continues a trial
- * paused for adjudication, with one --decide per held finding (r13.1). It starts that round's
- * author turn again from the round's reviewed commit, so a resume interrupted after its fix
- * commit, or after a failed resolution, can simply be run again (r14.3).
+ * Writes JSON to a sibling temporary file and then renames it over the target, so a write that
+ * is interrupted leaves the previous report, the resume checkpoint, readable (Codex CR1 round 15,
+ * r15.1). write and rename stand in for the file system in tests.
  */
-export async function runTrial(argv, { review = codexReview } = {}) {
+export function writeJsonAtomically(path, value, { write = writeFileSync, rename = renameSync } = {}) {
+  const temporary = `${path}.tmp`;
+  write(temporary, JSON.stringify(value, null, 2));
+  rename(temporary, path);
+}
+
+/**
+ * True when the ledger does not already end with this resolution for the finding. A retried author
+ * turn recreates the same fix commit (fixed dates), so a resolution recorded before an interruption
+ * is skipped rather than appended again, and the next brief shows one event per finding (r15.2).
+ */
+export function unrecorded(body, known) {
+  const last = known.find(finding => finding.id === body.finding)?.history?.at(-1);
+  return !last || last.status !== body.status || (last.commit ?? null) !== (body.commit ?? null);
+}
+
+/**
+ * One trial of eval 3. review stands in for the Codex CLI in tests, and beforeResolve lets a test
+ * interrupt the author turn. --resume continues a trial paused for adjudication, with one --decide
+ * per held finding (r13.1). It starts that round's author turn again from the round's reviewed
+ * commit, so a resume interrupted after its fix commit, or after a failed resolution, can simply
+ * be run again (r14.3, r15.2).
+ */
+export async function runTrial(argv, { review = codexReview, beforeResolve = () => {} } = {}) {
   const arm = optionIn(argv, 'arm');
   if (!['prompt', 'ledger'].includes(arm)) throw new Error('--arm must be prompt or ledger');
   if (!optionIn(argv, 'out')) throw new Error('--out <dir> is required');
@@ -257,7 +279,7 @@ export async function runTrial(argv, { review = codexReview } = {}) {
   const { out, repo, database } = scratchPaths(optionIn(argv, 'out'), arm, label);
   const project = `synth-${arm}-${label}`;
   const reportPath = join(out, `report-${arm}-${label}.json`);
-  const save = () => writeFileSync(reportPath, JSON.stringify(report, null, 2));
+  const save = () => writeJsonAtomically(reportPath, report);
   const planted = () => new Map(defects.map(defect => [defect.id, 'planted']));
   const resume = argv.includes('--resume');
   let report;
@@ -272,7 +294,7 @@ export async function runTrial(argv, { review = codexReview } = {}) {
     const previous = report.rounds.at(-2)?.defectsAfter;
     state = previous ? new Map(Object.entries(previous)) : planted();
     // Back to the commit the paused round reviewed: a fix an interrupted resume committed is undone
-    // and applied again; resolutions recorded again are later events with the same outcome.
+    // and applied again as the same commit, and resolutions already recorded are skipped (r15.2).
     git(repo, 'config', 'core.autocrlf', 'false');
     git(repo, 'reset', '-q', '--hard', paused.head);
     save();
@@ -289,13 +311,21 @@ export async function runTrial(argv, { review = codexReview } = {}) {
   const ledger = await startLedger(database);
   // The author's turn for a round, then its log line; true when the trial should stop.
   const finish = async entry => {
+    const known = (await ledger.call(`/api/code-reviews?project=${project}&card=${card}`)).thread.findings;
+    // Fixed dates per round: the same fixes on the same reviewed commit give the same commit hash.
+    const when = `${1767225600 + entry.round * 60} +0000`;
     entry.held = await authorTurn(entry.findings, state, {
       fix: change => applyFix(repo, change),
       commit: () => {
-        git(repo, '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${entry.round} findings`);
+        execFileSync('git', ['-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', 'commit', '-q', '-am', `Fix round ${entry.round} findings`],
+          { cwd: repo, env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
         return git(repo, 'rev-parse', '--short', 'HEAD');
       },
-      resolve: body => ledger.call('/api/code-reviews/resolutions', { project, card, ...body }),
+      resolve: async body => {
+        if (!unrecorded(body, known)) return;
+        await beforeResolve(body);
+        await ledger.call('/api/code-reviews/resolutions', { project, card, ...body });
+      },
     });
     delete entry.paused;
     delete report.paused;

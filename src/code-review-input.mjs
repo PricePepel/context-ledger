@@ -3,7 +3,8 @@
 // before anything is stored, and every error is a fixed sentence that echoes no value.
 import { InputError } from './errors.mjs';
 import { resultSize } from './paging.mjs';
-import { copyBudgetMessage, findSecrets, redactSession } from './secrets.mjs';
+import { findSecrets, redactSession } from './redact-session.mjs';
+import { copyBudgetMessage } from './secret-copies.mjs';
 import { terminalJson } from './text.mjs';
 
 export const severities = ['high', 'medium', 'low'];
