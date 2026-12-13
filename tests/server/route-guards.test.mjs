@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
+
+// Card H20g: the route split moves every handler out of src/server.mjs. A sample of
+// write routes must still be refused for a foreign Host, a missing token and a foreign
+// Origin, and none of those refusals may reach the store. Synthetic data only.
+const writes = [
+  { method: 'POST', path: '/api/import', operation: 'Import' },
+  { method: 'POST', path: '/api/graphs', operation: 'Graph publication' },
+  { method: 'POST', path: '/api/artifacts', operation: 'Artifact registration' },
+  { method: 'DELETE', path: `/api/sessions/${'a'.repeat(64)}`, operation: 'Deleting a session' },
+  { method: 'POST', path: '/api/rooms', operation: 'Opening a room' },
+  { method: 'POST', path: '/api/latent/read', operation: 'A latent read' },
+  { method: 'POST', path: '/api/swarm/runs', operation: 'Starting a swarm run' },
+];
+
+function raw(port, { method, path, headers }) {
+  return new Promise((resolve, reject) => {
+    const body = method === 'POST' ? '{}' : undefined;
+    const request = httpRequest({ host: '127.0.0.1', port, method, path, agent: false,
+      headers: { Host: `127.0.0.1:${port}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => { const text = Buffer.concat(chunks).toString('utf8'); try { resolve({ status: response.statusCode, headers: response.headers, body: JSON.parse(text) }); } catch { reject(new Error(`${method} ${path} ${response.statusCode}: ${text.slice(0, 200)}`)); } });
+    });
+    request.on('error', reject);
+    if (body) request.write(body);
+    request.end();
+  });
+}
+
+test('H20g: write routes refuse a foreign Host, a missing token and a foreign Origin, and change nothing', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ledger-route-guards-'));
+  const database = join(directory, 'ledger.sqlite');
+  const child = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: '0', CONTEXT_LEDGER_DB: database }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const ended = once(child, 'exit').catch(() => {});
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await ended;
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
+  let output = '';
+  let port;
+  for await (const chunk of child.stdout) {
+    output += chunk;
+    const match = output.match(/listening at http:\/\/127\.0\.0\.1:(\d+)/u);
+    if (match) { port = Number(match[1]); break; }
+  }
+  assert.ok(port, 'the server started: ' + output);
+  const token = bearer(await ledgerToken(database, port));
+  const origin = `http://127.0.0.1:${port}`;
+
+  for (const route of writes) {
+    const name = `${route.method} ${route.path}`;
+    const foreignHost = await raw(port, { ...route, headers: { ...token, Host: `evil.example:${port}`, Origin: origin } });
+    assert.equal(foreignHost.status, 403, name);
+    assert.deepEqual(foreignHost.body, { error: 'Unrecognized local host.' }, name);
+
+    const noToken = await raw(port, { ...route, headers: { Origin: origin } });
+    assert.equal(noToken.status, 401, name);
+    assert.equal(noToken.headers['www-authenticate'], 'Bearer realm="Context Ledger"', name);
+
+    const foreignOrigin = await raw(port, { ...route, headers: { ...token, Origin: 'http://evil.example' } });
+    assert.equal(foreignOrigin.status, 403, name);
+    assert.deepEqual(foreignOrigin.body, { error: `${route.operation} requires the same origin.` }, name);
+  }
+
+  // Nothing was written: every list is still empty.
+  for (const [path, key] of [['/api/sessions', 'sessions'], ['/api/graphs', 'graphs'], ['/api/artifacts', 'artifacts'], ['/api/rooms', 'rooms']]) {
+    const listed = await raw(port, { method: 'GET', path, headers: token });
+    assert.equal(listed.status, 200, path);
+    assert.deepEqual(listed.body[key], [], path);
+  }
+});
