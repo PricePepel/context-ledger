@@ -1,7 +1,9 @@
 // Card E3: what is connected, for `context-ledger doctor` and GET /api/status. Every probe
 // here reads a file or asks a loopback address; none starts a program. Probed servers'
 // text never reaches a reason: reasons are fixed phrases, and model IDs are kept only when
-// they are short strings (they are escaped wherever they are printed).
+// they are short strings (they are escaped wherever they are printed). The status names
+// no file or folder (the coordinator's rule for status output): `doctor` prints the paths
+// it works out from its own environment (localPaths).
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { homeOf } from './install/common.mjs';
@@ -113,20 +115,21 @@ export const registered = {
 };
 
 async function agentStatus(key, path) {
-  if (path === undefined) return { state: 'failed', config: null, reason: reasons.noHome };
+  if (path === undefined) return { state: 'failed', reason: reasons.noHome };
   let text;
   try {
     text = await readSmall(path);
   } catch (error) {
-    return { state: 'failed', config: path, reason: error?.code === 'ENOENT' ? reasons.noConfig : reasons.unreadableConfig };
+    return { state: 'failed', reason: error?.code === 'ENOENT' ? reasons.noConfig : reasons.unreadableConfig };
   }
-  return registered[key](text) ? { state: 'ok', config: path } : { state: 'failed', config: path, reason: reasons.notRegistered };
+  return registered[key](text) ? { state: 'ok' } : { state: 'failed', reason: reasons.notRegistered };
 }
 
 async function latentStatus(env, fetchImpl) {
   const setting = env.LATENT_URL ?? defaultLatentUrl;
   const url = loopbackUrl(setting);
-  if (url === undefined) return { state: 'off', url: String(setting), reason: reasons.notLoopback };
+  // The setting is not echoed: it could hold credentials (http://user:pass@host).
+  if (url === undefined) return { state: 'off', url: null, reason: reasons.notLoopback };
   const answer = await getJson(`${url}/latent/mappers`, fetchImpl);
   if (!answer.answered) return { state: 'off', url, reason: reasons.notAnswering };
   if (!answer.ok || !Array.isArray(answer.body?.pairs)) return { state: 'off', url, reason: reasons.unexpected };
@@ -172,28 +175,34 @@ export function hubFolder(env, home) {
 }
 
 async function hubStatus(folder) {
-  if (folder === undefined) return { state: 'off', folder: null, parts: 0, reason: reasons.noHome };
+  if (folder === undefined) return { state: 'off', parts: 0, reason: reasons.noHome };
   let entries;
   try {
     entries = await readdir(folder, { withFileTypes: true });
   } catch (error) {
-    return { state: 'off', folder, parts: 0, reason: error?.code === 'ENOENT' ? reasons.noFolder : reasons.unreadableFolder };
+    return { state: 'off', parts: 0, reason: error?.code === 'ENOENT' ? reasons.noFolder : reasons.unreadableFolder };
   }
   const parts = entries.filter(entry => entry.isFile() && partFile.test(entry.name)).length;
-  return parts ? { state: 'ok', folder, parts } : { state: 'off', folder, parts, reason: reasons.noParts };
+  return parts ? { state: 'ok', parts } : { state: 'off', parts, reason: reasons.noParts };
+}
+
+/** The files and folder the probes read, for `doctor` to print; never sent by the route. */
+export function localPaths({ env = process.env, platform = process.platform } = {}) {
+  const home = homeFolder(env, platform);
+  return { claude: claudeConfigPath(env, home), codex: codexConfigPath(env, home), hub: hubFolder(env, home) };
 }
 
 /**
  * Everything but the ledger line, probed at once. `fetchImpl` and `platform` are for tests.
  */
 export async function collectStatus({ env = process.env, fetchImpl = fetch, platform = process.platform } = {}) {
-  const home = homeFolder(env, platform);
+  const paths = localPaths({ env, platform });
   const [claude, codex, latent, modelServer, hub] = await Promise.all([
-    agentStatus('claude', claudeConfigPath(env, home)),
-    agentStatus('codex', codexConfigPath(env, home)),
+    agentStatus('claude', paths.claude),
+    agentStatus('codex', paths.codex),
     latentStatus(env, fetchImpl),
     modelServerStatus(env, fetchImpl),
-    hubStatus(hubFolder(env, home)),
+    hubStatus(paths.hub),
   ]);
   const swarm = modelServer.state === 'ok' ? { state: 'ok', mode: 'live' } : { state: 'off', mode: 'simulated' };
   return { agents: { claude, codex }, latent, modelServer, swarm, hub };
@@ -213,9 +222,10 @@ export function checkedStatus(data) {
   if (version !== statusVersion || server?.state !== 'ok' || !['token', 'browser'].includes(server.via) || !count(server.port)) return undefined;
   for (const key of ['claude', 'codex']) {
     const agent = agents?.[key];
-    if (!agent || !states.has(agent.state) || !(agent.config === null || isText(agent.config)) || !reasonOk(agent, states)) return undefined;
+    if (!agent || !states.has(agent.state) || !reasonOk(agent, states)) return undefined;
   }
-  if (!latent || !optional.has(latent.state) || !isText(latent.url) || !reasonOk(latent, optional)) return undefined;
+  if (!latent || !optional.has(latent.state) || !(latent.url === null || isText(latent.url)) || !reasonOk(latent, optional)) return undefined;
+  if (latent.state === 'ok' && latent.url === null) return undefined;
   if (latent.state === 'ok' && !count(latent.mappers)) return undefined;
   if (!modelServer || !optional.has(modelServer.state) || !['default', 'set', 'off'].includes(modelServer.source)
     || !Array.isArray(modelServer.servers) || modelServer.servers.length > 64 || !reasonOk(modelServer, optional)) return undefined;
@@ -224,6 +234,6 @@ export function checkedStatus(data) {
       || entry.models.length > maxModelIds || !entry.models.every(id => isText(id, maxModelIdLength))) return undefined;
   }
   if (!swarm || !(swarm.state === 'ok' ? swarm.mode === 'live' : swarm.state === 'off' && swarm.mode === 'simulated')) return undefined;
-  if (!hub || !optional.has(hub.state) || !(hub.folder === null || isText(hub.folder)) || !count(hub.parts) || !reasonOk(hub, optional)) return undefined;
+  if (!hub || !optional.has(hub.state) || !count(hub.parts) || !reasonOk(hub, optional)) return undefined;
   return data;
 }

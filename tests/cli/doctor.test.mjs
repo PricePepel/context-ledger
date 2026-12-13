@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { doctorFailed, doctorLines, fixCommands } from '../../src/cli/commands/doctor.mjs';
-import { checkedStatus, collectStatus, hubFolder, modelIds, registered } from '../../src/status.mjs';
+import { checkedStatus, collectStatus, hubFolder, localPaths, modelIds, registered } from '../../src/status.mjs';
 import { printWelcome } from '../../src/welcome.mjs';
 
 const RLO = String.fromCodePoint(0x202e);
@@ -54,7 +54,7 @@ test('E3.2: an agent is registered only when its own config names the server', a
 
   const { env } = await fakeHome(t, { claude: registeredClaude, codex: '[mcp_servers.other]\n' });
   const status = await collectStatus({ env });
-  assert.equal(status.agents.claude.state, 'ok');
+  assert.deepEqual(status.agents.claude, { state: 'ok' }, 'no path in the status');
   assert.deepEqual({ state: status.agents.codex.state, reason: status.agents.codex.reason }, { state: 'failed', reason: 'not registered' });
 
   const { env: empty } = await fakeHome(t, { claude: '{ broken' });
@@ -65,12 +65,13 @@ test('E3.2: an agent is registered only when its own config names the server', a
 
 test('E3.2: a failing agent line ends with the install command of this copy', () => {
   const status = sampleStatus();
-  status.agents.codex = { state: 'failed', config: '/home/x/.codex/config.toml', reason: 'not registered' };
-  const checkout = doctorLines(status, { fix: fixCommands(false), checkedBy: 'ledger' });
+  status.agents.codex = { state: 'failed', reason: 'not registered' };
+  const paths = { codex: '/home/x/.codex/config.toml' };
+  const checkout = doctorLines(status, { fix: fixCommands(false), checkedBy: 'ledger', paths });
   const installed = doctorLines(status, { fix: fixCommands(true), checkedBy: 'ledger' });
   const codexLine = lines => lines.find(line => line.text.startsWith('Codex:'));
   assert.equal(codexLine(checkout).state, 'failed');
-  assert.match(codexLine(checkout).text, /Run: npm run ledger -- install --agent codex$/u);
+  assert.match(codexLine(checkout).text, /not registered in \/home\/x\/\.codex\/config\.toml, not registered\. Run: npm run ledger -- install --agent codex$/u);
   assert.match(codexLine(installed).text, /Run: context-ledger install --agent codex$/u);
   assert.equal(doctorFailed(status), true);
 });
@@ -84,8 +85,8 @@ test('E3.3: the latent runtime is ok when it lists its mappers, off otherwise', 
   const odd = await fakeServer(t, { '/latent/mappers': '<html>' });
   assert.equal((await collectStatus({ env: { ...env, LATENT_URL: odd } })).latent.reason, 'unexpected answer');
   let asked = false;
-  const remote = await collectStatus({ env: { ...env, LATENT_URL: 'http://example.com:4320' }, fetchImpl: async () => { asked = true; throw new Error('no'); } });
-  assert.equal(remote.latent.reason, 'not a loopback address');
+  const remote = await collectStatus({ env: { ...env, LATENT_URL: 'http://user:secret@example.com:4320' }, fetchImpl: async () => { asked = true; throw new Error('no'); } });
+  assert.deepEqual(remote.latent, { state: 'off', url: null, reason: 'not a loopback address' }, 'the setting, which could hold a password, is not echoed');
   assert.equal(asked, false, 'a remote LATENT_URL is never asked');
   const line = doctorLines({ ...sampleStatus(), latent: down.latent }, { fix: fixCommands(false), checkedBy: 'ledger' })
     .find(entry => entry.text.startsWith('Latent runtime:'));
@@ -134,16 +135,17 @@ test('E3.5: the hub library counts its part files', async t => {
   await writeFile(join(folder, `${sha('a')}.part`), 'x');
   await writeFile(join(folder, `${sha('b')}.part`), 'x');
   await writeFile(join(folder, 'notes.txt'), 'x');
-  assert.deepEqual((await collectStatus({ env: { ...env, LATENT_HUB: folder } })).hub, { state: 'ok', folder, parts: 2 });
+  assert.deepEqual((await collectStatus({ env: { ...env, LATENT_HUB: folder } })).hub, { state: 'ok', parts: 2 });
   const missing = await collectStatus({ env });
-  assert.deepEqual(missing.hub, { state: 'off', folder: join(home, '.context-ledger', 'mappers'), parts: 0, reason: 'no folder' });
+  assert.deepEqual(missing.hub, { state: 'off', parts: 0, reason: 'no folder' });
+  assert.equal(localPaths({ env }).hub, join(home, '.context-ledger', 'mappers'));
   await mkdir(join(home, 'empty'));
   assert.equal((await collectStatus({ env: { ...env, LATENT_HUB: join(home, 'empty') } })).hub.reason, 'no mapper parts');
   assert.equal(hubFolder({ LATENT_HUB: '~/m' }, home), join(home, 'm'), 'a leading ~ is the home folder, as in latent_hub pull');
 
-  const odd = { ...sampleStatus(), hub: { state: 'off', folder: `/tmp/a${ESC}]0;b`, parts: 0, reason: 'no folder' } };
+  const odd = { ...sampleStatus(), hub: { state: 'off', parts: 0, reason: 'no folder' } };
   const written = [];
-  await printWelcome({ title: 't', lines: doctorLines(odd, { fix: fixCommands(false), checkedBy: 'ledger' }) }, { stream: { isTTY: false, write: text => { written.push(text); } }, env: {} });
+  await printWelcome({ title: 't', lines: doctorLines(odd, { fix: fixCommands(false), checkedBy: 'ledger', paths: { hub: `/tmp/a${ESC}]0;b` } }) }, { stream: { isTTY: false, write: text => { written.push(text); } }, env: {} });
   const hubLine = written.find(text => text.startsWith('Hub library:'));
   assert.ok(hubLine.includes('/tmp/a\\u001b]0;b'), hubLine);
   assert.match(hubLine, /Run: cd runtime && python -m latent_hub pull --model <ORG\/NAME> --from <HTTPS_URL> --yes\n$/u);
@@ -184,10 +186,10 @@ function sampleStatus() {
   return {
     version: 1,
     server: { state: 'ok', port: 4317, via: 'token' },
-    agents: { claude: { state: 'ok', config: '/home/x/.claude.json' }, codex: { state: 'ok', config: '/home/x/.codex/config.toml' } },
+    agents: { claude: { state: 'ok' }, codex: { state: 'ok' } },
     latent: { state: 'off', url: 'http://127.0.0.1:4320', reason: 'not answering' },
     modelServer: { state: 'ok', source: 'set', servers: [{ url: 'http://127.0.0.1:8000/v1', state: 'ok', models: ['example/model-7b'] }] },
     swarm: { state: 'ok', mode: 'live' },
-    hub: { state: 'off', folder: '/home/x/.context-ledger/mappers', parts: 0, reason: 'no folder' },
+    hub: { state: 'off', parts: 0, reason: 'no folder' },
   };
 }

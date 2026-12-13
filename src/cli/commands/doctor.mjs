@@ -3,7 +3,7 @@
 // probes from its own environment and says so. Every fix command is spelled by this copy
 // (installedCommand), never taken from the ledger's answer, and every line goes through
 // terminalLine (in printWelcome), so a model ID or a path cannot drive the terminal.
-import { checkedStatus, collectStatus, statusVersion } from '../../status.mjs';
+import { checkedStatus, collectStatus, localPaths, statusVersion } from '../../status.mjs';
 import { terminalJson } from '../../text.mjs';
 import { clientToken } from '../../token.mjs';
 import { installedCommand, printWelcome } from '../../welcome.mjs';
@@ -57,7 +57,7 @@ async function askLedger(port, fetchImpl) {
 const reasonText = section => (section.reason ? `, ${section.reason}` : '');
 
 /** The lines doctor prints, each { text, state }; failing and off lines end with their fix. */
-export function doctorLines(status, { fix, checkedBy, problem }) {
+export function doctorLines(status, { fix, checkedBy, problem, paths = {} }) {
   const lines = [];
   const { server } = status;
   if (server.state === 'ok') {
@@ -68,7 +68,8 @@ export function doctorLines(status, { fix, checkedBy, problem }) {
   if (checkedBy === 'doctor') lines.push({ text: 'The lines below were checked by this command, from its own environment, not by the ledger.', state: 'detail' });
   for (const key of ['claude', 'codex']) {
     const agent = status.agents[key];
-    const where = agent.config === null ? '' : ` in ${agent.config}`;
+    // The path is this command's own view: the status names no file.
+    const where = paths[key] === undefined ? '' : ` in ${paths[key]}`;
     lines.push(agent.state === 'ok'
       ? { text: `${agentNames[key]}: ok, the context-ledger MCP server is registered${where}.`, state: 'ok' }
       : { text: `${agentNames[key]}: failed, the context-ledger MCP server is not registered${where}${reasonText(agent)}. Run: ${fix.install(key)}`, state: 'failed' });
@@ -78,7 +79,7 @@ export function doctorLines(status, { fix, checkedBy, problem }) {
     lines.push({ text: `Latent runtime: ok, answering at ${latent.url} with ${latent.mappers} ${latent.mappers === 1 ? 'mapper' : 'mappers'}.`, state: 'ok' });
   } else {
     const run = latent.reason === 'not a loopback address' ? fix.latentUrl : fix.latent;
-    lines.push({ text: `Latent runtime: off at ${latent.url}${reasonText(latent)}. Run: ${run}`, state: 'off' });
+    lines.push({ text: `Latent runtime: off${latent.url === null ? '' : ` at ${latent.url}`}${reasonText(latent)}. Run: ${run}`, state: 'off' });
   }
   const { modelServer } = status;
   if (modelServer.state === 'ok') {
@@ -94,7 +95,7 @@ export function doctorLines(status, { fix, checkedBy, problem }) {
     ? { text: 'Swarm: ok, live runs use the model server.', state: 'ok' }
     : { text: `Swarm: off, runs are simulated until a model server answers. Run: ${modelServer.source === 'off' ? fix.swarmOn : fix.vllm}`, state: 'off' });
   const { hub } = status;
-  const folder = hub.folder === null ? '' : ` in ${hub.folder}`;
+  const folder = paths.hub === undefined ? '' : ` in ${paths.hub}`;
   lines.push(hub.state === 'ok'
     ? { text: `Hub library: ok, ${hub.parts} mapper ${hub.parts === 1 ? 'part' : 'parts'}${folder}.`, state: 'ok' }
     : { text: `Hub library: off${folder}${reasonText(hub)}. Run: ${fix.hub}`, state: 'off' });
@@ -121,7 +122,7 @@ export async function doctorCommand(args, { env = process.env, fetchImpl = fetch
     (stream ?? process.stdout).write(`${terminalJson({ ...status, checkedBy })}\n`);
     return;
   }
-  const lines = doctorLines(status, { fix: fixCommands(installedCommand(script)), checkedBy, problem: answer.problem });
+  const lines = doctorLines(status, { fix: fixCommands(installedCommand(script)), checkedBy, problem: answer.problem, paths: localPaths({ env }) });
   await printWelcome({
     title: 'what is connected',
     lines,

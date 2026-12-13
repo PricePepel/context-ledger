@@ -103,14 +103,15 @@ test('E3.1-E3.4: the status route, guarded like every route, and doctor reading 
     version: 1,
     server: { state: 'ok', port, via: 'token' },
     agents: {
-      claude: { state: 'ok', config: join(dir, '.claude.json') },
-      codex: { state: 'failed', config: join(dir, '.codex', 'config.toml'), reason: 'not registered' },
+      claude: { state: 'ok' },
+      codex: { state: 'failed', reason: 'not registered' },
     },
     latent: { state: 'ok', url: latent, mappers: 2 },
     modelServer: { state: 'ok', source: 'set', servers: [{ url: `${models}/v1`, state: 'ok', models: ['example/model-7b', `odd${RLO}id`] }] },
     swarm: { state: 'ok', mode: 'live' },
-    hub: { state: 'off', folder: join(dir, 'hub'), parts: 0, reason: 'no folder' },
+    hub: { state: 'off', parts: 0, reason: 'no folder' },
   });
+  assert.ok(!JSON.stringify(body).includes(JSON.stringify(dir).slice(1, -1)), 'the status names no file or folder');
 
   // doctor, with its own environment pointing nowhere, prints the ledger's view.
   const own = { ...env, PORT: String(port), LATENT_URL: 'http://127.0.0.1:9', SWARM_URLS: 'off' };
