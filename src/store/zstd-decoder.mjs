@@ -30,12 +30,13 @@ const context = vm.createContext(Object.create(null));
 const call = new vm.Script('run()');
 
 /**
- * Decompresses one whole zstd frame. room is the most bytes it may give, and with timed
- * set it has milliseconds to do it in. Throws TooLarge or TooSlow, or the decoder's own
- * error for a frame it cannot read.
+ * Decompresses one whole zstd frame. room is the most bytes it may give, expected is how
+ * many it is thought to give (what its header states, or the most its blocks can hold),
+ * and with timed set it has milliseconds to do it in. Throws TooLarge or TooSlow, or the
+ * decoder's own error for a frame it cannot read.
  */
-export function decodeFrame(frame, { room, milliseconds, timed }) {
-  let text = Buffer.allocUnsafe(Math.min(room, 64 * 1024));
+export function decodeFrame(frame, { room, expected = 64 * 1024, milliseconds, timed }) {
+  let text = Buffer.allocUnsafe(Math.min(room, expected, 64 * 1024 * 1024));
   let total = 0;
   const run = () => {
     new Decompress(block => {
@@ -63,5 +64,7 @@ export function decodeFrame(frame, { room, milliseconds, timed }) {
       context.run = undefined;
     }
   }
-  return text.subarray(0, total);
+  // A text much shorter than the buffer it was written in is copied out, so a file of very
+  // many small frames does not keep a buffer for each (review round 9).
+  return total * 2 < text.length ? Buffer.from(text.subarray(0, total)) : text.subarray(0, total);
 }

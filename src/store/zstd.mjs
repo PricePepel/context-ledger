@@ -31,7 +31,8 @@ const mebibyte = 1024 * 1024;
 // What a compressed file may be: this many bytes as stored, every frame counted, and this
 // many once decompressed. A frame is held whole while it is decompressed, as stored and as
 // text, and Codex writes one frame a file, so the limit is what bounds the memory an import
-// of a compressed file takes: about three times it at worst (review round 5). A plain
+// of a compressed file takes: about four times it at worst, since each of the two buffers
+// may have grown to twice what it holds (review rounds 5 and 9). A plain
 // .jsonl file is read as a stream and has no such limit, which is what the sentence says to
 // do with a larger one. The I1 limits on a line and on a session's messages apply to the
 // decompressed text as well.
@@ -78,7 +79,9 @@ export function zstdWith(decoder) {
     limit = maxInflatedFileBytes, tooLarge = fileTooLarge, frames = maxFileFrames, tooManyFrames = fileTooManyFrames, work = fileWork,
   } = {}) {
     let walker = null;
-    let held = [];
+    // The bytes of the frame being collected, in one buffer that grows: a frame that
+    // arrives in very many small pieces leaves no object behind for each (review round 9).
+    let held = Buffer.allocUnsafe(0);
     let heldBytes = 0;
     let stored = 0;
     let read = 0;
@@ -122,7 +125,7 @@ export function zstdWith(decoder) {
         // Only a compressed block can stall the decoder, so only a frame with one is
         // stopped while it runs. Raw and run-length blocks cost what they hold, which the
         // bounds on text and on window moves already limit.
-        text = decoder(frame, { room, milliseconds, timed: ended.compressed });
+        text = decoder(frame, { room, expected, milliseconds, timed: ended.compressed });
         if (text.length > room) throw new TooLarge();
         if (ended.checksum) checksum = xxh64Low32(text);
       } catch (error) {
@@ -156,16 +159,22 @@ export function zstdWith(decoder) {
           read += used;
           // A skippable frame is passed over, not kept.
           if (!walker.skippable) {
-            held.push(bytes.subarray(0, used));
+            if (heldBytes + used > held.length) {
+              // At least twice the size, so the copying stays in proportion.
+              const larger = Buffer.allocUnsafe(Math.max(heldBytes + used, held.length * 2));
+              held.copy(larger, 0, 0, heldBytes);
+              held = larger;
+            }
+            held.set(bytes.subarray(0, used), heldBytes);
             heldBytes += used;
           }
           bytes = bytes.subarray(used);
           if (!walker.ended) continue;
-          const frame = walker.skippable ? null : Buffer.concat(held, heldBytes);
+          const frame = walker.skippable ? null : held.subarray(0, heldBytes);
           const ended = walker;
-          // The pieces are let go before the frame is decompressed: one copy of it is enough.
+          // The next frame is collected in a buffer of its own.
           walker = null;
-          held = [];
+          held = Buffer.allocUnsafe(0);
           heldBytes = 0;
           if (frame === null) continue;
           const text = textOf(frame, ended);

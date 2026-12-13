@@ -59,32 +59,36 @@ test('I4: a frame with a checksum is refused unless its text has that checksum, 
   }
 });
 
-/** What becomes of the fixture without a checksum when one byte is changed, for four bit patterns at each byte. */
+/**
+ * What becomes of the fixture without a checksum when one byte after its magic number is
+ * changed, for four bit patterns at each byte: refused, the same text, other text of the
+ * same length, or other text of another length.
+ */
 function changedBytes(decode) {
-  const seen = { same: 0, otherText: 0, refused: 0 };
-  for (let at = 6; at < sessionZst.length; at += 1) {
+  const seen = { refused: 0, same: 0, otherText: 0, otherLength: 0 };
+  for (let at = 4; at < sessionZst.length; at += 1) {
     for (const pattern of [0x01, 0x10, 0x55, 0x80]) {
       const changed = Buffer.from(sessionZst);
       changed[at] ^= pattern;
       let text;
       try {
-        text = decode(changed).toString();
+        text = decode(changed);
       } catch {
         seen.refused += 1;
         continue;
       }
-      if (text === sessionText) seen.same += 1;
-      else if (Buffer.byteLength(text) === Buffer.byteLength(sessionText)) seen.otherText += 1;
-      else seen.refused += 1;
+      if (text.toString() === sessionText) seen.same += 1;
+      else if (text.length === Buffer.byteLength(sessionText)) seen.otherText += 1;
+      else seen.otherLength += 1;
     }
   }
   return seen;
 }
 
-test('I4: without a checksum, a changed byte in a compressed block often goes unseen: the numbers the eval gives', () => {
-  // Recorded, not wished for: Codex writes no checksum. The ledger never accepts a text of
-  // another length; of 2,192 changes it refuses a third, and the rest decompress to other
-  // text of the same length, or in a few cases to the same text.
+test('I4: without a checksum, a changed byte often goes unseen: the numbers the eval gives', () => {
+  // Recorded, not wished for: Codex writes no checksum. Review round 9: a text of another
+  // length is its own count. It happens when the changed byte is in the frame's stated
+  // size and the decoder, which does not notice a block that overflows, cuts the text to it.
   const seen = changedBytes(frame => {
     try {
       return inflateSync(frame);
@@ -93,17 +97,38 @@ test('I4: without a checksum, a changed byte in a compressed block often goes un
       throw error;
     }
   });
-  assert.equal(seen.same + seen.otherText + seen.refused, 4 * (sessionZst.length - 6));
-  assert.deepEqual(seen, { same: 9, otherText: 1389, refused: 794 });
+  assert.deepEqual(seen, { refused: 799, same: 10, otherText: 1389, otherLength: 2 });
 });
 
 test('I4: the zstd library sees such changes about as often', { skip: typeof zlib.zstdDecompressSync !== 'function' && 'this Node has no zstd of its own to compare with (it came in 22.15)' }, () => {
-  // On a Node with libzstd: the share that decompresses to other text of the same length
-  // is within a few points of the ledger's, so the gap is the format's and not the decoder's.
+  // On a Node with libzstd: the share that decompresses to other text is within a few
+  // points of the ledger's, so the gap is the format's and not the decoder's.
   const library = changedBytes(frame => zlib.zstdDecompressSync(frame));
   const ledger = changedBytes(frame => inflateSync(frame));
-  const share = seen => seen.otherText / (seen.same + seen.otherText + seen.refused);
+  const share = seen => (seen.otherText + seen.otherLength) / (seen.refused + seen.same + seen.otherText + seen.otherLength);
   assert.ok(Math.abs(share(library) - share(ledger)) < 0.05, `library ${share(library)}, ledger ${share(ledger)}`);
+  assert.equal(library.otherLength, 0, 'the library never gives a text of another length than the frame states');
+});
+
+test('I4: what a compressed block\'s sequences point at is the decoder\'s to read, and fzstd does not check it', () => {
+  // Review round 9, recorded as a limit (ADR-25, Backlog card I4b), not fixed: a block
+  // whose one sequence copies four bytes from one byte back. After "ab" that is "bbbb". As
+  // the first block of a frame there is nothing one byte back; libzstd refuses the frame,
+  // and fzstd copies from its empty window, so the ledger takes four zero bytes as the text.
+  const block = [0x00, 0x01, 0x54, 0x00, 0x02, 0x01, 0x04];
+  const afterText = frameOf([0x00, 0x00], [[0, 2, 'ab', false], [2, block.length, block, true]]);
+  const alone = frameOf([0x00, 0x00], [[2, block.length, block, true]]);
+  assert.equal(inflateSync(afterText).toString(), 'abbbbb');
+  assert.deepEqual([...inflateSync(alone)], [0, 0, 0, 0]);
+  // A frame that states its size, or has a checksum, is held to it all the same.
+  const stated = frameOf([0x20, 0x05], [[2, block.length, block, true]]);
+  assert.throws(() => inflateSync(stated), refusedWith(damagedZstd));
+  const checked = Buffer.concat([frameOf([0x04, 0x00], [[2, block.length, block, true]]), Buffer.from([1, 2, 3, 4])]);
+  assert.throws(() => inflateSync(checked), refusedWith(damagedZstd));
+  if (typeof zlib.zstdDecompressSync === 'function') {
+    assert.equal(zlib.zstdDecompressSync(afterText).toString(), 'abbbbb');
+    assert.throws(() => zlib.zstdDecompressSync(alone));
+  }
 });
 
 // A compressed block of nine bytes: no literals, the most sequences a block can name
@@ -122,6 +147,17 @@ test('I4: the decoder is stopped when a frame keeps it past its time, and works 
   assert.throws(() => decodeFrame(blocks, { room: 99, timed: false }), TooLarge);
   assert.throws(() => decodeFrame(blocks, { room: 99, milliseconds: 5000, timed: true }), TooLarge);
   assert.equal(decodeFrame(blocks, { room: sessionText.length, timed: false }).length, sessionText.length);
+  // Review round 9: a short text does not keep the buffer it was written in, whatever was
+  // expected; a text of the size expected is written in a buffer of that size.
+  for (const expected of [undefined, 1, 5_000_000]) {
+    const texts = Array.from({ length: 999 }, () => decodeFrame(stored('x'), { room: 1 << 28, expected, timed: false }));
+    assert.ok(texts.every(text => text.toString() === 'x'));
+    // Copied out, they sit together in Node's shared pool: a handful of buffers, not 999.
+    const buffers = new Set(texts.map(text => text.buffer));
+    assert.ok(buffers.size <= 10, `${buffers.size} buffers kept for 999 texts of one byte`);
+  }
+  const large = stored(Buffer.alloc(100_000, 0x61), { blockSize: 25_000 });
+  assert.equal(decodeFrame(large, { room: 1 << 28, expected: 100_000, timed: false }).buffer.byteLength, 100_000);
   // A frame it cannot read gives its own error, which the reader reports as damage.
   assert.throws(() => decodeFrame(Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x07, 0x00, 0x00]), { room: 10, timed: false }), error => !(error instanceof TooLarge) && !(error instanceof TooSlow));
 });
