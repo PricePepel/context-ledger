@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 
 const root = resolve(process.argv[2] ?? '.');
 // Port 1 is never a ledger; none of these requests reaches one.
-const child = spawn(process.execPath, ['src/mcp.mjs'], { cwd: root, env: { ...process.env, PORT: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
+const child = spawn(process.execPath, ['src/mcp.mjs'], { cwd: root, env: { ...process.env, PORT: '1', CONTEXT_LEDGER_AUTOSTART: '0' }, stdio: ['pipe', 'pipe', 'inherit'] });
 const requests = [
   { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } },
   { id: 2, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {} } },

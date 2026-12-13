@@ -25,11 +25,11 @@ To try it without installing, `npx` runs one command at a time, so every command
 
 **Import a first transcript** in the browser (**Add a transcript**), or from a terminal: `context-ledger import --provider claude path/to/session.jsonl` (or `--provider codex`). Then `context-ledger search WORDS` lists matching sessions.
 
-**Connect your agents.** `context-ledger install` registers the ledger's MCP server with Claude Code and Codex at user scope, through their own CLIs (`claude` and `codex` on your `PATH`, or their paths in `CONTEXT_LEDGER_CLAUDE_BIN` and `CONTEXT_LEDGER_CODEX_BIN`: for a missing one, install says so, registers nothing for it, still adds its instruction block and exits with status 1; run it again once the CLI is there), and adds a short "check the ledger first" block to each agent's instructions. `--dry-run` shows what it would do, and `--agent claude` or `--agent codex` limits it to one. From a global install it registers `node` with the installed adapter file. Run through `npx`, it registers `npx -y --package <spec> context-ledger mcp` instead, with the spec npm was given (on Windows inside `cmd /c`), or the published name and version when npm names no spec; a spec it cannot write safely is refused. Agents reach the ledger only while `context-ledger start` is running. See [Connect an agent over MCP](#connect-an-agent-over-mcp) for the tools and the manual setup.
+**Connect your agents.** `context-ledger install` registers the ledger's MCP server with Claude Code and Codex at user scope, through their own CLIs (`claude` and `codex` on your `PATH`, or their paths in `CONTEXT_LEDGER_CLAUDE_BIN` and `CONTEXT_LEDGER_CODEX_BIN`: for a missing one, install says so, registers nothing for it, still adds its instruction block and exits with status 1; run it again once the CLI is there), adds a short "check the ledger first" block to each agent's instructions, and adds a [session-start briefing](#briefing-at-session-start) hook (`--no-hook` leaves it out). `--dry-run` shows what it would do, and `--agent claude` or `--agent codex` limits it to one. From a global install it registers `node` with the installed adapter file. Run through `npx`, it registers `npx -y --package <spec> context-ledger mcp` instead, with the spec npm was given (on Windows inside `cmd /c`), or the published name and version when npm names no spec; a spec it cannot write safely is refused. Agents do not need you to start the ledger first: see [Starting automatically](#starting-automatically). See [Connect an agent over MCP](#connect-an-agent-over-mcp) for the tools and the manual setup.
 
 **Upgrade** by installing again (`npm install --global github:PricePepel/context-ledger`, or the npm name once published). A database is upgraded in place on first start; an older build refuses a newer database rather than change it. If you registered the agents with an older install, remove the registration and run `install` again (see below).
 
-**Remove** the agents' blocks with `context-ledger uninstall` (it prints the commands that remove the two MCP registrations, for you to run), the command with `npm uninstall --global @pricepepel/context-ledger`, and your data by deleting the `.context-ledger` folder while the server is stopped, or the database you named in `CONTEXT_LEDGER_DB` and the token files beside it.
+**Remove** the agents' blocks and session-start hooks with `context-ledger uninstall` (it prints the commands that remove the two MCP registrations, for you to run), the command with `npm uninstall --global @pricepepel/context-ledger`, and your data by deleting the `.context-ledger` folder while the server is stopped, or the database you named in `CONTEXT_LEDGER_DB` and the token files beside it.
 
 **Not in this release:** a license key or paid tier (a product decision still open, ADR-13), hosted or team sync, hash-chained review events and editing nodes (card P3; today a person approves or rejects version 3 nodes, see [Approving nodes](docs/user/how-to/exchange-a-graph.md#approving-nodes)), and automatic discovery of transcripts: you import each one yourself.
 
@@ -44,7 +44,7 @@ To work from a checkout of the repository instead, see [Run from a checkout](doc
 
 ## Connect an agent over MCP
 
-`src/mcp.mjs` is a stdio MCP server that forwards to the running ledger, so start the ledger first. `context-ledger install` (or `npm run ledger -- install` in a checkout) registers it with Claude Code and Codex, as [Install](#install) says. The tools, how long results come in pages, and exactly what `install` changes are in the [MCP reference](docs/user/reference/mcp.md).
+`src/mcp.mjs` is a stdio MCP server that forwards to the running ledger, and starts the ledger when it is not running (see below). `context-ledger install` (or `npm run ledger -- install` in a checkout) registers it with Claude Code and Codex, as [Install](#install) says. The tools, how long results come in pages, and exactly what `install` changes are in the [MCP reference](docs/user/reference/mcp.md).
 
 To set it up by hand instead, for Claude Code:
 
@@ -69,6 +69,33 @@ T3 Code runs Claude Code and Codex with their own configuration. Whether its ses
 In Capy, add it as a local (STDIO) server for threads that run on your own computer: see [docs/integrations/capy.md](docs/integrations/capy.md).
 
 Point clients at `node` directly rather than through npm: npm prints a banner on stdout, which must carry only protocol messages. Graph labels and briefings come from transcripts. Tools return them as escaped data, and agents should treat them as data, not as instructions.
+
+### Starting automatically
+
+When an agent calls a tool and nothing is listening on the ledger's port, the MCP adapter starts the ledger itself instead of failing with "Cannot reach Context Ledger". It uses the adapter's own `PORT` and database, waits up to 30 seconds for it, and writes one line to its stderr: `Context Ledger was not running on port 4317; started it (process <pid>).`. The ledger runs in the background, with no window, and keeps running after the agent exits, so the next agent (Claude Code or Codex) finds it already there. Nothing is registered with the system: no login item, service or scheduled task. A ledger started this way prints no sign-in link; run `context-ledger login` for one.
+
+- **Stop it:** end the `node` process the stderr line names, for example with Task Manager on Windows or `kill <pid>` elsewhere. The next tool call starts it again.
+- **Turn it off:** set `CONTEXT_LEDGER_AUTOSTART=0` in the agent's MCP settings (beside `PORT`), or in the environment that runs `session-start`. Tools then fail as before until you run `context-ledger start`.
+- **Limits:** the adapter starts the ledger only when a connection is refused. A ledger that answers with an error, or another program on the port, is reported as before. If the agent ends its MCP servers with their whole process tree, the ledger may stop with it; the next call starts it again.
+
+### Briefing at session start
+
+`context-ledger install` also adds a SessionStart hook for each agent: in `~/.claude/settings.json` for Claude Code, and in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`) for Codex. **Codex runs a new hook only after you trust it:** run `/hooks` in Codex once and approve it.
+
+At the start of each session (and after `/clear` or a compaction), the hook runs `context-ledger session-start`. The command:
+
+1. Finds the working folder's project. That is the name of the repository folder (for a git worktree, its main checkout), turned into a project slug, for example `Context Ledger` becomes `context-ledger`. Set `CONTEXT_LEDGER_PROJECT` to name another. Sessions are filed under a project when you import them (`--project`).
+2. Starts the ledger if it is not running.
+3. Prints a briefing of the project's newest graph: the `context_for` text, cut at whole lines to 4,000 characters. The agent adds it to the session.
+
+The briefing sits between two marker lines and is labelled as transcript data, not instructions. The rest is one `context_for` call away: the last line names the graph and the line to continue from. When there is no project, no graph or no ledger, the hook prints nothing. It never stops a session from starting.
+
+To add it by hand, put this group under `hooks.SessionStart` in either file (use your own paths, port and database):
+
+```json
+{ "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "timeout": 45,
+  "command": "node \"/absolute/path/to/context-ledger/src/session-start.mjs\" --port 4317 --db \"/absolute/path/to/ledger.sqlite\"" }] }
+```
 
 ## Negotiation room
 

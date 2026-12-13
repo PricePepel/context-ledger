@@ -17,7 +17,9 @@ const exportedOnMain = [
   'InstallError', 'agentTargets', 'blockLines', 'endMarker', 'findCommand', 'homeOf', 'mcpPath', 'mcpServerCommand',
   'refusedByCmd', 'runAgent', 'serverName', 'setupAgents', 'startMarker', 'unsafeSpecLine', 'withBlock', 'withoutBlock',
   'writableSpec',
-];
+  // Card A10 added one name after the move.
+  'sessionStartCommand',
+].sort();
 const modules = { 'common.mjs': common, 'agent-cli.mjs': agentCli, 'instructions.mjs': instructions };
 
 test('H20d: install.mjs exports the same names as before the move', () => {
