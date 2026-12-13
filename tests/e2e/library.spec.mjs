@@ -229,8 +229,33 @@ test('I4: a zstd-compressed Codex transcript imports in the browser like its pla
   await page.getByRole('button', { name: 'Import transcript' }).click();
   await expect(file).toHaveValue('');
   await expect(page.getByText(note, { exact: true })).toBeVisible();
+  // Review round 7: the page goes by the file's first bytes, not its name or type. The
+  // compressed bytes named .jsonl, and the plain text named .jsonl.zst, are the same session.
+  await file.setInputFiles({ name: 'named-plain.jsonl', mimeType: 'application/x-ndjson', buffer: sessionZst });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(file).toHaveValue('');
+  await file.setInputFiles({ name: 'named-packed.jsonl.zst', mimeType: 'application/zstd', buffer: Buffer.from(sessionText) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(file).toHaveValue('');
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
   const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Orion latency dashboard'))).json();
   expect(listed.sessions.map(session => session.source)).toEqual(['rollout-synthetic.jsonl.zst']);
+});
+
+test('I4: a compressed file made to stall the decoder is refused in the browser, and the next import works', async ({ page }) => {
+  // Review round 8. Nine bytes of block naming 98,047 sequences (tests/store/zstd-decoder.test.mjs).
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  const file = page.getByLabel('Transcript file');
+  const stalling = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38, 0x4d, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x54, 35, 31, 52, 0x01]);
+  await file.setInputFiles({ name: 'stalling.jsonl.zst', mimeType: 'application/zstd', buffer: stalling });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Import failed. This compressed transcript takes longer to decompress than an import allows. Decompress it first and import the .jsonl file.', { exact: true })).toBeVisible();
+  // The form is usable again: a plain transcript of its own imports.
+  await expect(page.getByRole('button', { name: 'Import transcript' })).toBeEnabled();
+  await file.setInputFiles({ name: 'after-stall.jsonl', mimeType: 'application/x-ndjson', buffer: Buffer.from(codexLine('user', 'Lyra after the stall, synthetic.') + '\n') });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Imported after-stall.jsonl.', { exact: true })).toBeVisible();
 });
 
 test('I4: a cut-off compressed transcript is refused in the browser with a fixed sentence', async ({ page, request }) => {

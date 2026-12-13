@@ -70,6 +70,16 @@ const damaged = {
   'a raw block larger than the window of its frame': frameOf([0x00, 0x00], [[0, 1111, Buffer.alloc(1111, 0x20), true]]),
   'a block larger than 128 KiB': frameOf([0x00, 0x60], [[0, 128 * 1024 + 1, Buffer.alloc(128 * 1024 + 1, 0x20), true]]),
   'a run-length block cut before its one byte': frameOf([0x00, 0x00], [[1, 5, [], true]]),
+  // Review round 8: a compressed block holds a literals section and then a sequences
+  // section, which has at least its count. fzstd reads a missing count as none.
+  'a compressed block with no sequences section': frameOf([0x00, 0x00], [[2, 1, [0x00], true]]),
+  'the same after a transcript': Buffer.concat([sessionZst, frameOf([0x00, 0x00], [[2, 1, [0x00], true]])]),
+  'a byte after a count of no sequences': frameOf([0x00, 0x00], [[2, 3, [0x00, 0x00, 0x99], true]]),
+  'literals longer than their block': frameOf([0x00, 0x00], [[2, 2, [0x28, 0x61], true]]),
+  'literals that state more than a block holds': frameOf([0x00, 0x00], [[2, 4, [0x0d, 0x80, 0x61, 0x00], true]]),
+  'sequences with reserved mode bits': frameOf([0x00, 0x00], [[2, 4, [0x00, 0x01, 0x01, 0x00], true]]),
+  'sequences with no bit stream': frameOf([0x00, 0x00], [[2, 3, [0x00, 0x01, 0x00], true]]),
+  'a literals header cut by the end of its block': frameOf([0x00, 0x00], [[2, 2, [0x0e, 0x00], true]]),
   // Review round 1: these two went through the decompressor only.
   'a skippable frame cut off, after a frame': Buffer.concat([sessionZst, skippable('four').subarray(0, 10)]),
   'a skippable frame cut off, first in the file': skippable('four').subarray(0, 6),
@@ -212,6 +222,27 @@ test('I4: a run-length block that repeats its byte no times is a block of nothin
   assert.equal(fromFile.messageCount, sessionLines.length);
   assert.equal(store.importTranscript({ provider: 'codex', source: 'rle.zst', zstd: file.toString('base64') }).id, fromFile.id);
   store.close();
+});
+
+test('I4: a compressed block made by hand, with its two sections in order, decompresses', async () => {
+  // Review round 8: the frame check reads a compressed block's section headers, and must
+  // not refuse a block that is right. Raw literals and no sequences; run-length literals and
+  // no sequences; and the library's own blocks, which have Huffman literals and sequences.
+  const raw = frameOf([0x00, 0x00], [[2, 5, [0x18, 0x61, 0x62, 0x63, 0x00], true]]);
+  const repeated5 = frameOf([0x00, 0x00], [[2, 3, [0x29, 0x7a, 0x00], true]]);
+  const twelveBit = frameOf([0x00, 0x00], [[2, 43, [0x84, 0x02, ...Buffer.alloc(40, 0x71), 0x00], true]]);
+  for (const [frame, expected] of [[raw, 'abc'], [repeated5, 'zzzzz'], [twelveBit, 'q'.repeat(40)], [sessionZst, sessionText], [sessionZstChecksum, sessionText]]) {
+    assert.equal(text(inflateSync(frame)), expected);
+    assert.equal(text(await inflated([...frame].map(byte => Buffer.from([byte])))), expected);
+  }
+});
+
+test('I4: a file with no frame in it is not a compressed file', async () => {
+  // Review round 7: nothing at all is damage, like a file cut before its first byte.
+  const refused = error => error instanceof InputError && error.message === damagedZstd;
+  assert.throws(() => inflateSync(Buffer.alloc(0)), refused);
+  await assert.rejects(inflated([]), refused);
+  await assert.rejects(inflated([Buffer.alloc(0), Buffer.alloc(0)]), refused);
 });
 
 test('I4: skippable frames before, between and after the frames of a file are passed over', async t => {

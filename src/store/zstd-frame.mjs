@@ -32,10 +32,15 @@ const maxBlockBytes = 128 * 1024;
  * when the frame header is complete.
  *
  * Bytes that are not a frame are refused as damage. So is what the format forbids and
- * libzstd's two decoders (one pass, and streamed) do not agree on: a block larger than the
- * frame allows, and a compressed block with no content (review rounds 2 and 3). A frame
- * that asks for a window above 128 MiB or names a dictionary is refused with a sentence of
- * its own.
+ * decoders do not agree on or do not notice: a block larger than the frame allows, and a
+ * compressed block whose two section headers do not fit it (review rounds 2, 3 and 8). A
+ * frame that asks for a window above 128 MiB or names a dictionary is refused with a
+ * sentence of its own.
+ *
+ * Inside a compressed block the walker reads the literals section's header and the
+ * sequences section's count and modes, and checks that they fit the block (RFC 8878,
+ * 3.1.1.3). What they describe, the entropy-coded literals and sequences, is the decoder's
+ * to read: a fault there is seen only by the frame's stated size or checksum.
  */
 export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
   // A small field being collected (magic, a header field, a block header), or content skipped.
@@ -48,6 +53,8 @@ export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
   let sizeBytes = 0;
   let lastBlock = false;
   let blockLimit = maxBlockBytes;
+  // Bytes of the compressed block being read that have not been reached yet.
+  let blockLeft = 0;
   const walker = {
     ended: false, skippable: undefined, contentSize: undefined, take,
     windowBytes: 0, blocks: 0, textBound: 0, compressed: false, checksum: false,
@@ -73,8 +80,17 @@ export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
   };
   const afterDictionary = () => (sizeBytes ? expect('size', sizeBytes) : headerDone());
   const afterWindow = () => (dictionaryBytes ? expect('dictionary', dictionaryBytes) : afterDictionary());
+  // A field inside a compressed block: it must fit in what the block has left.
+  const expectInBlock = (next, count) => {
+    if (count > blockLeft) throw damaged();
+    blockLeft -= count;
+    expect(next, count);
+  };
   const afterContent = () => {
-    if (stage === 'checksum' || stage === 'skippable' || (lastBlock && !walker.checksum)) {
+    if (stage === 'literals') {
+      // After the literals comes the sequences section, which has at least its count.
+      expectInBlock('sequences', 1);
+    } else if (stage === 'checksum' || stage === 'skippable' || (lastBlock && !walker.checksum)) {
       walker.ended = true;
     } else if (lastBlock) {
       stage = 'checksum';
@@ -145,9 +161,65 @@ export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
       // A raw or run-length block decompresses to its size; a compressed one to a block at most.
       walker.textBound += type === 2 ? blockLimit : size;
       if (type === 2) walker.compressed = true;
-      skip = type === 1 ? 1 : size;
-      stage = 'content';
+      if (type === 2) {
+        blockLeft = size;
+        expectInBlock('literalsType', 1);
+      } else {
+        skip = type === 1 ? 1 : size;
+        stage = 'content';
+        if (skip === 0) afterContent();
+      }
+    } else if (stage === 'literalsType') {
+      // The literals header is 1 to 5 bytes: two bits of type, two of size format, then
+      // the sizes. Raw (0) and run-length (1) literals have one size; compressed (2) and
+      // treeless (3) literals have the regenerated size and the compressed size.
+      const format = (field[0] >> 2) & 3;
+      const rest = (field[0] & 3) < 2 ? [0, 1, 0, 2][format] : [2, 2, 3, 4][format];
+      if (rest > blockLeft) throw damaged();
+      blockLeft -= rest;
+      // The first byte stays in the field; the rest of the header follows it.
+      stage = 'literalsHeader';
+      need = 1 + rest;
+      if (rest === 0) fieldDone();
+    } else if (stage === 'literalsHeader') {
+      const type = field[0] & 3;
+      const format = (field[0] >> 2) & 3;
+      const header = little(field);
+      let regenerated;
+      let content;
+      if (type < 2) {
+        // A size of 5, 12 or 20 bits; raw literals are that many bytes, run-length ones are one.
+        regenerated = format === 1 || format === 3 ? Math.floor(header / 16) : header >> 3;
+        content = type === 0 ? regenerated : 1;
+      } else {
+        // Two sizes of 10, 10, 14 or 18 bits each, after the four bits of type and format.
+        const bits = [10, 10, 14, 18][format];
+        regenerated = Math.floor(header / 16) % 2 ** bits;
+        content = Math.floor(header / 2 ** (4 + bits));
+      }
+      if (regenerated > blockLimit || content > blockLeft) throw damaged();
+      blockLeft -= content;
+      skip = content;
+      stage = 'literals';
       if (skip === 0) afterContent();
+    } else if (stage === 'sequences') {
+      // The count of sequences is 1 to 3 bytes. None: the block ends here. Otherwise a
+      // byte of modes follows, whose two low bits are reserved, and then the sequences.
+      const more = field[0] === 0 ? 0 : field[0] < 128 ? 1 : field[0] < 255 ? 2 : 3;
+      if (more === 0) {
+        if (blockLeft !== 0) throw damaged();
+        stage = 'content';
+        afterContent();
+      } else {
+        expectInBlock('modes', more);
+      }
+    } else if (stage === 'modes') {
+      if (field.at(-1) & 3) throw damaged();
+      // The sequences are a bit stream read from its last byte: there is at least one.
+      if (blockLeft < 1) throw damaged();
+      skip = blockLeft;
+      blockLeft = 0;
+      stage = 'content';
     }
   }
 

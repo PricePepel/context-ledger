@@ -117,10 +117,14 @@ export function zstdWith(decoder) {
       if (milliseconds < 1) throw new InputError(slowZstd);
       const startedAt = performance.now();
       let text;
+      let checksum;
       try {
-        // Only a compressed block can stall the decoder; raw and run-length blocks cost
-        // what they hold, so a frame of those alone is not timed.
+        // Only a compressed block can stall the decoder, so only a frame with one is
+        // stopped while it runs. Raw and run-length blocks cost what they hold, which the
+        // bounds on text and on window moves already limit.
         text = decoder(frame, { room, milliseconds, timed: ended.compressed });
+        if (text.length > room) throw new TooLarge();
+        if (ended.checksum) checksum = xxh64Low32(text);
       } catch (error) {
         if (error instanceof TooLarge) throw new InputError(tooLarge);
         if (error instanceof TooSlow) throw new InputError(slowZstd);
@@ -128,9 +132,11 @@ export function zstdWith(decoder) {
       } finally {
         spentMs += performance.now() - startedAt;
       }
-      if (text.length > room) throw new InputError(tooLarge);
+      // The time is the file's, and a frame that ran over it is refused when it ends too,
+      // whether or not another frame follows (review round 8).
+      if (spentMs > allowedMs) throw new InputError(slowZstd);
       if (ended.contentSize !== undefined && ended.contentSize !== text.length) throw damaged();
-      if (ended.checksum && frame.readUInt32LE(frame.length - 4) !== xxh64Low32(text)) throw damaged();
+      if (ended.checksum && frame.readUInt32LE(frame.length - 4) !== checksum) throw damaged();
       return text;
     }
 
@@ -168,9 +174,9 @@ export function zstdWith(decoder) {
         }
         if (allowed < chunk.length) throw new InputError(tooLarge);
       },
-      /** The file has no more bytes: it must not end inside a frame. */
+      /** The file has no more bytes: it must not end inside a frame, and it has at least one. */
       end() {
-        if (walker !== null) throw damaged();
+        if (walker !== null || count === 0) throw damaged();
       },
     };
   }

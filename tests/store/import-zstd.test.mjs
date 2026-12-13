@@ -67,6 +67,24 @@ for (const [name, [provider, bytes]] of Object.entries(matrix)) {
   });
 }
 
+test('I4: a character that lies across two frames is one character, as in the plain file', async t => {
+  // Review round 7: the text decoder runs across frames. The euro sign is three bytes; the
+  // first frame ends after its first byte, and after its second.
+  const euro = String.fromCodePoint(0x20ac);
+  const bytes = Buffer.from([claudeLine('user', `The price is ${euro}5.`), claudeLine('assistant', `Noted: ${euro}5.`)].join('\n') + '\n');
+  const at = bytes.indexOf(Buffer.from(euro));
+  const plain = openStore(':memory:').importTranscript({ provider: 'claude', source: 'split.jsonl.zst', transcript: bytes.toString() });
+  for (const cut of [at + 1, at + 2]) {
+    const file = Buffer.concat([stored(bytes.subarray(0, cut)), stored(bytes.subarray(cut))]);
+    const store = openStore(':memory:');
+    const fromFile = await store.importTranscriptFile({ provider: 'claude', path: await fileOf(t, 'split.jsonl.zst', file) });
+    assert.deepEqual(fromFile, plain);
+    assert.deepEqual(store.get(fromFile.id).messages.map(({ text, line }) => [line, text]), [[1, `The price is ${euro}5.`], [2, `Noted: ${euro}5.`]]);
+    assert.equal(store.importTranscript({ provider: 'claude', source: 'again.zst', zstd: file.toString('base64') }).id, plain.id);
+    store.close();
+  }
+});
+
 test('I4: a line cited in the compressed import is the same line of the plain file', async t => {
   const lines = [claudeLine('user', 'The ledger stays on port 4317.'), '', 'not json', claudeLine('user', 'The retry limit is 5 attempts.')];
   const bytes = Buffer.from(lines.join('\r\n') + '\r\n');
@@ -319,7 +337,10 @@ test('I4: POST /api/import takes a compressed transcript as base64 and answers 4
   // A frame made to stall the decoder is answered within the request's time, and the
   // server answers the next request (tests/store/zstd-decoder.test.mjs has the frame).
   const stalling = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38, 0x4d, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x54, 35, 31, 52, 0x01]);
+  const stalledAt = performance.now();
   assert.deepEqual(await post({ zstd: stalling.toString('base64') }), { status: 400, body: { error: slowZstd } });
+  // The request's time is half a second and what its few bytes add; minutes if it were not kept.
+  assert.ok(performance.now() - stalledAt < 10_000, 'answered within the request\'s time');
   // Review round 3: the two cases the eval names go through the route itself: 1,000 empty
   // frames before the transcript, and 100,000 empty frames alone (1.6 MB as base64).
   const empty = stored('');

@@ -11,7 +11,8 @@
 //
 // - The text is taken block by block (fzstd's stream interface), so the count is of bytes
 //   really produced, and a frame that expands past the room it has is stopped at the block
-//   that passes it.
+//   that passes it. The blocks are copied into one buffer that grows, so a frame of very
+//   many small blocks does not leave an object behind for each (review round 8).
 // - A compressed block made by hand can keep fzstd in its copy loop for minutes: a block of
 //   8 bytes took 2.7 seconds for 1,000 sequences, and one can name 98,047. So a frame with a
 //   compressed block is run under a time limit, in this thread, with node:vm's timeout.
@@ -34,13 +35,20 @@ const call = new vm.Script('run()');
  * error for a frame it cannot read.
  */
 export function decodeFrame(frame, { room, milliseconds, timed }) {
-  const blocks = [];
+  let text = Buffer.allocUnsafe(Math.min(room, 64 * 1024));
   let total = 0;
   const run = () => {
     new Decompress(block => {
-      total += block.length;
-      if (total > room) throw new TooLarge();
-      if (block.length) blocks.push(block);
+      const size = total + block.length;
+      if (size > room) throw new TooLarge();
+      if (size > text.length) {
+        // At least twice the size, so the copying stays in proportion; never past the room.
+        const larger = Buffer.allocUnsafe(Math.min(room, Math.max(size, text.length * 2)));
+        text.copy(larger, 0, 0, total);
+        text = larger;
+      }
+      text.set(block, total);
+      total = size;
     }).push(frame, true);
   };
   if (!timed) {
@@ -55,5 +63,5 @@ export function decodeFrame(frame, { room, milliseconds, timed }) {
       context.run = undefined;
     }
   }
-  return Buffer.concat(blocks, total);
+  return text.subarray(0, total);
 }

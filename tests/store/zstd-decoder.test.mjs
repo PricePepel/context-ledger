@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as zlib from 'node:zlib';
 import { InputError, openStore } from '../../src/store.mjs';
 import { xxh64Low32 } from '../../src/store/xxh64.mjs';
 import { decodeFrame, TooLarge, TooSlow } from '../../src/store/zstd-decoder.mjs';
-import { damagedZstd, fileWork, inflate, inflateSync, slowZstd } from '../../src/store/zstd.mjs';
+import { damagedZstd, fileWork, inflate, inflateSync, slowZstd, TooSlow as Slow, zstdWith } from '../../src/store/zstd.mjs';
 import { frameOf, inflated, sessionText, sessionZst, sessionZstChecksum, stored } from '../helpers/zstd-fixtures.mjs';
 
 // Card I4 (ADR-25): the decoder, fzstd, and what the ledger does around it because fzstd
@@ -58,25 +59,51 @@ test('I4: a frame with a checksum is refused unless its text has that checksum, 
   }
 });
 
-test('I4: without a checksum, a changed byte in a compressed block can go unseen, with this decoder as with the zstd library', () => {
-  // Recorded, not wished for: Codex writes no checksum. Of the single-byte changes to the
-  // library's frame, some are refused (the frame no longer has its stated size, or its
-  // structure is broken) and many give other text of the same length.
-  let refused = 0;
-  let otherText = 0;
+/** What becomes of the fixture without a checksum when one byte is changed, for four bit patterns at each byte. */
+function changedBytes(decode) {
+  const seen = { same: 0, otherText: 0, refused: 0 };
   for (let at = 6; at < sessionZst.length; at += 1) {
-    const changed = Buffer.from(sessionZst);
-    changed[at] ^= 0x55;
-    try {
-      const text = inflateSync(changed).toString();
-      assert.equal(Buffer.byteLength(text), Buffer.byteLength(sessionText), 'a text of another length is never accepted');
-      if (text !== sessionText) otherText += 1;
-    } catch (error) {
-      assert.ok(error instanceof InputError, `byte ${at}: ${error?.stack}`);
-      refused += 1;
+    for (const pattern of [0x01, 0x10, 0x55, 0x80]) {
+      const changed = Buffer.from(sessionZst);
+      changed[at] ^= pattern;
+      let text;
+      try {
+        text = decode(changed).toString();
+      } catch {
+        seen.refused += 1;
+        continue;
+      }
+      if (text === sessionText) seen.same += 1;
+      else if (Buffer.byteLength(text) === Buffer.byteLength(sessionText)) seen.otherText += 1;
+      else seen.refused += 1;
     }
   }
-  assert.ok(refused > 100 && otherText > 100, `${refused} refused, ${otherText} other text`);
+  return seen;
+}
+
+test('I4: without a checksum, a changed byte in a compressed block often goes unseen: the numbers the eval gives', () => {
+  // Recorded, not wished for: Codex writes no checksum. The ledger never accepts a text of
+  // another length; of 2,192 changes it refuses a third, and the rest decompress to other
+  // text of the same length, or in a few cases to the same text.
+  const seen = changedBytes(frame => {
+    try {
+      return inflateSync(frame);
+    } catch (error) {
+      assert.ok(error instanceof InputError, error?.stack);
+      throw error;
+    }
+  });
+  assert.equal(seen.same + seen.otherText + seen.refused, 4 * (sessionZst.length - 6));
+  assert.deepEqual(seen, { same: 9, otherText: 1389, refused: 794 });
+});
+
+test('I4: the zstd library sees such changes about as often', { skip: typeof zlib.zstdDecompressSync !== 'function' && 'this Node has no zstd of its own to compare with (it came in 22.15)' }, () => {
+  // On a Node with libzstd: the share that decompresses to other text of the same length
+  // is within a few points of the ledger's, so the gap is the format's and not the decoder's.
+  const library = changedBytes(frame => zlib.zstdDecompressSync(frame));
+  const ledger = changedBytes(frame => inflateSync(frame));
+  const share = seen => seen.otherText / (seen.same + seen.otherText + seen.refused);
+  assert.ok(Math.abs(share(library) - share(ledger)) < 0.05, `library ${share(library)}, ledger ${share(ledger)}`);
 });
 
 // A compressed block of nine bytes: no literals, the most sequences a block can name
@@ -118,6 +145,29 @@ test('I4: a file made to stall the decoder is refused with the time sentence, by
   store.close();
 });
 
+test('I4: the time is the file\'s: frames that each finish in time are refused once they have used it together', async () => {
+  // Review round 8. A decoder that takes 40 ms for each frame and is never stopped, and a
+  // file that may take 100 ms: the third or fourth frame is refused, not the tenth.
+  let calls = 0;
+  const steady = zstdWith(() => {
+    calls += 1;
+    for (const until = performance.now() + 40; performance.now() < until;);
+    return Buffer.from('x');
+  });
+  const ten = Buffer.concat(Array(10).fill(stored('x')));
+  const work = { ...fileWork, baseMs: 100 };
+  assert.throws(() => steady.inflateSync(ten, { work }), refusedWith(slowZstd));
+  assert.ok(calls >= 2 && calls <= 4, `${calls} frames were decompressed`);
+  // A frame that runs over the time is refused when it ends, also when it is the last one
+  // and no frame after it would have met the check. These frames have no compressed block,
+  // so the decoder is not stopped while it runs.
+  calls = 0;
+  assert.throws(() => steady.inflateSync(stored('x'), { work: { ...fileWork, baseMs: 20 } }), refusedWith(slowZstd));
+  assert.equal(calls, 1);
+  // A decoder that says itself that it ran out of time is reported the same way.
+  assert.throws(() => zstdWith(() => { throw new Slow(); }).inflateSync(stored('x')), refusedWith(slowZstd));
+});
+
 test('I4: the work a file asks of the decoder is bounded: its blocks times their windows', async () => {
   // The decoder moves its window once for each block. 3 blocks behind a 128 MiB window is
   // 384 MiB of moving: under a bound of 400 MiB it is read, under 300 MiB it is refused
@@ -128,6 +178,13 @@ test('I4: the work a file asks of the decoder is bounded: its blocks times their
   const tight = { work: { ...fileWork, moveBytes: 300 * mebibyte } };
   assert.throws(() => inflateSync(frame, tight), refusedWith(slowZstd));
   await assert.rejects(inflated([frame.subarray(0, 7), frame.subarray(7)], tight), refusedWith(slowZstd));
+  // Review round 8: a decoder that counts its calls is not called for the refused frame.
+  let calls = 0;
+  const counting = zstdWith(() => { calls += 1; return Buffer.from('aabcc'); });
+  assert.throws(() => counting.inflateSync(frame, tight), refusedWith(slowZstd));
+  assert.equal(calls, 0);
+  counting.inflateSync(frame, { work: { ...fileWork, moveBytes: 400 * mebibyte } });
+  assert.equal(calls, 1);
   // It is the file's sum: two frames of 384 MiB each pass 400 MiB at the second.
   const two = Buffer.concat([frame, frame]);
   const seen = [];
