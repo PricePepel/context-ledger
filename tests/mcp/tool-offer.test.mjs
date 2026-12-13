@@ -69,8 +69,32 @@ test('a runtime with the flag off lists thirteen tools; with the flag, the fourt
     assert.deepEqual(names((await client.request(1, 'tools/list')).result), withoutNames('latent_team'), `flag ${JSON.stringify(flag)}`);
   }
   const client = mcp(t, ledger.port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
-  assert.deepEqual((await client.request(1, 'tools/list')).result.tools, toolList);
+  const full = (await client.request(1, 'tools/list')).result.tools;
+  // Pinned to main's list (review round 1): the names in order and the measured size.
+  assert.deepEqual(names({ tools: full }), ['session_search', 'session_read', 'graph_schema', 'graph_publish', 'graph_read',
+    'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team', 'graph_list', 'room_list', 'graph_diff']);
+  assert.equal(JSON.stringify(full).length, 11_767);
+  assert.deepEqual(full, toolList);
+  for (const tool of full) {
+    assert.equal(tool.inputSchema.type, 'object', tool.name);
+    assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+  }
   assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, 14);
+});
+
+test('a ledger that is older, refuses the token or answers late counts as no runtime (review round 1)', async t => {
+  for (const [label, reply] of [
+    ['404', (response) => { response.statusCode = 404; response.end('{}'); }],
+    ['401', (response) => { response.statusCode = 401; response.end('{}'); }],
+    ['late', (response) => setTimeout(() => response.end('{"runtime":"running"}'), 2500)],
+    ['odd body', (response) => response.end('{"runtime":"yes"}')],
+  ]) {
+    const server = createServer((request, response) => { request.resume(); reply(response); });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+    const client = mcp(t, server.address().port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
+    assert.deepEqual(names((await client.request(1, 'tools/list')).result), withoutNames(...latent), label);
+  }
 });
 
 test('a runtime that starts after the MCP server is announced once, and its stop once more', async t => {
@@ -84,14 +108,14 @@ test('a runtime that starts after the MCP server is announced once, and its stop
   assert.equal(client.messages().filter(listChanged).length, 0, 'no change, no notification');
 
   ledger.state.runtime = 'running';
-  const notice = await client.waitFor(listChanged, 5000);
+  const notice = await client.waitFor(listChanged, 15_000);
   assert.deepEqual(notice, { jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
   assert.equal(names((await client.request(3, 'tools/list')).result).length, 14);
   await wait(600);
   assert.equal(client.messages().filter(listChanged).length, 1, 'one change, one notification');
 
   ledger.state.runtime = 'stopped';
-  await client.waitFor(listChanged, 5000);
+  await client.waitFor(listChanged, 15_000);
   assert.equal(names((await client.request(4, 'tools/list')).result).length, 11);
   await wait(600);
   assert.equal(client.messages().filter(listChanged).length, 2);

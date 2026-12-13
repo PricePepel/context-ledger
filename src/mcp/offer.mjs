@@ -23,7 +23,8 @@ export const teamFlag = (env = process.env) => env.CONTEXT_LEDGER_LATENT_TEAM ==
 /** True while the ledger says its latent runtime answers; false for any failure. */
 export async function ledgerRuntimeRunning() {
   try {
-    const data = await ledger('/api/latent/status', { timeoutMs: 1500 });
+    // autostart: false (card A10): a status read never starts a ledger nobody asked for.
+    const data = await ledger('/api/latent/status', { timeoutMs: 1500, autostart: false });
     return data?.runtime === 'running';
   } catch {
     return false;
@@ -78,6 +79,8 @@ export function createOffer({ status = ledgerRuntimeRunning, team = teamFlag() }
         busy = true;
         try {
           if ((await refresh()).changed) onChange();
+        } catch {
+          // A notice that cannot be written is not worth the process (review round 1).
         } finally {
           busy = false;
         }

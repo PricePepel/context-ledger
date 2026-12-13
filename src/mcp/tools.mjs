@@ -39,7 +39,8 @@ export async function listTools(current = offer) {
   return toolList.filter(tool => names.has(tool.name));
 }
 
-export async function callTool(params, current = offer) {
+// Options are an object so later cards (A1a: an abort signal) can add to them.
+export async function callTool(params, { offer: current = offer } = {}) {
   if (typeof params.name !== 'string') throw new RpcError(-32602, 'tools/call requires a tool name.');
   const tool = tools.get(params.name);
   if (!tool) {

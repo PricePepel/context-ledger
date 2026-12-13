@@ -8,7 +8,7 @@
 
 ## Latent tools: listed only when they can work
 
-Card A5. `latent_read` and `latent_transfer` are listed only while the latent runtime answers, as the ledger sees it: the MCP server asks the ledger `GET /api/latent/status`, and the ledger asks `GET /latent/mappers` of the runtime at its own `LATENT_URL` (default `http://127.0.0.1:4320`). `latent_team` is listed only when the runtime answers and the MCP server also has `CONTEXT_LEDGER_LATENT_TEAM=1` in its environment. Without a runtime the list has 11 tools (about 7,700 characters instead of about 11,800); with one, 13; with one and the flag, 14.
+Card A5. `latent_read` and `latent_transfer` are listed only while the latent runtime answers, as the ledger sees it: the MCP server asks the ledger `GET /api/latent/status`, and the ledger asks `GET /latent/mappers` of the runtime at its own `LATENT_URL` (default `http://127.0.0.1:4320`) with a one-second limit. A ledger that is not running, is older than this route, or does not answer within 1.5 seconds counts as no runtime. `latent_team` is listed only when the runtime answers and the MCP server also has `CONTEXT_LEDGER_LATENT_TEAM=1` in its environment. Without a runtime the list has 11 tools (about 7,700 characters instead of about 11,800); with one, 13; with one and the flag, 14.
 
 | Variable (MCP server's environment) | Default | Meaning |
 | --- | --- | --- |
