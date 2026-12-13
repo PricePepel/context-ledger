@@ -1,0 +1,36 @@
+name: H27 stress (throwaway branch, not for merge)
+on:
+  push:
+    branches: [claude/h27-stress]
+jobs:
+  stress:
+    name: loaded waits (${{ matrix.timeout }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        timeout: [fixed-30s, old-5s]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - if: matrix.timeout == 'old-5s'
+        shell: bash
+        run: sed -i 's/export const busyTimeoutMs = 30_000;/export const busyTimeoutMs = 5000;/' src/lock-wait.mjs && grep -n "busyTimeoutMs =" src/lock-wait.mjs
+      - shell: bash
+        run: |
+          # Four copies of the three-writer race at once per round (12 writers), as in the
+          # earlier loaded run; each child prints its longest single append in ms.
+          for i in $(seq 1 25); do
+            for c in 1 2 3 4; do node --no-warnings h27-stress/wait.mjs . 3 25 > w-$i-$c.json 2>&1 & done
+            wait
+            cat w-$i-*.json
+          done
+          node -e "
+            const fs=require('fs');const waits=[];let failed=0,runs=0;
+            for(const f of fs.readdirSync('.').filter(f=>/^w-.*\.json$/.test(f))){runs++;const t=fs.readFileSync(f,'utf8');const m=t.match(/\{.*\}/);if(!m){failed++;continue;}const r=JSON.parse(m[0]);for(const w of r.maxWaits){if(typeof w==='number')waits.push(w);else failed++;}}
+            waits.sort((a,b)=>a-b);const q=p=>waits[Math.min(waits.length-1,Math.floor(p*waits.length))];
+            console.log('SUMMARY ${{ matrix.timeout }}', JSON.stringify({runs,children:waits.length,failedChildren:failed,p50:q(.5),p90:q(.9),p99:q(.99),max:waits[waits.length-1]}));"
