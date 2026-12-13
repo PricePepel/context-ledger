@@ -1,0 +1,1 @@
+| P1i One SQLite module | Unassigned | — | After P1g is approved (ADR-21b). A new `src/sqlite.mjs` is the only `src/` file that imports `node:sqlite` (namespace import, `Database ?? DatabaseSync`); `store.mjs` and `t3code.mjs` use it; `tests/fixtures/count-opens.cjs` patches the class it picks, with a test that it still sees opens | Backlog |

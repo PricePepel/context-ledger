@@ -68,7 +68,7 @@ test('an invalid SWARM_URLS gets the same fix on the swarm line as on the model 
 
 test('the route reports the listening port, even a default one such as 80', async t => {
   const { env } = await fakeHome(t);
-  const [route] = statusRoutes({ auth: () => ({ bearer: () => true }), env });
+  const [route] = statusRoutes({ isBearer: () => true, env });
   const body = await route.handler({ request: { socket: { localPort: 80 } }, url: new URL('http://127.0.0.1/api/status') });
   assert.deepEqual(body.server, { state: 'ok', port: 80, via: 'token' });
 });
