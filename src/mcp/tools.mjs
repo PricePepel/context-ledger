@@ -2,6 +2,7 @@
 // Card A5: the latent tools are listed only when offer.mjs says they can work.
 import { maxResultCharacters, resultSize } from '../paging.mjs';
 import { RpcError, ToolError, isObject, text } from './common.mjs';
+import { reviewBrief, reviewRecord, reviewResolve } from './code-reviews.mjs';
 import { graphDiff } from './diff.mjs';
 import { contextFor, graphList, graphPublish, graphRead, graphSchema } from './graphs.mjs';
 import { latentRead, latentTeam, latentTransfer } from './latent.mjs';
@@ -25,6 +26,9 @@ export const tools = new Map([
   graphList,
   roomList,
   graphDiff,
+  reviewBrief,
+  reviewRecord,
+  reviewResolve,
 ]);
 
 /** Every tool object, the latent ones included: the list when everything is offered. */

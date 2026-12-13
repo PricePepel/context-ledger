@@ -16,6 +16,7 @@ const modern = (params = {}) => ({ ...params, _meta: {
 const latent = ['latent_read', 'latent_transfer', 'latent_team'];
 const names = result => result.tools.map(tool => tool.name);
 const allNames = toolList.map(tool => tool.name);
+const all = allNames.length; // 17 since CR1: the 14 of A5's card and three review tools
 const withoutNames = (...left) => allNames.filter(name => !left.includes(name));
 
 // A stub ledger whose runtime status the test sets; it records every request path.
@@ -54,8 +55,11 @@ test('no runtime: eleven tools of about 7,600 characters, in both eras and with 
     const client = mcp(t, port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
     const handshake = (await client.request(1, 'tools/list')).result;
     assert.deepEqual(names(handshake), withoutNames(...latent));
-    const size = JSON.stringify(handshake.tools).length;
+    // The A5 card's figure, about 7,600 of the 14 tools it measured, holds for those 14;
+    // CR1's three review tools came after and are always listed.
+    const size = JSON.stringify(handshake.tools.filter(tool => !tool.name.startsWith('code_review_'))).length;
     assert.ok(size > 7600 * 0.95 && size < 7600 * 1.05, `${size} characters`);
+    assert.ok(JSON.stringify(toolList).length - JSON.stringify(handshake.tools).length > 4000, 'the latent tools cost over 4,000 characters');
     const current = (await client.request(2, 'tools/list', modern())).result;
     assert.deepEqual(current.tools, handshake.tools);
     assert.equal(current.ttlMs, 30_000);
@@ -72,14 +76,15 @@ test('a runtime with the flag off lists thirteen tools; with the flag, the fourt
   const full = (await client.request(1, 'tools/list')).result.tools;
   // Pinned to main's list (review round 1): the names in order and the measured size.
   assert.deepEqual(names({ tools: full }), ['session_search', 'session_read', 'graph_schema', 'graph_publish', 'graph_read',
-    'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team', 'graph_list', 'room_list', 'graph_diff']);
-  assert.equal(JSON.stringify(full).length, 11_767);
+    'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team', 'graph_list', 'room_list', 'graph_diff',
+    'code_review_brief', 'code_review_record', 'code_review_resolve']);
+  assert.equal(JSON.stringify(full).length, 15_950);
   assert.deepEqual(full, toolList);
   for (const tool of full) {
     assert.equal(tool.inputSchema.type, 'object', tool.name);
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
   }
-  assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, 14);
+  assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, all);
 });
 
 test('the shell\'s own latent variables never reach a test MCP server (review rounds 1 and 2)', async t => {
@@ -118,20 +123,20 @@ test('a runtime that starts after the MCP server is announced once, and its stop
   const init = await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
   assert.deepEqual(init.result.capabilities, { tools: { listChanged: true } });
   client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-  assert.equal(names((await client.request(2, 'tools/list')).result).length, 11);
+  assert.equal(names((await client.request(2, 'tools/list')).result).length, all - 3);
   await wait(600);
   assert.equal(client.messages().filter(listChanged).length, 0, 'no change, no notification');
 
   ledger.state.runtime = 'running';
   const notice = await client.waitFor(listChanged, 15_000);
   assert.deepEqual(notice, { jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
-  assert.equal(names((await client.request(3, 'tools/list')).result).length, 14);
+  assert.equal(names((await client.request(3, 'tools/list')).result).length, all);
   await wait(600);
   assert.equal(client.messages().filter(listChanged).length, 1, 'one change, one notification');
 
   ledger.state.runtime = 'stopped';
   await client.waitFor(listChanged, 15_000);
-  assert.equal(names((await client.request(4, 'tools/list')).result).length, 11);
+  assert.equal(names((await client.request(4, 'tools/list')).result).length, all - 3);
   await wait(600);
   assert.equal(client.messages().filter(listChanged).length, 2);
 });
@@ -142,10 +147,10 @@ test('a current-revision client is sent no notification, and its next list shows
   const discover = (await client.request(1, 'server/discover', modern())).result;
   assert.deepEqual(discover.capabilities, { tools: {} });
   assert.equal(discover.ttlMs, 300_000);
-  assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, 11);
+  assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, all - 3);
   ledger.state.runtime = 'running';
   await wait(600);
-  assert.equal(names((await client.request(3, 'tools/list', modern())).result).length, 13);
+  assert.equal(names((await client.request(3, 'tools/list', modern())).result).length, all - 1);
   assert.equal(client.messages().filter(listChanged).length, 0);
 });
 

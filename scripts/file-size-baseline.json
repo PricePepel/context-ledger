@@ -37,7 +37,6 @@
     "runtime/tests/latent_pool/test_whole_call_deadline.py": 500,
     "scripts/check.mjs": 455,
     "scripts/project-context.mjs": 490,
-    "src/cli.mjs": 490,
     "src/latent.mjs": 826,
     "src/migrate.mjs": 429,
     "src/parcel.mjs": 416,

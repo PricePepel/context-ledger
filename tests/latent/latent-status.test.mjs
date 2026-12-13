@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { latentStatus } from '../../src/latent-status.mjs';
+import { toolList } from '../../src/mcp/tools.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 import { startMcp } from '../helpers/mcp-client.mjs';
 
@@ -89,7 +90,7 @@ test('the ledger route needs the token, and the MCP list follows a runtime that 
   client = startMcp(port, { CONTEXT_LEDGER_DB: env.CONTEXT_LEDGER_DB, CONTEXT_LEDGER_LATENT_POLL_MS: '200' });
   await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
   client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-  assert.equal((await client.request(2, 'tools/list')).result.tools.length, 11);
+  assert.equal((await client.request(2, 'tools/list')).result.tools.length, toolList.length - 3);
 
   // The runtime starts on the port the ledger was given, after both servers.
   runtime = createServer((request, response) => { request.resume(); response.end('{"pairs":[]}'); });
