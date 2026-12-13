@@ -85,7 +85,7 @@ async function search() {
     renderSelection();
     searchStatus.textContent = sessions.length
       ? `${sessions.length} ${sessions.length === 1 ? 'transcript' : 'transcripts'}`
-      : query || filterAgent.value ? 'No matching transcripts.' : 'The archive is empty. Add a transcript above: Claude Code keeps each session as a .jsonl file under .claude/projects in your home folder, and Codex under .codex/sessions.';
+      : query || filterAgent.value ? 'No matching transcripts.' : 'The archive is empty. Add a transcript above: Claude Code keeps each session as a .jsonl file under .claude/projects in your home folder, and Codex under .codex/sessions, as .jsonl or .jsonl.zst.';
   } catch (error) {
     if (!signal.aborted) searchStatus.textContent = `Search failed. ${error.message}`;
   }
@@ -196,9 +196,9 @@ importForm.addEventListener('submit', async (event) => {
   importStatus.textContent = 'Importing transcript…';
 
   try {
-    const body = JSON.stringify({ provider, source: file.name, transcript: await file.text() });
-    // A file under 8 MiB can still make a larger request once it is quoted as JSON. The
-    // server refuses that before reading it, which the browser sees as a failed fetch.
+    const body = JSON.stringify({ provider, source: file.name, ...await transcriptContent(file) });
+    // A file under 8 MiB can still make a larger request once it is quoted as JSON or, for a
+    // compressed one, as base64 (card I4). The server refuses that unread: a failed fetch.
     if (new Blob([body]).size > maxImportBytes) {
       importStatus.textContent = tooLarge();
       return;

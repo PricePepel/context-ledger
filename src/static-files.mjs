@@ -9,6 +9,8 @@
 export const staticFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  // Card I4: how the library page reads a chosen file, compressed or not.
+  ['/transcript-file.js', ['transcript-file.js', 'text/javascript']],
   // Card E1: first-run help on the library page (the localhost note, graph suggestions).
   ['/first-run.js', ['first-run.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],

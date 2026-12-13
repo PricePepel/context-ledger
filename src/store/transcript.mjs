@@ -1,10 +1,13 @@
 // Card H20a: the JSONL transcript parser, moved from store.mjs without changes. It turns
 // a Claude Code or Codex transcript into messages with stable keys (P1c), streams large
-// files (I1), skips unreadable lines (I2) and keeps Codex agent messages once (I3).
+// files (I1), skips unreadable lines (I2) and keeps Codex agent messages once (I3). Card I4:
+// a zstd-compressed transcript is decompressed first, so its text, ID and lines are the
+// plain file's.
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { InputError } from '../errors.mjs';
+import { inflate, inflateSync, isZstd, maxInflatedFileBytes } from './zstd.mjs';
 // A record UUID as Claude Code writes it. Anything else gets a line-hash key.
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const codexContextKinds = new Set([
@@ -187,6 +190,66 @@ function transcriptParser(provider) {
   };
 }
 
+// Card I4: what a transcript sent over HTTP may be once decompressed, in UTF-8 bytes: the
+// bound a plain transcript has there (the 8 MiB request limit of src/server.mjs).
+export const maxInflatedRequestBytes = 8 * 1024 * 1024;
+const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+
+/**
+ * Card I4: the transcript text of an import request. It is sent as text (transcript), or,
+ * for a zstd-compressed file, as the file's bytes in base64 (zstd). Those are decompressed
+ * and decoded as a browser's File.text() decodes a plain file (UTF-8, a leading byte-order
+ * mark dropped, bad bytes replaced), so the session ID is the plain file's.
+ */
+export function transcriptText(input, { limit = maxInflatedRequestBytes } = {}) {
+  const { provider, transcript, zstd } = input ?? {};
+  if (zstd === undefined) {
+    if (typeof transcript !== 'string') throw new InputError('Transcript must be JSONL text.');
+    return transcript;
+  }
+  if (transcript !== undefined) throw new InputError('Send the transcript as text or as zstd bytes, not both.');
+  if (typeof zstd !== 'string' || !base64Pattern.test(zstd)) throw new InputError('A compressed transcript must be sent as base64.');
+  const bytes = Buffer.from(zstd, 'base64');
+  if (!isZstd(bytes)) throw new InputError('The zstd field must hold a zstd-compressed transcript.');
+  const tooLarge = 'This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. '
+    + `Import the file from the command line: import --provider ${provider} <file>`;
+  return new TextDecoder('utf-8').decode(inflateSync(bytes, { limit, tooLarge }));
+}
+
+/**
+ * Card I4: a file's chunks, decompressed when the file starts with the zstd magic number.
+ * The name is not looked at: JSONL text cannot start with those four bytes.
+ */
+async function* transcriptBytes(chunks, inflateLimit) {
+  const iterator = chunks[Symbol.asyncIterator]();
+  try {
+    // The first four bytes can come in more than one chunk.
+    const first = [];
+    let length = 0;
+    let ended = false;
+    while (length < 4 && !ended) {
+      const next = await iterator.next();
+      if (next.done) {
+        ended = true;
+      } else {
+        first.push(next.value);
+        length += next.value.length;
+      }
+    }
+    const head = Buffer.concat(first, length);
+    async function* whole() {
+      if (head.length) yield head;
+      if (ended) return;
+      for (let next = await iterator.next(); !next.done; next = await iterator.next()) yield next.value;
+    }
+    if (isZstd(head)) yield* inflate(whole(), { limit: inflateLimit });
+    else yield* whole();
+  } finally {
+    // The reader stopped early or failed: end the file's stream too, as for await would.
+    await iterator.return?.();
+  }
+}
+
 export function parseTranscript(transcript, provider, sessionId) {
   const parser = transcriptParser(provider);
   for (const rawLine of transcript.split('\n')) parser.add(rawLine);
@@ -197,9 +260,10 @@ export function parseTranscript(transcript, provider, sessionId) {
  * Card I1: parse a transcript file as a stream, so a file far larger than the 8 MiB HTTP
  * limit never sits in memory whole. The text is decoded the way a browser File.text()
  * decodes it (UTF-8, a leading byte-order mark dropped, bad bytes replaced), so the
- * session ID matches a browser import of the same file.
+ * session ID matches a browser import of the same file. Card I4: a zstd-compressed file is
+ * decompressed as it is read, and everything after that sees the decompressed bytes.
  */
-export async function parseTranscriptFile(path, provider, { lineLimit = maxLineBytes } = {}) {
+export async function parseTranscriptFile(path, provider, { lineLimit = maxLineBytes, inflateLimit = maxInflatedFileBytes } = {}) {
   const unreadable = () => new InputError('Cannot read the transcript file.');
   const notAFile = () => new InputError('The transcript must be a regular file.');
   // The path is checked before it is opened, so a FIFO or device is never opened; the
@@ -257,7 +321,8 @@ export async function parseTranscriptFile(path, provider, { lineLimit = maxLineB
   try {
     if (!(await file.stat()).isFile()) throw notAFile();
     try {
-      for await (const chunk of file.createReadStream({ autoClose: false })) take(decoder.decode(chunk, { stream: true }));
+      const chunks = transcriptBytes(file.createReadStream({ autoClose: false }), inflateLimit);
+      for await (const chunk of chunks) take(decoder.decode(chunk, { stream: true }));
     } catch (error) {
       throw error instanceof InputError ? error : unreadable();
     }

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
+import { unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
+import { codexLine, sessionLines, sessionText, sessionZst, stored } from '../helpers/zstd-fixtures.mjs';
 
 const asJsonl = (...records) => records.map(record => JSON.stringify(record)).join('\n');
 const claude = asJsonl(
@@ -201,4 +203,53 @@ test('U8: the library loads the console fonts, sits in the framed sheet and link
   // On a phone the framed sheet still has no sideways scroll.
   await page.setViewportSize({ width: 390, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+// Card I4. The server runs on the Node that runs these specs; zstd is in Node from 22.15.
+const noZstd = 'this Node has no zstd decoder (it came in Node 22.15)';
+
+test('I4: a zstd-compressed Codex transcript imports in the browser like its plain text, and only once', async ({ page, request }) => {
+  test.skip(!zstdSupported, noZstd);
+  await page.goto('/');
+  const file = page.getByLabel('Transcript file');
+  await expect(file).toHaveAttribute('accept', /(^|,)\.zst(,|$)/u);
+  await page.getByLabel('Source agent').selectOption('codex');
+  await file.setInputFiles({ name: 'rollout-synthetic.jsonl.zst', mimeType: 'application/zstd', buffer: sessionZst });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  const note = 'Partially imported rollout-synthetic.jsonl.zst: kept 12 messages, skipped 1 unreadable line (7). Messages on those lines are missing.';
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  // Lines are those of the decompressed text: the last message is on line 15.
+  await expect(page.getByText(`Line ${sessionLines.at(-1)}`, { exact: true })).toBeVisible();
+  await expect(page.getByText('Watch the Atlas error-rate dashboard and the Orion latency dashboard.')).toBeVisible();
+
+  // The plain file is the same session: the note names the first import, and no second row appears.
+  await file.setInputFiles({ name: 'rollout-synthetic.jsonl', mimeType: 'application/x-ndjson', buffer: Buffer.from(sessionText) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Orion latency dashboard'))).json();
+  expect(listed.sessions.map(session => session.source)).toEqual(['rollout-synthetic.jsonl.zst']);
+});
+
+test('I4: a cut-off compressed transcript is refused in the browser with a fixed sentence', async ({ page, request }) => {
+  test.skip(!zstdSupported, noZstd);
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  // Raw blocks of its own text, cut before the last block, so no other test's session matches.
+  const cut = stored(codexLine('user', 'Vela cut-off synthetic transcript.').repeat(4), { blockSize: 50 }).subarray(0, 9 + 53 * 2);
+  await page.getByLabel('Transcript file').setInputFiles({ name: 'cut.jsonl.zst', mimeType: 'application/zstd', buffer: cut });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Import failed. This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.', { exact: true })).toBeVisible();
+  const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Vela cut-off'))).json();
+  expect(listed.sessions).toEqual([]);
+});
+
+test('I4: on a Node without zstd the browser says which Node a compressed transcript needs', async ({ page, request }) => {
+  test.skip(zstdSupported, 'this Node has a zstd decoder');
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  await page.getByLabel('Transcript file').setInputFiles({ name: 'rollout-synthetic.jsonl.zst', mimeType: 'application/zstd', buffer: sessionZst });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText(`Import failed. ${unsupportedZstd}`, { exact: true })).toBeVisible();
+  const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Orion latency dashboard'))).json();
+  expect(listed.sessions).toEqual([]);
 });

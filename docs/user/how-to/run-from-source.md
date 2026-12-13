@@ -11,7 +11,7 @@ npm start
 
 `npm start` prints a one-time sign-in link (`http://127.0.0.1:4317/login?code=...`). Open it within 60 seconds: it works once and signs the browser in for 12 hours, or until the server restarts. The browser keeps its sign-in in the ledger page's own storage, which pages on other ports cannot read, and sends it with each request; it is not a cookie. For a new link, run `npm run --silent ledger -- login` (with the same `PORT` and `CONTEXT_LEDGER_DB` as the server). Without signing in, the page loads but every request says how to sign in.
 
-Then choose the source agent and a JSONL file, then select **Import transcript**. Search terms are case-insensitive, and every term must appear somewhere in the session. The agent filter limits the results to Claude Code or Codex.
+Then choose the source agent and a JSONL file, then select **Import transcript**. Codex keeps finished sessions zstd-compressed, as `.jsonl.zst`; choose such a file the same way, in the browser or with the command below. The ledger decompresses it itself, which needs Node 22.15 or later, and the same session imported as `.jsonl` and as `.jsonl.zst` is stored once. Search terms are case-insensitive, and every term must appear somewhere in the session. The agent filter limits the results to Claude Code or Codex.
 
 The browser takes files under 8 MiB. Import a larger one from a terminal. The command reads the file as a stream and writes to the same database, whether or not the server is running:
 

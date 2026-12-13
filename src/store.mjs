@@ -17,7 +17,7 @@ import { byLine, checkParcel, compatibleTurns, sameTurn } from './parcel.mjs';
 import { mountRooms, roomsSchema } from './rooms.mjs';
 import { mountRoomSync } from './room-sync.mjs';
 import { sourceName } from './text.mjs';
-import { parseTranscript, parseTranscriptFile, titleFor } from './store/transcript.mjs';
+import { parseTranscript, parseTranscriptFile, titleFor, transcriptText } from './store/transcript.mjs';
 
 export { ConflictError, InputError };
 
@@ -433,13 +433,14 @@ function storeOn(database) {
      * Stores a transcript in a project (the default one when none is named), creating
      * the project on first use. The session ID depends only on the provider and the
      * bytes, so bytes already stored return the stored session, in the project it
-     * already has; nothing is moved or created (docs/evals/P1b.md, P1b).
+     * already has; nothing is moved or created (docs/evals/P1b.md, P1b). Card I4: the
+     * bytes are the transcript's text, also when it arrives zstd-compressed (transcriptText).
      */
     importTranscript(input) {
-      const { provider, source, transcript } = input ?? {};
+      const { provider, source } = input ?? {};
       const project = input?.project ?? defaultProject;
       if (!isProvider(provider)) throw new InputError('Choose Claude Code or Codex as the provider.');
-      if (typeof transcript !== 'string') throw new InputError('Transcript must be JSONL text.');
+      const transcript = transcriptText(input);
       const name = sourceName(source);
       if (!isProjectSlug(project)) throw new InputError('P' + projectSlugRule.slice(1));
       const id = createHash('sha256').update(`${provider}\0`).update(transcript).digest('hex');

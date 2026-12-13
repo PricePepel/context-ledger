@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/pixel.css">
   <link rel="stylesheet" href="/styles.css">
   <script src="/session.js" defer></script>
+  <script src="/transcript-file.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/first-run.js" defer></script>
 </head>
@@ -41,7 +42,7 @@
               <option value="codex">Codex</option>
             </select>
             <label for="transcript-file">Transcript file</label>
-            <input id="transcript-file" name="transcript" type="file" accept=".jsonl,application/jsonl" required>
+            <input id="transcript-file" name="transcript" type="file" accept=".jsonl,.zst,application/jsonl,application/zstd" required>
             <button class="primary" type="submit">Import transcript</button>
           </form>
           <p id="import-status" class="status" role="status"></p>
