@@ -1,6 +1,6 @@
 ## Current checkpoint — CR1 review memory between Claude and Codex (2026-12-05)
 
-Branch `claude/review-memory`, PR #183. The ledger now keeps a card's code-review rounds: findings, fixes, disputes and the stop rule. The author and the reviewer read and write them directly through three MCP tools, `code_review_brief`, `code_review_record` and `code_review_resolve`, instead of retyping earlier rounds into each prompt. Results are in [the CR1 eval](../evals/CR1.md).
+Branch `claude/review-memory`, PR #183 (merged). The round-15 fixes follow on branch `claude/cr1-round15`. The ledger now keeps a card's code-review rounds: findings, fixes, disputes and the stop rule. The author and the reviewer read and write them directly through three MCP tools, `code_review_brief`, `code_review_record` and `code_review_resolve`, instead of retyping earlier rounds into each prompt. Results are in [the CR1 eval](../evals/CR1.md).
 
 - Store: `src/code-reviews.mjs`, with input checks in `src/code-review-input.mjs` and the append-only tables in `src/code-reviews-schema.mjs` (schema step 10). Routes: `src/code-review-routes.mjs`. Tools: `src/mcp/code-reviews.mjs`.
 - `node scripts/review-round.mjs round --card <ID> --base <commit> --db .context-ledger/reviews.sqlite` runs a read-only Codex round against this checkout's adapter, using `-c` overrides only (`~/.codex/config.toml` is not touched). Use `resolve` to mark a finding fixed or disputed, and `brief` to print the thread. The run's log keeps evidence only, never review text.
@@ -18,7 +18,7 @@ What the evals showed:
 Next owner:
 
 - The round-15 fixes (atomic report writes; no duplicate resolutions on a retried author turn) are covered by tests but not read by another Codex round. To run one: `node scripts/review-round.mjs round --card CR1 --base 129da59 --db .context-ledger/cr1-review.sqlite`.
-- Merging needs Ruslan's yes: the change touches secret redaction.
+- PR #183 merged before round 15's fixes were pushed; they are on `claude/cr1-round15`. Merging it needs Ruslan's yes, as CR1 touches secret redaction.
 - Schema step 10 may clash with another card that adds a schema step (A6). Renumber at merge time if one lands first.
 - Follow-ups, not started:
   - embedding hints for "similar on an earlier card" (word overlap found 5 matches in 844 real findings, 4 of them the same defect);
