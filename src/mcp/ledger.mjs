@@ -2,6 +2,7 @@
 // ledger's own short, single-line messages. Every request carries the ledger's access
 // token, read from its file on each call because the ledger makes a new one per start.
 import { clientToken } from '../token.mjs';
+import { clientDeadlineMs } from '../lock-wait.mjs';
 import { ToolError } from './common.mjs';
 
 export function ledgerPort() {
@@ -27,7 +28,7 @@ export const exposedToken = 'The Context Ledger access token file can be read by
 export const refusedToken = 'Context Ledger refused the access token. Check that PORT and CONTEXT_LEDGER_DB match the running ledger.';
 export const tokenForOtherPort = other => `The Context Ledger access token is for the ledger on port ${other}, so it was not sent. Set PORT to ${other} for this MCP server, or give it the CONTEXT_LEDGER_DB of the ledger on this port.`;
 
-export async function ledger(path, { body, notFound, timeoutMs = 5000 } = {}) {
+export async function ledger(path, { body, notFound, timeoutMs = clientDeadlineMs } = {}) {
   // The token goes only to the port its file names. Without it the request still goes
   // out, so a ledger that is not running gives the "Cannot reach" message.
   const { token, otherPort, exposed } = await clientToken(port);

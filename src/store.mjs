@@ -12,6 +12,7 @@ import { mountCodeReviews } from './code-reviews.mjs';
 import { mountReviews, nodeHashes } from './reviews.mjs';
 import { canonicalPacket, isPartyGraph, packetCitations, resolveCitations, serializeGraphPacket, validateGraph } from './graph.mjs';
 import { groundNodes } from './grounding.mjs';
+import { busyTimeoutMs } from './lock-wait.mjs';
 import { defaultProject, migrate, refuseNewerSchema, schemaVersion } from './migrate.mjs';
 import { byLine, checkParcel, compatibleTurns, sameTurn } from './parcel.mjs';
 import { mountRooms, roomsSchema } from './rooms.mjs';
@@ -19,15 +20,8 @@ import { mountRoomSync } from './room-sync.mjs';
 import { sourceName } from './text.mjs';
 import { parseTranscript, parseTranscriptFile, titleFor } from './store/transcript.mjs';
 
-export { ConflictError, InputError };
+export { busyTimeoutMs, ConflictError, InputError };
 
-// Card H27: how long a connection waits for another process's lock before it fails with
-// "database is locked". SQLite's busy handler is not fair: a waiter sleeps between tries
-// (up to 100 ms), while writers that commit back to back take the lock again at once, so
-// on a slow disk one process can lose every try for seconds although no single write is
-// slow. With 5 s, Windows CI runners lost review appends that way. 30 s outlasts such a
-// burst; a lock that is never released still fails, only later.
-export const busyTimeoutMs = 30_000;
 const secureDeleteModes = ['OFF', 'ON', 'FAST'];
 // Journal modes in which a committed delete leaves no copy of the old pages behind.
 // WAL keeps them in the main file until a checkpoint and in older frames, and PERSIST

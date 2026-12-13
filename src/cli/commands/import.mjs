@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { terminalJson } from '../../text.mjs';
+import { clientDeadlineMs } from '../../lock-wait.mjs';
 import { clientToken } from '../../token.mjs';
 import { exposedToken, ledgerPort, noToken, refusedToken, tokenForOtherPort } from '../ledger.mjs';
 import { usage } from '../usage.mjs';
@@ -53,7 +54,7 @@ async function postImport(port, request, maxBytes, auth) {
       headers: { ...auth, 'Content-Type': 'application/json', Origin: origin },
       body,
       redirect: 'error',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(clientDeadlineMs),
     });
     // Reading the body is part of the exchange: a drop here leaves the outcome unknown.
     text = await response.text();

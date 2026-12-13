@@ -14,6 +14,7 @@ import { receiveCommand, receiveFromCommand, shareCommand } from './cli/commands
 import { importFile, importT3 } from './cli/commands/import.mjs';
 import { exposedToken, ledgerPort, noToken, refusedToken, serverProblem, tokenForOtherPort } from './cli/ledger.mjs';
 import { usage } from './cli/usage.mjs';
+import { clientDeadlineMs } from './lock-wait.mjs';
 
 // parseArgs errors quote the user's argument, so they are replaced by the usage text.
 function options(args, spec) {
@@ -410,11 +411,11 @@ async function main() {
       ...write,
       headers: { ...write.headers, ...headers },
       redirect: 'error',
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(clientDeadlineMs),
     });
   } catch (error) {
     if (action === 'delete' && error?.name === 'TimeoutError') {
-      throw new Error('Context Ledger did not answer within 5 seconds. The session may or may not be deleted; search to check.');
+      throw new Error(`Context Ledger did not answer within ${clientDeadlineMs / 1000} seconds. The session may or may not be deleted; search to check.`);
     }
     throw new Error(`Cannot reach Context Ledger on port ${port}. Start it with npm start.`);
   }
