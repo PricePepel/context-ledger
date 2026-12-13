@@ -9,13 +9,13 @@ import { fileURLToPath } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = path => readFileSync(join(repo, path), 'utf8').replace(/\r\n/g, '\n');
 
-test('card H26 E1: CODEOWNERS asks for review on signing, export, secrets, tokens, security tests, CI and AGENTS.md', () => {
+test('card H26 E1: CODEOWNERS asks for review on signing, export, secrets, tokens (H31: and their ACL check), security tests, CI and AGENTS.md', () => {
   const rules = read('.github/CODEOWNERS').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   const owners = new Map(rules.map(line => {
     const [path, ...names] = line.split(/\s+/u);
     return [path, names];
   }));
-  for (const path of ['/src/sign.mjs', '/src/export.mjs', '/src/secrets.mjs', '/src/token.mjs', '/tests/security/', '/.github/', '/AGENTS.md']) {
+  for (const path of ['/src/sign.mjs', '/src/export.mjs', '/src/secrets.mjs', '/src/token.mjs', '/src/token-acl.mjs', '/tests/security/', '/.github/', '/AGENTS.md']) {
     assert.deepEqual(owners.get(path), ['@PricePepel'], path);
   }
   for (const path of owners.keys()) assert.ok(existsSync(join(repo, path)), `${path} exists, so the rule still guards something`);

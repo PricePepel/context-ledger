@@ -295,6 +295,9 @@ export function emptyIfOwnRecord(path, line) {
 
 /** True only when nothing is at this path or a folder above it is missing. */
 async function missing(path) {
+  // Node's \\?\ paths keep a name's trailing dot or space, which Win32 and the .NET read
+  // drop (C:\data.\x opens C:\data\x), so lstat cannot speak for such a path.
+  if (path.split(/[\\/]/u).some(name => /[. ]$/u.test(name))) return false;
   try {
     await lstat(path);
     return false;

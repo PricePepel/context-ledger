@@ -6,6 +6,7 @@
 /src/export.mjs @PricePepel
 /src/secrets.mjs @PricePepel
 /src/token.mjs @PricePepel
+/src/token-acl.mjs @PricePepel
 /tests/security/ @PricePepel
 /.github/ @PricePepel
 /AGENTS.md @PricePepel

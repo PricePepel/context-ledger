@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -43,6 +43,24 @@ test('H31: a missing token file is "no token" at once, with no process started',
   // As the MCP adapter asks, with the test helper's database path that has no token file.
   const client = await processesStarted(() => clientToken(4317, { CONTEXT_LEDGER_DB: join(directory, 'no-folder', 'none.sqlite') }));
   assert.deepEqual(client, { value: {}, started: 0 });
+});
+
+// Node's fs uses \\?\ paths, which keep a trailing dot or space in a name, while the
+// PowerShell read (.NET) drops it as Win32 does: lstat calls C:\data.\x missing although
+// PowerShell opens C:\data\x. Such a path still goes to PowerShell, as before H31.
+test('H31: on Windows a name ending in a dot or space is left to the PowerShell read', { skip: process.platform !== 'win32' }, async t => {
+  const directory = await temporary(t);
+  await mkdir(join(directory, 'data'));
+  const token = 'D'.repeat(43);
+  const path = tokenFileFor(join(directory, 'data', 'ledger.sqlite'), 4317);
+  await writeFile(path, JSON.stringify({ port: 4317, token }) + '\n', { mode: 0o600 });
+  restrictToOwner(path);
+  const read = await processesStarted(() => readTokenFile(tokenFileFor(join(directory, 'data.', 'ledger.sqlite'), 4317)));
+  assert.deepEqual(read, { value: { port: 4317, token }, started: 1 });
+  // .NET keeps a folder's trailing space, so this finds nothing, as before H31; it is
+  // still PowerShell that says so.
+  const spaced = await processesStarted(() => readTokenFile(tokenFileFor(join(directory, 'data ', 'ledger.sqlite'), 4317)));
+  assert.deepEqual(spaced, { value: undefined, started: 1 });
 });
 
 test('H31: a token file that exists is still read through its private-file checks', async t => {
