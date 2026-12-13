@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { InputError } from '../../src/store.mjs';
-import { inflateSync } from '../../src/store/zstd.mjs';
-import { frameOf, inflated, sessionText, sessionZst, sessionZstChecksum, skippable, stored, zstdTest as test } from '../helpers/zstd-fixtures.mjs';
+import { inflate, inflateSync } from '../../src/store/zstd.mjs';
+import { frameOf, sessionText, sessionZst, sessionZstChecksum, skippable, stored, zstdTest as test } from '../helpers/zstd-fixtures.mjs';
 
 // Card I4, review round 3: what a compressed file decompresses to, or the sentence it is
 // refused with, depends only on its bytes. It is the same for the bytes held whole (a
@@ -10,13 +10,31 @@ import { frameOf, inflated, sessionText, sessionZst, sessionZstChecksum, skippab
 // one-pass and streamed decoders disagree on some malformed frames, and which one ran used
 // to depend on the chunks. Synthetic bytes only.
 
-/** What happened: the hash of the decompressed bytes, or the sentence of the refusal. */
-async function outcome(run) {
+const hashOf = bytes => createHash('sha256').update(bytes).digest('hex');
+
+/** What happened to a file held whole: the hash of the decompressed bytes, or the sentence of the refusal. */
+function wholeOutcome(file, options) {
   try {
-    return 'ok ' + createHash('sha256').update(await run()).digest('hex');
+    return 'ok ' + hashOf(inflateSync(file, options));
   } catch (error) {
     assert.ok(error instanceof InputError, `not an InputError: ${error?.stack}`);
     return 'refused: ' + error.message;
+  }
+}
+
+/**
+ * What happened to a file read as a stream: the same, and for a refusal also how much text
+ * was handed on before it and its hash (review round 6: a reader may act on that text).
+ */
+async function streamOutcome(chunks, options) {
+  const out = [];
+  try {
+    for await (const chunk of inflate((async function* each() { yield* chunks; })(), options)) out.push(Buffer.from(chunk));
+    return { result: 'ok ' + hashOf(Buffer.concat(out)), before: '' };
+  } catch (error) {
+    assert.ok(error instanceof InputError, `not an InputError: ${error?.stack}`);
+    const text = Buffer.concat(out);
+    return { result: 'refused: ' + error.message, before: `${text.length} bytes ${hashOf(text)}` };
   }
 }
 
@@ -32,11 +50,20 @@ function random(seed) {
   return { below: count => Math.floor(next() * count), chance: share => next() < share };
 }
 
-/** The file whole, one byte at a time, and cut in two and in three at places the generator picks. */
+/**
+ * The file one byte at a time (a long file in pieces of one to eight bytes), and cut in two
+ * and in three at places the generator picks.
+ */
 function chunkings(file, rng) {
   const cut = () => rng.below(file.length + 1);
-  const ways = [[file], [...file].map(byte => Buffer.from([byte]))];
-  for (let index = 0; index < 6; index += 1) {
+  const small = [];
+  for (let at = 0; at < file.length;) {
+    const size = file.length <= 1500 ? 1 : 1 + rng.below(8);
+    small.push(file.subarray(at, at + size));
+    at += size;
+  }
+  const ways = [small];
+  for (let index = 0; index < 4; index += 1) {
     const [a, b] = [cut(), cut()].sort((x, y) => x - y);
     ways.push([file.subarray(0, a), file.subarray(a)], [file.subarray(0, a), file.subarray(a, b), file.subarray(b)]);
   }
@@ -44,9 +71,11 @@ function chunkings(file, rng) {
 }
 
 async function sameHoweverCut(file, rng, name, options) {
-  const whole = await outcome(() => inflateSync(file, options));
+  const whole = wholeOutcome(file, options);
+  const asOneChunk = await streamOutcome([file], options);
+  assert.equal(asOneChunk.result, whole, `${name}, as a stream`);
   for (const chunks of chunkings(file, rng)) {
-    assert.equal(await outcome(() => inflated(chunks, options)), whole, `${name}, cut into ${chunks.length} chunks`);
+    assert.deepEqual(await streamOutcome(chunks, options), asOneChunk, `${name}, cut into ${chunks.length} chunks`);
   }
   return whole;
 }
@@ -97,6 +126,47 @@ test('I4 review: when a file is wrong in two ways, the one that comes first in i
   ];
   for (const [index, [file, options, expected]] of cases.entries()) {
     assert.match(await sameHoweverCut(file, rng, `case ${index}`, options), expected, `case ${index}`);
+  }
+});
+
+test('I4 review: the fields of a frame header are checked one at a time, in their order', async () => {
+  // Review round 6. Byte 6 asks for a 256 MiB window and byte 7 names dictionary 1.
+  const rng = random(6);
+  const windowThenDictionary = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x01, 0x90, 0x01, 0x01, 0x00, 0x00]);
+  assert.match(await sameHoweverCut(windowThenDictionary, rng, 'window before dictionary'), /more than 128 MiB of memory/u);
+  // The window is known at byte 6, so a limit of 6 stored bytes does not hide it; 5 does.
+  assert.match(await sameHoweverCut(windowThenDictionary, rng, 'window at the limit', { limit: 6 }), /more than 128 MiB of memory/u);
+  assert.match(await sameHoweverCut(windowThenDictionary, rng, 'limit before the window', { limit: 5 }), /over 256 MiB/u);
+  // A small window, then the dictionary, then a content size over the limit: the dictionary comes first.
+  const dictionaryThenSize = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x41, 0x00, 0x07, 0xff, 0xff, 0x01, 0x00, 0x00]);
+  assert.match(await sameHoweverCut(dictionaryThenSize, rng, 'dictionary before size', { limit: 100 }), /zstd dictionary/u);
+  // A frame that states 100 bytes at byte 6 and has a reserved block type at byte 9 is too
+  // large under a limit of 20: the size is refused at the header, also when the file ends there.
+  const sizeThenBlock = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x64, 0x07, 0x00, 0x00]);
+  assert.match(await sameHoweverCut(sizeThenBlock, rng, 'size before block', { limit: 20 }), /over 256 MiB/u);
+  assert.match(await sameHoweverCut(sizeThenBlock.subarray(0, 6), rng, 'ending at the size', { limit: 20 }), /over 256 MiB/u);
+  assert.match(await sameHoweverCut(sizeThenBlock.subarray(0, 5), rng, 'ending before the size', { limit: 20 }), /damaged or cut off/u);
+  // With room for what it states, the block is the fault.
+  assert.match(await sameHoweverCut(sizeThenBlock, rng, 'block', { limit: 100 }), /damaged or cut off/u);
+});
+
+test('I4 review: the text of a frame is handed on before the bytes after it are read', async () => {
+  // Review round 6: a frame of "x" and then four bytes that are no frame gave nothing in one
+  // chunk and "x" when cut at the frame's end. A reader may act on the text it is given.
+  const rng = random(66);
+  const file = Buffer.concat([stored('x'), Buffer.alloc(4)]);
+  const expected = { result: 'refused: This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.', before: `1 bytes ${hashOf(Buffer.from('x'))}` };
+  assert.deepEqual(await streamOutcome([file]), expected);
+  assert.deepEqual(await streamOutcome([file.subarray(0, 13), file.subarray(13)]), expected);
+  for (const chunks of chunkings(file, rng)) assert.deepEqual(await streamOutcome(chunks), expected);
+  // A reader that stops at the first text never causes the bytes after that frame to be read.
+  for (const chunks of [[file], [...file].map(byte => Buffer.from([byte]))]) {
+    const texts = [];
+    for await (const chunk of inflate((async function* each() { yield* chunks; })())) {
+      texts.push(chunk.toString());
+      break;
+    }
+    assert.deepEqual(texts, ['x']);
   }
 });
 

@@ -51,14 +51,18 @@ const pieceBytes = 64 * 1024;
 
 /**
  * Follows the structure of one frame (RFC 8878, section 3.1) without decompressing it:
- * the magic number, the frame header, each block's three-byte header and its content, and
- * the checksum when the header announces one. A skippable frame is its magic number, a
- * four-byte size and that many bytes.
+ * the magic number, the fields of the frame header, each block's three-byte header and its
+ * content, and the checksum when the header announces one. A skippable frame is its magic
+ * number, a four-byte size and that many bytes.
  *
  * take(bytes) returns how many of the bytes belong to this frame; ended is true once the
- * frame is complete, and skippable is known once its first four bytes were seen: started()
- * is called then, when they are a frame's. contentSize is the decompressed size the header
- * states, when it states one.
+ * frame is complete, and skippable is known once its first four bytes were seen.
+ * contentSize is the decompressed size the header states, when it states one.
+ *
+ * Each field is checked when its last byte has been read, so a fault is found at the field
+ * it is in and in the order of the bytes: the window, then the dictionary, then the content
+ * size. The caller's started() runs when the magic number is a frame's, and its headed()
+ * when the frame header is complete.
  *
  * Bytes that are not a frame are refused as damage. So is what the format forbids and
  * libzstd's two decoders (one pass, and streamed) do not agree on: a block larger than the
@@ -66,8 +70,8 @@ const pieceBytes = 64 * 1024;
  * that asks for a window above 128 MiB or names a dictionary is refused with a sentence of
  * its own.
  */
-function frameWalker(started = () => {}) {
-  // A small field being collected (magic, header bytes, a block header), or content skipped.
+function frameWalker({ started = () => {}, headed = () => {} } = {}) {
+  // A small field being collected (magic, a header field, a block header), or content skipped.
   let field = [];
   let need = 4;
   let stage = 'magic';
@@ -75,12 +79,14 @@ function frameWalker(started = () => {}) {
   let checksum = false;
   let single = false;
   let dictionaryBytes = 0;
+  let sizeBytes = 0;
+  let windowBytes;
   let lastBlock = false;
   let blockLimit = maxBlockBytes;
   const walker = { ended: false, skippable: undefined, contentSize: undefined, take };
-  const little = (bytes, from, count) => {
+  const little = bytes => {
     let value = 0;
-    for (let index = count - 1; index >= 0; index -= 1) value = value * 256 + bytes[from + index];
+    for (let index = bytes.length - 1; index >= 0; index -= 1) value = value * 256 + bytes[index];
     return value;
   };
   const expect = (next, count) => {
@@ -88,6 +94,17 @@ function frameWalker(started = () => {}) {
     need = count;
     field = [];
   };
+  const checkWindow = () => {
+    if (windowBytes > maxWindowBytes) throw new InputError(windowTooLarge);
+  };
+  // The header's fields after the descriptor, each present or not: window, dictionary, size.
+  const headerDone = () => {
+    blockLimit = Math.min(windowBytes, maxBlockBytes);
+    headed();
+    expect('block', 3);
+  };
+  const afterDictionary = () => (sizeBytes ? expect('size', sizeBytes) : headerDone());
+  const afterWindow = () => (dictionaryBytes ? expect('dictionary', dictionaryBytes) : afterDictionary());
   const afterContent = () => {
     if (stage === 'checksum' || stage === 'skippable' || (lastBlock && !checksum)) {
       walker.ended = true;
@@ -101,7 +118,7 @@ function frameWalker(started = () => {}) {
 
   function fieldDone() {
     if (stage === 'magic') {
-      const magic = little(field, 0, 4);
+      const magic = little(field);
       if (magic === 0xfd2fb528) {
         walker.skippable = false;
         expect('descriptor', 1);
@@ -113,7 +130,7 @@ function frameWalker(started = () => {}) {
       }
       started();
     } else if (stage === 'skippableSize') {
-      skip = little(field, 0, 4);
+      skip = little(field);
       stage = 'skippable';
       if (skip === 0) walker.ended = true;
     } else if (stage === 'descriptor') {
@@ -124,31 +141,31 @@ function frameWalker(started = () => {}) {
       single = (descriptor & 0x20) !== 0;
       checksum = (descriptor & 0x04) !== 0;
       dictionaryBytes = [0, 1, 2, 4][descriptor & 0x03];
-      const fcsBytes = fcsFlag === 0 ? (single ? 1 : 0) : [0, 2, 4, 8][fcsFlag];
-      expect('header', (single ? 0 : 1) + dictionaryBytes + fcsBytes);
-    } else if (stage === 'header') {
-      let at = 0;
-      let windowBytes;
-      if (!single) {
-        const exponent = field[0] >> 3;
-        const mantissa = field[0] & 0x07;
-        windowBytes = 2 ** (10 + exponent) / 8 * (8 + mantissa);
-        at = 1;
-      }
+      sizeBytes = fcsFlag === 0 ? (single ? 1 : 0) : [0, 2, 4, 8][fcsFlag];
+      // A single-segment frame has no window field: its window is its content size.
+      if (single) afterWindow();
+      else expect('window', 1);
+    } else if (stage === 'window') {
+      const exponent = field[0] >> 3;
+      const mantissa = field[0] & 0x07;
+      windowBytes = 2 ** (10 + exponent) / 8 * (8 + mantissa);
+      checkWindow();
+      afterWindow();
+    } else if (stage === 'dictionary') {
       // No agent compresses a transcript with a dictionary, and the ledger has none to give.
-      if (dictionaryBytes && little(field, at, dictionaryBytes) !== 0) throw new InputError(needsDictionary);
-      at += dictionaryBytes;
-      const sizeBytes = field.length - at;
+      if (little(field) !== 0) throw new InputError(needsDictionary);
+      afterDictionary();
+    } else if (stage === 'size') {
       // A two-byte size is stored less 256. Eight bytes can pass 2^53, where the number is
       // no longer exact; such a frame is far over every limit here.
-      if (sizeBytes) walker.contentSize = little(field, at, sizeBytes) + (sizeBytes === 2 ? 256 : 0);
-      // The window of a single-segment frame is its content size.
-      if (single) windowBytes = walker.contentSize;
-      if (windowBytes > maxWindowBytes) throw new InputError(windowTooLarge);
-      blockLimit = Math.min(windowBytes, maxBlockBytes);
-      expect('block', 3);
+      walker.contentSize = little(field) + (sizeBytes === 2 ? 256 : 0);
+      if (single) {
+        windowBytes = walker.contentSize;
+        checkWindow();
+      }
+      headerDone();
     } else if (stage === 'block') {
-      const header = little(field, 0, 3);
+      const header = little(field);
       lastBlock = (header & 1) === 1;
       const type = (header >> 1) & 3;
       // For a raw or compressed block the size is its content's; for a run-length block
@@ -196,13 +213,12 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
 
   /**
    * Decompresses one whole frame that frameWalker has followed to its end, in one decoder
-   * call. room is how many bytes the file may still expand to. A frame that states its
-   * content size is refused before the call when that size is over the room, and after it
-   * unless it decompressed to exactly that size: libzstd 1.5.7 does not compare the two
-   * for a frame that ends in an empty block.
+   * call. room is how many bytes the file may still expand to; a frame that states more
+   * was refused at its header. A frame that states its content size must decompress to
+   * exactly that size: libzstd 1.5.7 does not compare the two for a frame that ends in an
+   * empty block.
    */
   function decodeFrame(frame, walker, room, tooLarge) {
-    if (walker.contentSize > room) throw new InputError(tooLarge);
     let text;
     try {
       // One byte over the room is enough to know the output is too large.
@@ -212,17 +228,21 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
     }
     if (text.length > room) throw new InputError(tooLarge);
     if (walker.contentSize !== undefined && walker.contentSize !== text.length) throw damaged();
-    return text;
+    // The decoder returns a view of a buffer it sized for itself: a short text is copied
+    // out, so many small frames do not each keep such a buffer alive.
+    return text.length * 2 < text.buffer.byteLength ? Buffer.from(text) : text;
   }
 
   /**
    * Reads a compressed file from its bytes, given in any pieces, in order. The one reader
    * behind inflateSync and inflate, so a file held whole and a file read as a stream are
-   * read by the same steps. Every check is made at the byte it concerns, in the order of
-   * the bytes: a frame's structure as its bytes pass, the count of frames at the last byte
-   * of a frame's magic number, what a frame decompresses to at its last byte, and the size
-   * of the file as stored at the first byte past the limit. So the text a file gives, or the sentence it
-   * is refused with, does not depend on how its bytes were cut into pieces (review round 5).
+   * read by the same steps. Every check is made when the field it concerns has been read,
+   * in the order of the bytes: a frame's structure as its fields pass, the count of frames
+   * at a frame's magic number, the size a frame states at its header, what it decompresses
+   * to at its last byte, and the size of the file as stored at the first byte past the
+   * limit. A frame's text is handed on when its last byte has been read, before any byte
+   * after it is looked at. So the text a file gives, and the sentence it is refused with,
+   * do not depend on how its bytes were cut into pieces (review rounds 5 and 6).
    */
   function reader({ limit = maxInflatedFileBytes, tooLarge = fileTooLarge, frames = maxFileFrames, tooManyFrames = fileTooManyFrames } = {}) {
     let walker = null;
@@ -231,22 +251,30 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
     let stored = 0;
     let total = 0;
     let count = 0;
-    // Bytes that are not a frame are damage, not one frame too many: a frame counts once
-    // its magic number has been read.
-    const started = () => {
-      count += 1;
-      if (count > frames) throw new InputError(tooManyFrames);
+    const checks = {
+      // Bytes that are not a frame are damage, not one frame too many: a frame counts once
+      // its magic number has been read.
+      started() {
+        count += 1;
+        if (count > frames) throw new InputError(tooManyFrames);
+      },
+      // A frame that states more than the room left is refused here, not collected.
+      headed() {
+        if (walker.contentSize > limit - total) throw new InputError(tooLarge);
+      },
     };
     return {
-      /** Takes the next bytes of the file and returns the text of each frame they complete. */
-      push(chunk) {
+      /**
+       * Takes the next bytes of the file and gives, one at a time, the text of each frame
+       * they complete. The bytes after a frame are read only when the next text is asked for.
+       */
+      * push(chunk) {
         // Bytes past the limit on the file as stored are not read. Those before them are,
         // so a fault that comes earlier in the file is the one reported.
         const allowed = Math.min(chunk.length, limit - stored);
         stored += allowed;
-        const texts = [];
         for (let bytes = chunk.subarray(0, allowed); bytes.length;) {
-          walker ??= frameWalker(started);
+          walker ??= frameWalker(checks);
           const used = walker.take(bytes);
           // A skippable frame is passed over, not kept.
           if (!walker.skippable) {
@@ -264,10 +292,9 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
           if (frame === null) continue;
           const text = decodeFrame(frame, ended, limit - total, tooLarge);
           total += text.length;
-          if (text.length) texts.push(text);
+          if (text.length) yield text;
         }
         if (allowed < chunk.length) throw new InputError(tooLarge);
-        return texts;
       },
       /** The file has no more bytes: it must not end inside a frame. */
       end() {
@@ -284,7 +311,7 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
   function inflateSync(bytes, options) {
     requireSupport();
     const file = reader(options);
-    const texts = file.push(bytes);
+    const texts = [...file.push(bytes)];
     file.end();
     return texts.length === 1 ? texts[0] : Buffer.concat(texts);
   }
@@ -292,8 +319,9 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
   /**
    * Decompresses chunks of a file as they arrive, and yields the decompressed text in
    * pieces, with inflateSync's limits. A frame's bytes are collected until the frame is
-   * complete, so a compressed file is held one frame at a time. An error from reading the
-   * chunks is thrown as it is, so the caller can tell an unreadable file from a damaged one.
+   * complete, and its text is yielded before the bytes after it are read, so a compressed
+   * file is held one frame at a time. An error from reading the chunks is thrown as it is,
+   * so the caller can tell an unreadable file from a damaged one.
    */
   async function* inflate(chunks, options) {
     requireSupport();
