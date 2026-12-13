@@ -159,12 +159,12 @@ const readGraphPacket = packetPath => readSmallFile(packetPath, 'Graph packet');
 async function setup(mode, args) {
   const { values, positionals } = parseArgs({
     args,
-    options: { agent: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, 'no-hook': { type: 'boolean', default: false } },
+    options: { agent: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, hook: { type: 'boolean', default: false } },
     allowPositionals: true,
   });
   if (positionals.length || (values.agent !== undefined && !['claude', 'codex'].includes(values.agent))) throw new Error(usage);
   const agents = values.agent ? [values.agent] : ['claude', 'codex'];
-  const { ok, sections } = setupAgents({ mode, agents, dryRun: values['dry-run'], hook: !values['no-hook'] });
+  const { ok, sections } = setupAgents({ mode, agents, dryRun: values['dry-run'], hook: values.hook });
   // Card U9: at a terminal the lines arrive inside the welcome; piped, they print as before.
   await printWelcome({
     title: mode === 'install' ? 'connecting your agents' : 'disconnecting your agents',

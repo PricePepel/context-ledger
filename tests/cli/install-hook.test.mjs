@@ -24,7 +24,9 @@ function box(t, extra = {}) {
     ? { status: 1, stdout: '', output: "Error: No MCP server named 'context-ledger' found." }
     : { status: 0, stdout: '', output: '' });
   const files = { claude: join(home, '.claude', 'settings.json'), codex: join(home, '.codex', 'hooks.json') };
-  const setup = (mode, options = {}) => setupAgents({ mode, env, run, ...options });
+  // The hook step runs on install only with --hook (hook: true); tests that check the
+  // default pass hook: undefined.
+  const setup = (mode, options = {}) => setupAgents({ mode, env, run, hook: true, ...options });
   const json = key => JSON.parse(readFileSync(files[key], 'utf8').replace(/^\uFEFF/u, ''));
   return { root, home, env, files, setup, json };
 }
@@ -67,15 +69,15 @@ test('install keeps every other setting, hook and group, and the file\'s BOM and
   assert.deepEqual(b.json('claude'), { ...settings, hooks: { ...settings.hooks, SessionStart: [own, ourGroup(command)] } });
 });
 
-test('a dry run writes nothing, and --no-hook leaves the hook out', t => {
+test('a dry run writes nothing, and without --hook install adds no hook (the default, coordinator\'s recommendation)', t => {
   const b = box(t);
   const dry = b.setup('install', { dryRun: true });
   assert.equal(dry.ok, true, dry.lines.join(nl));
   assert.match(dry.lines.join(nl), /Session-start hook: would create .*settings\.json\./u);
   assert.equal(existsSync(b.files.claude) || existsSync(b.files.codex), false);
-  const without = b.setup('install', { hook: false });
+  const without = b.setup('install', { hook: undefined });
   assert.equal(without.ok, true);
-  assert.equal(without.lines.join(nl).match(/Session-start hook: left out \(--no-hook\)\./gu).length, 2);
+  assert.equal(without.lines.join(nl).match(/Session-start hook: not added\. To have each session start with a briefing of its project, run install again with --hook\./gu).length, 2);
   assert.equal(existsSync(b.files.claude) || existsSync(b.files.codex), false);
 });
 
@@ -126,7 +128,8 @@ test('uninstall removes only the hook install wrote, whatever CONTEXT_LEDGER_DB 
   settings.hooks.SessionStart.push({ matcher: 'resume', hooks: notOurs.map(own => ({ type: 'command', command: own })) });
   writeFileSync(b.files.claude, JSON.stringify(settings, null, 2) + nl);
   b.env.CONTEXT_LEDGER_DB = ':memory:';
-  const result = b.setup('uninstall');
+  // Uninstall removes the hook without --hook.
+  const result = b.setup('uninstall', { hook: undefined });
   assert.equal(result.ok, true, result.lines.join(nl));
   assert.deepEqual(b.json('claude'), { hooks: { SessionStart: [
     { matcher: hookMatcher, hooks: [{ type: 'command', command: 'echo mine' }] },

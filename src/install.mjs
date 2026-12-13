@@ -2,8 +2,9 @@
 // `ledger uninstall` takes the instruction block out again. Each agent gets the MCP
 // server, registered with its own CLI at user scope, and a short marked block in its
 // user instruction file. Every change is printed; --dry-run prints them without making
-// them. Card A10 adds a SessionStart hook (src/install/hooks.mjs), which uninstall removes
-// when its command is exactly the one install writes; --no-hook leaves it out.
+// them. Card A10 adds a SessionStart hook (src/install/hooks.mjs), only with --hook: a
+// hook that adds text to every session needs the person's explicit yes (AGENTS.md
+// section 6). Uninstall always removes it, when its command is exactly one install writes.
 //
 // Uninstall does not remove the server registration. Neither CLI shows a user-scope
 // entry exactly (Claude prints arguments joined; Codex reports the effective entry but
@@ -253,7 +254,7 @@ function setupHook(target, mode, dryRun) {
   return { ok: true, lines: [`Session-start hook: ${plan.done} ${shown(plan.path)}.`, ...note] };
 }
 
-function setupOne(target, mode, dryRun, run, hook = true) {
+function setupOne(target, mode, dryRun, run, hook = false) {
   const lines = [target.name + (dryRun ? ' (dry run)' : '')];
   const say = text => lines.push('  ' + text);
   let plan;
@@ -292,12 +293,12 @@ function setupOne(target, mode, dryRun, run, hook = true) {
       say(`Instructions: ${why}`);
     }
   }
-  if (hook) {
+  if (hook || mode === 'uninstall') {
     const step = setupHook(target, mode, dryRun);
     ok &&= step.ok;
     step.lines.forEach(say);
   } else {
-    say('Session-start hook: left out (--no-hook).');
+    say('Session-start hook: not added. To have each session start with a briefing of its project, run install again with --hook.');
   }
   return { ok, lines };
 }
@@ -306,7 +307,7 @@ function setupOne(target, mode, dryRun, run, hook = true) {
  * Install or uninstall for the chosen agents. Returns { ok, lines, sections }: the printed
  * report, and the same lines grouped per agent with that agent's own ok. `run` replaces runAgent in tests.
  */
-export function setupAgents({ mode, agents = ['claude', 'codex'], dryRun = false, hook = true, env = process.env, run }) {
+export function setupAgents({ mode, agents = ['claude', 'codex'], dryRun = false, hook = false, env = process.env, run }) {
   const targets = agentTargets(env, mode);
   // A relative CODEX_HOME means the same folder to Codex as to the instruction step.
   const childEnv = env.CODEX_HOME ? { ...env, CODEX_HOME: resolve(env.CODEX_HOME) } : env;
