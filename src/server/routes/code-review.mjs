@@ -2,7 +2,7 @@
 // access token (the MCP tools and scripts/review-round.mjs); like every route of this server
 // they also take the person's signed-in browser session, which only the ledger's own page at
 // http://127.0.0.1:<port> holds. Every write checks Origin in readJson.
-import { InputError } from './errors.mjs';
+import { InputError } from '../../errors.mjs';
 
 // The largest valid round written as JSON with every character escaped: 50 findings of
 // 4,500 astral code points at 12 bytes each is about 2.7 MB (Codex CR1 round 1, r1.8).
