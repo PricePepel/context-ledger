@@ -6,6 +6,38 @@
 // needs no compressor, and a decoder reads it like any other frame. The library was
 // libzstd 1.5.7 (python-zstandard 0.25.0), on 2026-12-12.
 
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { inflate, zstdSupported } from '../../src/store/zstd.mjs';
+
+/** A test that decompresses: skipped on a Node without a zstd decoder (before 22.15.0). */
+export const zstdTest = (name, run) => test(name, { skip: !zstdSupported && 'node:zlib has no zstd before Node 22.15' }, run);
+
+export const tooLargeFile = 'This compressed transcript expands to more than 4 GiB, more than an import reads.';
+
+/** A temporary folder, removed when the test ends. */
+export async function folder(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'ledger-i4-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+/** A file with these bytes in a temporary folder of its own. */
+export async function fileOf(t, name, bytes) {
+  const path = join(await folder(t), name);
+  await writeFile(path, bytes);
+  return path;
+}
+
+/** Everything inflate() yields for these chunks, as one buffer. */
+export async function inflated(chunks, options) {
+  const out = [];
+  for await (const chunk of inflate((async function* each() { yield* chunks; })(), options)) out.push(Buffer.from(chunk));
+  return Buffer.concat(out);
+}
+
 export const codexLine = (role, text) => JSON.stringify({
   type: 'response_item',
   payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] },
