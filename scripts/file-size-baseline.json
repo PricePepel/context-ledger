@@ -41,7 +41,6 @@
     "src/migrate.mjs": 429,
     "src/parcel.mjs": 416,
     "src/secrets.mjs": 792,
-    "src/server.mjs": 468,
     "src/sign.mjs": 710,
     "src/store.mjs": 954,
     "src/swarm.mjs": 411,
