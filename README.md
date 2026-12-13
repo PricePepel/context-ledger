@@ -88,7 +88,9 @@ At the start of each session (and after `/clear` or a compaction), the hook runs
 2. Starts the ledger if it is not running.
 3. Prints a briefing of the project's newest graph: the `context_for` text, cut at whole lines to 4,000 characters. The agent adds it to the session.
 
-The briefing sits between two marker lines and is labelled as transcript data, not instructions. The rest is one `context_for` call away: the last line names the graph and the line to continue from. When there is no project, no graph or no ledger, the hook prints nothing. It never stops a session from starting.
+For Codex, install adds `--no-text`, so the hook prints only the project and the graph ID and asks Codex to call `context_for`. Codex puts hook output in its developer context, above your own messages, where text from an old transcript should not go unread.
+
+The briefing sits between two marker lines and is labelled as transcript data, not instructions. The rest is one `context_for` call away: the last line names the graph and the line to continue from. When there is no project, no graph or no ledger, the hook prints nothing. It never stops a session from starting. Running `install` again keeps a hook it wrote before, as it keeps the MCP registration: after changing `PORT` or `CONTEXT_LEDGER_DB`, run `uninstall`, remove the registrations and install again.
 
 To add it by hand, put this group under `hooks.SessionStart` in either file (use your own paths, port and database):
 

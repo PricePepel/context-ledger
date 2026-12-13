@@ -34,10 +34,14 @@ const ourGroup = command => ({ matcher: hookMatcher, hooks: [{ type: 'command', 
 test('install adds one SessionStart group to each agent, and a second install changes nothing', t => {
   const b = box(t);
   const { command } = sessionStartCommand(b.env);
-  assert.match(command, /session-start\.mjs"? --port 4317 --db /u);
+  assert.match(command, /session-start\.mjs"? --port 4317 --db \S+$/u);
+  // Review: Codex adds hook output to its developer context, so its hook prints no transcript text.
+  const codex = sessionStartCommand(b.env, { textless: true }).command;
+  assert.equal(codex, `${command} --no-text`);
   const first = b.setup('install');
   assert.equal(first.ok, true, first.lines.join(nl));
-  for (const key of ['claude', 'codex']) assert.deepEqual(b.json(key), { hooks: { SessionStart: [ourGroup(command)] } });
+  assert.deepEqual(b.json('claude'), { hooks: { SessionStart: [ourGroup(command)] } });
+  assert.deepEqual(b.json('codex'), { hooks: { SessionStart: [ourGroup(codex)] } });
   const text = first.lines.join(nl);
   assert.match(text, /Session-start hook: created .*settings\.json\./u);
   assert.match(text, /Session-start hook: created .*hooks\.json\.\n {2}Codex runs it only once you trust it: run \/hooks in Codex and approve it\./u);
@@ -78,6 +82,7 @@ test('a dry run writes nothing, and --no-hook leaves the hook out', t => {
 test('a hook file that is not the expected JSON is left as it is, and the other steps still run', t => {
   for (const [why, content, message] of [
     ['not JSON', '{ "hooks": ', /is not valid JSON; nothing was changed in it\./u],
+    ['only a line break (review)', nl, /is empty, which is not valid JSON; nothing was changed in it\./u],
     ['not an object', '[1, 2]', /does not hold a JSON object/u],
     ['hooks not an object', '{"hooks": []}', /hooks in .* is not an object/u],
     ['SessionStart not a list', '{"hooks": {"SessionStart": {}}}', /hooks\.SessionStart in .* is not a list/u],
@@ -93,15 +98,15 @@ test('a hook file that is not the expected JSON is left as it is, and the other 
   }
 });
 
-test('install again with another port updates the hook in place', t => {
+test('review: install again with another port keeps the hook as it is, like the MCP registration', t => {
   const b = box(t);
   assert.equal(b.setup('install', { agents: ['claude'] }).ok, true);
+  const before = readFileSync(b.files.claude);
   b.env.PORT = '4400';
   const result = b.setup('install', { agents: ['claude'] });
-  assert.match(result.lines.join(nl), /Session-start hook: updated it in /u);
-  const groups = b.json('claude').hooks.SessionStart;
-  assert.equal(groups.length, 1);
-  assert.match(groups[0].hooks[0].command, / --port 4400 --db /u);
+  assert.equal(result.ok, true);
+  assert.match(result.lines.join(nl), /Session-start hook: .* has the hook from an earlier install, kept as it is, like the MCP server\. After changing PORT or CONTEXT_LEDGER_DB, run uninstall, remove the server and install again\./u);
+  assert.deepEqual(readFileSync(b.files.claude), before);
 });
 
 test('uninstall removes only the hook install wrote, whatever CONTEXT_LEDGER_DB says now', t => {
@@ -111,14 +116,21 @@ test('uninstall removes only the hook install wrote, whatever CONTEXT_LEDGER_DB 
   // A person's own handler in the same group, and a group of their own.
   const settings = b.json('claude');
   settings.hooks.SessionStart[0].hooks.push({ type: 'command', command: 'echo mine' });
-  settings.hooks.SessionStart.push({ matcher: 'resume', hooks: [{ type: 'command', command: `${command} --extra` }] });
+  // Review: commands install could never write are the person's own too: a port it
+  // refuses, and quotes around a plain path.
+  const base = command.slice(0, command.indexOf(' --port '));
+  const plainDb = command.slice(command.indexOf(' --db ') + 6);
+  const notOurs = [`${command} --extra`, `${base} --port 99999 --db ${plainDb}`, `${base} --port 4317 --db "${plainDb.replaceAll('"', '')}"`]
+    .filter(own => own !== command);
+  assert.ok(notOurs.length >= 2);
+  settings.hooks.SessionStart.push({ matcher: 'resume', hooks: notOurs.map(own => ({ type: 'command', command: own })) });
   writeFileSync(b.files.claude, JSON.stringify(settings, null, 2) + nl);
   b.env.CONTEXT_LEDGER_DB = ':memory:';
   const result = b.setup('uninstall');
   assert.equal(result.ok, true, result.lines.join(nl));
   assert.deepEqual(b.json('claude'), { hooks: { SessionStart: [
     { matcher: hookMatcher, hooks: [{ type: 'command', command: 'echo mine' }] },
-    { matcher: 'resume', hooks: [{ type: 'command', command: `${command} --extra` }] },
+    { matcher: 'resume', hooks: notOurs.map(own => ({ type: 'command', command: own })) },
   ] } });
   assert.deepEqual(b.json('codex'), {}, 'a file left with nothing else is kept as {}');
   const again = b.setup('uninstall');
@@ -131,7 +143,9 @@ test('the hook command is quoted for every shell, and refused when it cannot be'
   assert.equal(shellCommand(['npx', '-y', '--package', '@scope/name@1.0.0', 'context-ledger'], 'linux'),
     'npx -y --package "@scope/name@1.0.0" context-ledger', 'an @ is quoted, since PowerShell would splat it');
   assert.equal(shellCommand(['/data dir!x/l.sqlite'], 'linux'), '"/data dir!x/l.sqlite"', 'a ! is kept: hook shells are not interactive');
-  for (const unsafe of ['a"b', 'a$b', 'a`b', '100%', 'a' + String.fromCodePoint(10) + 'b', '']) {
+  // Review: PowerShell reads the typographic double quotes as quotes too.
+  for (const unsafe of ['a"b', 'a$b', 'a`b', '100%', 'a' + String.fromCodePoint(10) + 'b', '',
+    ...[0x201c, 0x201d, 0x201e].map(code => `Q4 ${String.fromCodePoint(code)} Draft`)]) {
     assert.throws(() => shellCommand([unsafe], 'win32'), /cannot be written safely|holds a character/u, JSON.stringify(unsafe));
   }
   assert.throws(() => shellCommand(['a\\b'], 'linux'), /holds a character/u, 'a backslash outside Windows');

@@ -21,7 +21,11 @@ export function autostartEnabled(env = process.env) {
   return env.CONTEXT_LEDGER_AUTOSTART !== '0' && env.CONTEXT_LEDGER_DB !== ':memory:';
 }
 
-/** Start the server on this port, detached. Returns its process ID, or undefined when it could not be started. */
+/**
+ * Start the server on this port, detached. Returns { pid, running() }: running() turns
+ * false once the process has exited (for example it lost the port to another ledger
+ * started at the same moment) or could not be started.
+ */
 export function startLedger(port, env = process.env) {
   const child = spawn(process.execPath, [serverPath], {
     cwd: packageRoot,
@@ -30,32 +34,38 @@ export function startLedger(port, env = process.env) {
     stdio: 'ignore',
     windowsHide: true,
   });
+  let ended = child.pid === undefined;
   // A spawn failure (a missing node binary) is reported as an event; it must not crash the client.
-  child.on('error', () => {});
+  child.on('error', () => { ended = true; });
+  child.on('exit', () => { ended = true; });
   child.unref();
-  return child.pid;
+  return { pid: child.pid, running: () => !ended && child.exitCode === null && child.signalCode === null };
 }
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * Try a request until it is answered. attempt() returns a fetch Response or throws;
- * a refused connection, or a 503 (the server is up but its token is not written yet),
- * is tried again every 250 ms until waitMs has passed. Neither reaches a route, so a
- * retried write is not applied twice. Returns the last response or throws the last error.
+ * Try a request until it is answered. attempt(remainingMs) returns a fetch Response or
+ * throws, and must give up within remainingMs, so the whole wait stays within waitMs. A
+ * refused connection, or a 503 (the server is up but its token is not written yet), is
+ * tried again every 250 ms until waitMs has passed. Neither reaches a route, so a retried
+ * write is not applied twice. Returns the last response or throws the last error.
+ * retryStatuses names the statuses tried again (a client that started the ledger also
+ * retries 401: it can read the token file a moment before the new token is in it, or
+ * read the dead token a killed ledger left behind).
  */
-export async function retryUntilAnswered(attempt, { waitMs, intervalMs = 250 } = {}) {
+export async function retryUntilAnswered(attempt, { waitMs, intervalMs = 250, retryStatuses = [503] } = {}) {
   const deadline = Date.now() + waitMs;
   for (;;) {
     let response;
     try {
-      response = await attempt();
+      response = await attempt(Math.max(1, deadline - Date.now()));
     } catch (error) {
-      if (!refused(error) || Date.now() >= deadline) throw error;
+      if (!refused(error) || Date.now() + intervalMs >= deadline) throw error;
       await pause(intervalMs);
       continue;
     }
-    if (response.status !== 503 || Date.now() >= deadline) return response;
+    if (!retryStatuses.includes(response.status) || Date.now() + intervalMs >= deadline) return response;
     await response.body?.cancel().catch(() => {});
     await pause(intervalMs);
   }

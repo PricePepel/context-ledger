@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import packageJson from '../package.json' with { type: 'json' };
 import { findCommand, refusedByCmd, runAgent } from './install/agent-cli.mjs';
 import { InstallError, homeOf, shown } from './install/common.mjs';
-import { planHook, shellCommand } from './install/hooks.mjs';
+import { hookOptions, planHook, shellCommand } from './install/hooks.mjs';
 import { applyInstructions, blockLines, endMarker, planInstructions, startMarker, withBlock, withoutBlock } from './install/instructions.mjs';
 import { clientDatabase } from './autostart.mjs';
 
@@ -109,7 +109,7 @@ export function mcpServerCommand(env = process.env, { file = mcpPath, platform =
  * agents run hooks in a shell), with the port and the database the adapter uses, given as
  * options so the hook reads the same ledger whatever folder the session starts in.
  */
-export function sessionStartCommand(env = process.env, { mode = 'install', file = mcpPath, platform = process.platform, cwd = process.cwd() } = {}) {
+export function sessionStartCommand(env = process.env, { mode = 'install', textless = false, file = mcpPath, platform = process.platform, cwd = process.cwd() } = {}) {
   const server = mcpServerCommand(env, { file, platform, cwd });
   const base = shellCommand(server[0] === 'node'
     ? ['node', join(dirname(server[1]), 'session-start.mjs')]
@@ -120,7 +120,7 @@ export function sessionStartCommand(env = process.env, { mode = 'install', file 
   const port = env.PORT || defaultPort;
   if (!/^[1-9]\d{0,4}$/u.test(port) || Number(port) > 65535) throw new InstallError('Invalid PORT.');
   const database = databaseFor(env) ?? clientDatabase({});
-  return { base, command: `${base} ${shellCommand(['--port', port, '--db', database], platform)}` };
+  return { base, command: `${base} ${hookOptions({ port, database, textless }, platform)}` };
 }
 
 /** The two agents, with their CLI, instruction file and MCP commands. */
@@ -165,6 +165,9 @@ export function agentTargets(env = process.env, mode = 'install') {
       // Card A10: Codex reads user hooks from hooks.json beside its config.
       hooks: join(env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(home, '.codex'), 'hooks.json'),
       hookNote: 'Codex runs it only once you trust it: run /hooks in Codex and approve it.',
+      // Codex adds hook output to its developer context, so its hook names the graph and
+      // prints no transcript text (A10 review).
+      hookTextless: true,
       codexHome: env.CODEX_HOME ? resolve(env.CODEX_HOME) : undefined,
       // `codex mcp add` replaces an entry of the same name, so install asks first.
       get: ['mcp', 'get', serverName, '--json'],
@@ -233,7 +236,7 @@ function installServer(target, dryRun, run) {
 function setupHook(target, mode, dryRun) {
   let plan;
   try {
-    plan = planHook(target, mode, sessionStartCommand(target.env, { mode }));
+    plan = planHook(target, mode, sessionStartCommand(target.env, { mode, textless: target.hookTextless }));
   } catch (error) {
     if (!(error instanceof InstallError)) throw error;
     return { ok: false, lines: [`Session-start hook: ${error.message}`] };

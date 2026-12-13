@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -32,20 +33,36 @@ async function stopServer(pid) {
   for (let waited = 0; alive(pid) && waited < 20_000; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
 }
 
+const refusesNow = port => new Promise(resolve => {
+  const socket = connect(port, '127.0.0.1');
+  socket.once('connect', () => { socket.destroy(); resolve(false); });
+  socket.once('error', error => resolve(error.code === 'ECONNREFUSED'));
+});
+/** True once nothing listens on the port (Windows frees it a moment after the process ends). */
+async function portRefuses(port) {
+  for (let waited = 0; waited < 5000; waited += 100) {
+    if (await refusesNow(port)) return true;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 const startedLines = text => text.split(/\r?\n/u).filter(line => /^Context Ledger was not running on port \d+; started it \(process \d+\)\.$/u.test(line));
 
 test('an MCP call with no ledger running starts one, once, and is answered', async t => {
   const port = await freePort();
   const folder = mkdtempSync(join(tmpdir(), 'ledger-a10-autostart-'));
   const client = startMcp(port, { CONTEXT_LEDGER_DB: join(folder, 'ledger.sqlite'), CONTEXT_LEDGER_AUTOSTART: '1' });
-  let pid;
   let again;
-  // One hook, in order: the adapters, then the server, then its folder (Windows keeps the
-  // database locked for a moment after the server is stopped).
+  // One hook, in order: the adapters, then every server they named, then the folder
+  // (Windows keeps the database locked for a moment after the server is stopped). The
+  // servers are found from the adapters' stderr, so a failed assertion cannot leave one.
   t.after(async () => {
     try {
-      for (const adapter of [client, again]) if (adapter && adapter.child.exitCode === null) await adapter.close();
-      await stopServer(pid);
+      const adapters = [client, again].filter(Boolean);
+      const pids = adapters.flatMap(adapter => [...adapter.stderr().matchAll(/\(process (\d+)\)/gu)].map(match => Number(match[1])));
+      for (const adapter of adapters) if (adapter.child.exitCode === null) await adapter.close();
+      for (const pid of pids) await stopServer(pid);
     } finally {
       rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
@@ -58,7 +75,7 @@ test('an MCP call with no ledger running starts one, once, and is answered', asy
   const lines = startedLines(client.stderr());
   assert.equal(lines.length, 1, client.stderr());
   assert.match(lines[0], new RegExp(`port ${port};`, 'u'));
-  pid = Number(/process (\d+)/u.exec(lines[0])[1]);
+  const pid = Number(/process (\d+)/u.exec(lines[0])[1]);
   assert.ok(alive(pid), 'the started server is running');
   // The started server outlives the adapter: one ledger serves every agent.
   await client.close();
@@ -66,6 +83,18 @@ test('an MCP call with no ledger running starts one, once, and is answered', asy
   const listed = await again.call(1, 'graph_list', {});
   assert.equal(listed.isError, undefined, JSON.stringify(listed));
   assert.deepEqual(startedLines(again.stderr()), [], 'a running ledger is not started again');
+  // The named process is the one listening: once it is stopped, the port refuses.
+  await stopServer(pid);
+  assert.equal(await portRefuses(port), true, 'the process the line named was the listener');
+  // Review: the same adapter starts a new ledger once the one it found has stopped.
+  const restarted = await again.call(2, 'graph_list', {});
+  assert.equal(restarted.isError, undefined, JSON.stringify(restarted));
+  const after = startedLines(again.stderr());
+  assert.equal(after.length, 1, again.stderr());
+  const next = Number(/process (\d+)/u.exec(after[0])[1]);
+  assert.notEqual(next, pid);
+  await stopServer(next);
+  assert.equal(await portRefuses(port), true);
   assert.deepEqual([...client.nonProtocol(), ...again.nonProtocol()], [], 'stdout carries only JSON-RPC messages');
 });
 
@@ -77,6 +106,29 @@ test('with CONTEXT_LEDGER_AUTOSTART=0 nothing is started and the error says so',
   assert.equal(result.isError, true);
   assert.equal(result.content[0].text,
     `Cannot reach Context Ledger on port ${port}. Start it with npm start (automatic start is off: CONTEXT_LEDGER_AUTOSTART=0).`);
+  assert.deepEqual(startedLines(client.stderr()), []);
+  // Review: nothing was started quietly either.
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.equal(await portRefuses(port), true);
+});
+
+test('review: a ledger that answers 503 while it starts is waited for, without starting another', async t => {
+  let graphCalls = 0;
+  const server = createServer((request, response) => {
+    if (request.url.startsWith('/api/graphs') && ++graphCalls <= 2) {
+      response.writeHead(503, { 'Content-Type': 'application/json' });
+      return response.end('{"error":"Context Ledger is starting."}');
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end('{"graphs":[],"next":null}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const client = startMcp(server.address().port, { CONTEXT_LEDGER_AUTOSTART: '1' });
+  t.after(async () => { if (client.child.exitCode === null) await client.close(); });
+  const result = await client.call(1, 'graph_list', {});
+  assert.equal(result.isError, undefined, JSON.stringify(result));
+  assert.equal(graphCalls, 3);
   assert.deepEqual(startedLines(client.stderr()), []);
 });
 
@@ -116,4 +168,11 @@ test('retryUntilAnswered retries a refused connection and a 503, and nothing els
   assert.equal(calls, 1);
   // A refused connection past the deadline is thrown.
   await assert.rejects(retryUntilAnswered(async () => { throw refusedError; }, { waitMs: 20, intervalMs: 5 }), /fetch failed/u);
+  // Review: each attempt is given only the time left, so the wait ends near waitMs.
+  const limits = [];
+  const begun = Date.now();
+  await assert.rejects(retryUntilAnswered(async limit => { limits.push(limit); throw refusedError; }, { waitMs: 300, intervalMs: 50 }));
+  assert.ok(limits.every(limit => limit > 0 && limit <= 300), String(limits));
+  assert.ok(limits.at(-1) < limits[0]);
+  assert.ok(Date.now() - begun < 600);
 });

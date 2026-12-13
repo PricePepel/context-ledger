@@ -8,15 +8,17 @@ import { ToolError } from './common.mjs';
 // Card A10: how long a call waits for a ledger this process started. On Windows the
 // server's token write goes through PowerShell, which can take several seconds.
 export const autostartWaitMs = 30_000;
-// One start per process: calls that find the port closed at the same time share it.
+// Calls that find the port closed at the same time share one start. Once that ledger
+// has exited (stopped by hand, or it lost the port), the next refused call starts another.
 let started;
 function startOnce() {
-  if (!started) {
-    const pid = startLedger(port);
-    started = { pid, announced: false };
-  }
+  if (!started?.running()) started = { ...startLedger(port), announced: false };
   return started;
 }
+// A started process that exits this soon lost the port to a ledger another client
+// started at the same moment, so it is not the one that answered.
+const settleMs = 300;
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function ledgerPort() {
   const port = Number(process.env.PORT ?? 4317);
@@ -45,7 +47,7 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
   // The token is read again on every attempt: a ledger started below writes a new one.
   let token;
   let otherPort;
-  const attempt = async () => {
+  const attempt = async (limitMs = timeoutMs) => {
     // The token goes only to the port its file names. Without it the request still goes
     // out, so a ledger that is not running gives the "Cannot reach" message.
     ({ token, otherPort } = await clientToken(port).then(record => {
@@ -53,7 +55,7 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
       if (record.exposed) throw new ToolError(exposedToken);
       return record;
     }));
-    const init = { redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: {} };
+    const init = { redirect: 'error', signal: AbortSignal.timeout(Math.min(timeoutMs, limitMs)), headers: {} };
     if (token !== undefined) init.headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) {
       init.method = 'POST';
@@ -64,6 +66,7 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
     return fetch(origin + path, init);
   };
   let response;
+  let waited = false;
   try {
     try {
       response = await attempt();
@@ -71,11 +74,22 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
       // Card A10: nothing listens on the port, so start the ledger and wait for it.
       if (!refused(error) || !autostartEnabled()) throw error;
       const start = startOnce();
-      response = await retryUntilAnswered(attempt, { waitMs: startWaitMs });
-      if (!start.announced && start.pid !== undefined) {
-        start.announced = true;
-        console.error(`Context Ledger was not running on port ${port}; started it (process ${start.pid}).`);
+      waited = true;
+      response = await retryUntilAnswered(attempt, { waitMs: startWaitMs, retryStatuses: [503, 401] });
+      // Named only once it answers, and only while it is still the process listening.
+      if (![503, 401].includes(response.status) && !start.announced) {
+        await pause(settleMs);
+        if (start.running() && !start.announced) {
+          start.announced = true;
+          console.error(`Context Ledger was not running on port ${port}; started it (process ${start.pid}).`);
+        }
       }
+    }
+    // A ledger that is starting (another client started it) answers 503 until its token
+    // is written: wait for it as for one started here.
+    if (response.status === 503 && !waited) {
+      await response.body?.cancel().catch(() => {});
+      response = await retryUntilAnswered(attempt, { waitMs: startWaitMs });
     }
   } catch (error) {
     if (error instanceof ToolError) throw error;
