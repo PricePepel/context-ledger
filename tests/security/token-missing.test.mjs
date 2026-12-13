@@ -3,7 +3,7 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { clientToken, readTokenFile, tokenFileFor } from '../../src/token.mjs';
 import { restrictToOwner } from '../helpers/ledger-auth.mjs';
@@ -47,8 +47,6 @@ test('H31: the counter sees asynchronous and synchronous child processes', async
   assert.equal(started, 2);
 });
 
-const relativePath = path => relative(process.cwd(), path);
-
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), 'context-ledger-h31-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -90,8 +88,36 @@ test('H31: on Windows a name ending in a dot or space is left to the PowerShell 
   const tabbed = await processesStarted(() => readTokenFile(`${path}\t`));
   assert.equal(tabbed.started, 1);
   assert.ok(tabbed.value === undefined || tabbed.value.token === token);
-  const fromHere = await processesStarted(() => readTokenFile(relativePath(path)));
-  assert.deepEqual(fromHere, { value: { port: 4317, token }, started: 1 });
+  // Codex round 3: a truly relative name, from inside its folder (path.relative across
+  // drives would give an absolute path).
+  const home = process.cwd();
+  process.chdir(join(directory, 'data'));
+  try {
+    const fromHere = await processesStarted(() => readTokenFile(basename(path)));
+    assert.deepEqual(fromHere, { value: { port: 4317, token }, started: 1 });
+  } finally {
+    process.chdir(home);
+  }
+});
+
+// Codex round 3: an lstat that stalls (a network share that stops answering) must not
+// add its wait to PowerShell's 30 s bound; after 2 s the read is left to PowerShell.
+test('H31: on Windows an lstat that does not answer leaves the read to PowerShell', { skip: process.platform !== 'win32' }, async t => {
+  const directory = await temporary(t);
+  const path = tokenFileFor(join(directory, 'none.sqlite'), 4317);
+  const promises = createRequire(import.meta.url)('node:fs/promises');
+  const original = promises.lstat;
+  promises.lstat = () => new Promise(() => {});
+  syncBuiltinESMExports();
+  try {
+    const began = Date.now();
+    const read = await processesStarted(() => readTokenFile(path));
+    assert.deepEqual(read, { value: undefined, started: 1 });
+    assert.ok(Date.now() - began >= 1900, 'waited for the lstat first');
+  } finally {
+    promises.lstat = original;
+    syncBuiltinESMExports();
+  }
 });
 
 test('H31: a token file that exists is still read through its private-file checks', async t => {

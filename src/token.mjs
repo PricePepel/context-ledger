@@ -299,8 +299,13 @@ export function emptyIfOwnRecord(path, line) {
 // C:\data.\x opens C:\data\x). Any other path goes to PowerShell as before H31.
 const plainPath = path => resolve(path) === path && !/\p{C}/u.test(path) && !path.includes(':', 2)
   && path.split('\\').every(name => !/[\s.]$/u.test(name));
-// True only when nothing is at this path or a folder above it is missing.
-const missing = path => lstat(path).then(() => false, error => error?.code === 'ENOENT' || error?.code === 'ENOTDIR');
+// True only when nothing is at this path or a folder above it is missing. An lstat still
+// out after 2 s (a stalled network share) leaves the answer to PowerShell and its bound.
+const missing = path => new Promise(settle => {
+  const timer = setTimeout(settle, 2000, false);
+  lstat(path).then(() => false, error => error?.code === 'ENOENT' || error?.code === 'ENOTDIR')
+    .then(answer => { clearTimeout(timer); settle(answer); });
+});
 
 /**
  * Windows: { sid, alias, sddl, bytes } of a file, all read through one handle, or
