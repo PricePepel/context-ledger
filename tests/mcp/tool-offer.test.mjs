@@ -82,6 +82,21 @@ test('a runtime with the flag off lists thirteen tools; with the flag, the fourt
   assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, 14);
 });
 
+test('the shell\'s own latent variables never reach a test MCP server (review rounds 1 and 2)', async t => {
+  const saved = { team: process.env.CONTEXT_LEDGER_LATENT_TEAM, poll: process.env.CONTEXT_LEDGER_LATENT_POLL_MS };
+  t.after(() => {
+    for (const [key, value] of [['CONTEXT_LEDGER_LATENT_TEAM', saved.team], ['CONTEXT_LEDGER_LATENT_POLL_MS', saved.poll]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.CONTEXT_LEDGER_LATENT_TEAM = '1';
+  process.env.CONTEXT_LEDGER_LATENT_POLL_MS = '100';
+  const ledger = await stubLedger(t, 'running');
+  const client = mcp(t, ledger.port);
+  assert.deepEqual(names((await client.request(1, 'tools/list')).result), withoutNames('latent_team'));
+});
+
 test('a ledger that is older, refuses the token or answers late counts as no runtime (review round 1)', async t => {
   for (const [label, reply] of [
     ['404', (response) => { response.statusCode = 404; response.end('{}'); }],

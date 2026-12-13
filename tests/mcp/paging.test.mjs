@@ -825,7 +825,7 @@ test('a party filter in any ASCII case is sent to the ledger in lowercase', asyn
 });
 
 test('review of 76fdade: the advertised party pattern lets a client send Leo and still refuses what the adapter refuses', async t => {
-  const client = mcp(t, (await fakeLedger(t, () => ({ body: { runtime: 'running' } }))).port, { CONTEXT_LEDGER_LATENT_TEAM: '1' }); // A5: all 14
+  const client = mcp(t, 9);
   const { result } = await client.request(1, 'tools/list');
   for (const name of ['graph_list', 'room_list']) {
     const party = result.tools.find(tool => tool.name === name).inputSchema.properties.party;

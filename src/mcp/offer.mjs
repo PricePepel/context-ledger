@@ -80,7 +80,7 @@ export function createOffer({ status = ledgerRuntimeRunning, team = teamFlag() }
         try {
           if ((await refresh()).changed) onChange();
         } catch {
-          // A notice that cannot be written is not worth the process (review round 1).
+          // A guard only: refresh() never rejects and a broken stdout is handled in protocol.mjs.
         } finally {
           busy = false;
         }
