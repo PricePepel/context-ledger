@@ -85,7 +85,7 @@ async function search() {
     renderSelection();
     searchStatus.textContent = sessions.length
       ? `${sessions.length} ${sessions.length === 1 ? 'transcript' : 'transcripts'}`
-      : query || filterAgent.value ? 'No matching transcripts.' : 'The archive is empty. Add a transcript to get started.';
+      : query || filterAgent.value ? 'No matching transcripts.' : 'The archive is empty. Add a transcript above: Claude Code keeps each session as a .jsonl file under .claude/projects in your home folder, and Codex under .codex/sessions.';
   } catch (error) {
     if (!signal.aborted) searchStatus.textContent = `Search failed. ${error.message}`;
   }

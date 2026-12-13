@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/styles.css">
   <script src="/session.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/first-run.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#library">Skip to transcript library</a>
@@ -24,6 +25,7 @@
     </header>
 
     <main>
+      <p id="address-note" class="status address-note" role="status" hidden></p>
       <div class="intro">
         <div>
           <p class="eyebrow">Your working archive</p>
@@ -82,9 +84,9 @@
         <p class="subtitle">Each agent publishes what its person wants, offers and cannot do. The people confirm what they agree to.</p>
         <form id="room-form" class="room-form">
           <label for="room-graph-a">First graph ID</label>
-          <input id="room-graph-a" name="graphA" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false">
+          <input id="room-graph-a" name="graphA" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false" list="graph-options">
           <label for="room-graph-b">Second graph ID</label>
-          <input id="room-graph-b" name="graphB" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false">
+          <input id="room-graph-b" name="graphB" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false" list="graph-options">
           <button class="primary" type="submit">Open room</button>
         </form>
         <p id="room-status" class="status" role="status"></p>
@@ -104,7 +106,7 @@
         <p class="subtitle">Each node of a version 3 graph has a hash of what it says and cites. Approve, edit or reject it; each decision is kept as a review event, and a node that changes starts unreviewed.</p>
         <form id="review-form" class="room-form">
           <label for="review-graph">Graph ID</label>
-          <input id="review-graph" name="graph" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false">
+          <input id="review-graph" name="graph" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false" list="graph-options">
           <label for="review-name">Your name</label>
           <input id="review-name" name="reviewer" maxlength="64" autocomplete="name">
           <button class="primary" type="submit">Show nodes</button>
@@ -114,6 +116,7 @@
         <ol id="review-nodes" class="proposals" aria-label="Nodes to review"></ol>
       </section>
     </main>
+    <datalist id="graph-options"></datalist>
     <footer>Imported transcripts retain their original line references.</footer>
   </div>
 </body>

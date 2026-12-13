@@ -135,6 +135,7 @@ h1, h2, h3, p { margin: 0; }
 .brain-col-provider { color: var(--soft); font: 10px var(--tiny); text-transform: uppercase; }
 .brain-nodes { list-style: none; margin: 0; padding: 3px; display: grid; gap: 12px; }
 .brain-empty { color: var(--soft); padding: 24px 4px; }
+.brain-demo-link { color: inherit; font-weight: 600; }
 
 .node {
   display: grid;

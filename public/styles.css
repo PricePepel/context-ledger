@@ -134,6 +134,9 @@ input[type=file] { font-size: .8rem; }
 .search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
 .status { margin-top: .85rem; color: var(--soft); font-size: .9rem; overflow-wrap: anywhere; }
 .status:empty { margin: 0; }
+/* Card E1: the note that the page is open at an address where sign-in does not work. */
+.address-note { margin: 0; padding: 1rem 20px; color: var(--ink); border-bottom: 2px dashed var(--ink); }
+.address-note a { color: inherit; font-weight: 600; }
 .result-list, .messages { list-style: none; margin: 0; padding: 0; }
 .result-list { margin-top: 1rem; }
 .result-list li { padding-block: .7rem; border-top: 3px dotted var(--line); }
