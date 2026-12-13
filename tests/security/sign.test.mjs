@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { handoffMarkdown } from '../../src/handoff.mjs';
-import { redactSession, scannerName } from '../../src/secrets.mjs';
+import { redactSession, scannerName } from '../../src/redact-session.mjs';
 import {
   canonicalJson, daclAllowsOnly, generateSigningKey, keyFingerprint, loadSigningKey, normalizeFingerprint, parseSavedAcl, verifyBundle,
   writeBundle,
