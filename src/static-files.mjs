@@ -22,12 +22,12 @@ export const staticFiles = new Map([
   // The console (card U1): a fixed list, so no other path under /console/ is served.
   ['/console', ['console/index.html', 'text/html']],
   ['/console/', ['console/index.html', 'text/html']],
-  ...['console.css', 'office.css'].map(name => [`/console/${name}`, [`console/${name}`, 'text/css']]),
+  ...['console.css', 'office.css', 'orchestra.css'].map(name => [`/console/${name}`, [`console/${name}`, 'text/css']]),
   // Card U4: the brand tokens have one source, docs/brand/tokens.css (card U2).
   ['/console/tokens.css', ['../docs/brand/tokens.css', 'text/css']],
   // Card U4b: the header logo and favicon, the CTM mark from ctm-ai.uz.
   ['/console/logo.svg', ['../docs/brand/ctm-logo.svg', 'image/svg+xml']],
-  ...['console.mjs', 'office.mjs', 'office-furniture.mjs', 'sprites.mjs', 'agent-marks.mjs', 'ctm-band.mjs', 'panels.mjs', 'review.mjs', 'swarm-room.mjs', 'swarm-agent.mjs', 'model.mjs', 'source.mjs', 'brain.mjs', 'evidence.mjs']
+  ...['console.mjs', 'office.mjs', 'office-furniture.mjs', 'sprites.mjs', 'agent-marks.mjs', 'ctm-band.mjs', 'panels.mjs', 'review.mjs', 'swarm-room.mjs', 'swarm-agent.mjs', 'orchestra.mjs', 'orchestra-model.mjs', 'orchestra-demo.mjs', 'model.mjs', 'source.mjs', 'brain.mjs', 'evidence.mjs']
     .map(name => [`/console/${name}`, [`console/${name}`, 'text/javascript']]),
   ['/console/demo-recording.json', ['console/demo-recording.json', 'application/json']],
   // The same session.js, so the console's files all stay under /console/ (P1f).

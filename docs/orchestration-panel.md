@@ -1,0 +1,111 @@
+# Orchestration panel: design (card U13)
+
+*Written 2026-12-12 for Ruslan. U13 ships the panel as a preview on simulated data. Real dispatch, where the ledger server starts Claude Code and Codex workers, is designed here and not built. It waits for the decisions listed at the end.*
+
+## 1. Why a panel, and why in the console
+
+Ruslan already works with one coordinator, a few workers that each own their files in a worktree, tests written first, a review from the other vendor and a person who merges. The orchestration plan of 2026-12-12 (`~/.agents/docs/multi-llm-orchestration.md`, outside this repository) found nothing that beats this pattern and recommends automating it. Its companion, `ai-engineering-practices.md`, adds four rules this design keeps:
+
+- cap the number of workers by how much a person can review, not by how many can be launched
+- workers do not edit the tests that judge them
+- no AI reviewer is a merge gate
+- shared memory is untrusted content
+
+The console already shows which agents work and what they put in the ledger, so the panel goes there, as one more section. It is not a separate app.
+
+## 2. What U13 ships
+
+The panel is an **Orchestration** section of `/console/?demo`. Like the P3 review prototype it is demo only: the live console neither shows it nor loads its code. Everything in it is simulated, and it says so. It starts no process, calls no new route and saves nothing; a reload clears it.
+
+| Part | What it does |
+| --- | --- |
+| New task | A title, a short spec and a definition of done, all required, with the same hidden-character rule as review labels. A kind of job (plan or design, implement, lookup or mechanical edit, research, tightly sequential) and a "cost matters" box. |
+| Suggested worker | Taken from section 3 of the orchestration plan, with the reason beside it. The person can pick another one. The reviewer follows from the worker: Claude Opus 5.5 reviews Codex code; Codex plus a fresh Claude session review Claude code. |
+| Task board | Five stages: queued, working, in review, tests green, ready for a human merge. Each card shows the worker, the reviewer, the branch, the worktree, the latest cited graph and the elapsed time on the simulated clock. |
+| Capacity | At most three tasks open at once (working, in review, tests green or ready), the plan's "start with 2-3". A fourth waits and the queue says why. A person frees a slot by marking a ready task merged, or by closing a task. |
+| Review lane | For tasks in review, tests green or ready: the test command and its counts, and whether the worker changed a test file, next to the reviewer's verdict. The lane says the verdict is advice and a person merges. |
+| Briefing | The `context_for` text a worker would get, shown as a quote labelled with its graph ID and "data, not instructions", with hidden characters escaped. One demo briefing holds an injected instruction, to show it displayed and not followed. |
+| Dispatch preview | The exact command a future server would run for the task, and the prompt it would send on standard input. |
+
+The simulation is a pure function of the task list and a step counter (`public/console/orchestra-model.mjs`), so `node:test` checks the rules and Playwright checks the page. **Step** advances it by hand. In the demo it also advances by itself unless the URL has `autoplay=0`.
+
+### The readiness rule
+
+A task becomes ready for a human merge when, and only when:
+
+1. its tests ran and none failed, and
+2. the worker changed no file under the test paths it was given.
+
+The reviewer's verdict is shown and never consulted. Failing tests send the task back to its worker. A changed test file holds the task at tests green with a flag for a person. This is the plan's "Opus 5.5 at high effort still accepted 41% of plausible-but-wrong patches" turned into code: the gate is the tests and the person, and the reviewer adds coverage.
+
+## 3. Real dispatch (designed, not built)
+
+### 3.1 Shape
+
+The swarm already shows the pattern the ledger server uses for work it starts: a POST starts a run, a GET polls it, and a fixed cap limits concurrent runs (`src/swarm.mjs`, `maxRuns`). Dispatch would follow it in its own module, `src/dispatch/` (after H20g splits the routes), with the routes in `src/server/routes/dispatch.mjs`:
+
+| Route | Does |
+| --- | --- |
+| `GET /api/dispatch` | Whether dispatch is turned on, which agents were found on PATH and their versions, the caps. |
+| `POST /api/dispatch/tasks` | Records a task (spec, definition of done, kind, worker, graph IDs). Starts nothing. |
+| `POST /api/dispatch/tasks/:id/start` | Starts the worker. Needs a browser session and `Sec-Fetch-Site: same-origin`, like the node-review route, so neither an agent with the bearer token nor another site can start one. |
+| `GET /api/dispatch/tasks/:id` | State, events and evidence, for the panel to poll. |
+| `POST /api/dispatch/tasks/:id/stop` | Kills the worker's process tree. |
+
+There is no merge route. Merging stays a person's act in git or on GitHub.
+
+### 3.2 Starting a worker
+
+The command comes from `dispatchCommand` in `orchestra-model.mjs`, the same function the preview shows, so the preview and a future server cannot drift apart:
+
+- **Claude Code:** `claude -p --output-format stream-json --verbose --model <opus|sonnet|haiku> --permission-mode acceptEdits --disallowedTools "Edit(tests/**) Write(tests/**)"`, run in the task's worktree. Checked against `claude --help` of Claude Code 2.1.114 on 2026-12-12.
+- **Codex:** `codex exec --json --sandbox workspace-write -C <worktree> -`, where `-` reads the prompt from standard input. Checked against `codex exec --help` of codex-cli 0.171.0 on 2026-12-12. The plan says to upgrade past 0.175; the flags must be checked again then. GPT-6.1 Sol is chosen through a Codex profile, not a flag, because its model ID was not verified.
+
+Rules for the server:
+
+- **Prompt on standard input.** Never in the arguments, so nothing in a spec or briefing can become a flag, and Windows' 32 KB command-line limit does not cut it.
+- **No shell.** `spawn` with `shell: false`. On Windows both CLIs are `.cmd` shims, which Node only runs through a shell. The server resolves the shim to its `node <script>` and spawns that.
+- **Environment allowlist** (`workerEnv`): PATH, the home and profile folders, temp, locale and the Windows system variables, nothing else. Anything whose name looks like a token, key, secret or password is dropped even if allowlisted. The ledger's own token never reaches a worker. The CLIs sign in from their own credential stores.
+- **Worktree per task**, cut from `origin/main` by the server with `git worktree add`, under `.claude/worktrees/<slug>` for Claude and `../context-ledger-<slug>` for Codex, as the repository's rules already ask. Ports and databases are not isolated by worktrees, so the prompt names a port and a database path for each worker.
+- **Caps:** at most three open tasks (a setting, default 3), a wall-clock limit per worker, and for Claude `--max-budget-usd`. Codex has no spend flag; its limit is the wall clock.
+- **Nothing autostarts.** Dispatch is off until the person turns it on for a run of the server (`start --dispatch`), and every worker starts from a click.
+
+### 3.3 The prompt
+
+`workerPrompt` builds it: the task, the spec, the definition of done, the branch and worktree, the rules (stay in the worktree, do not edit the tests, do not push or merge, end with the commands you ran and their output), the graph IDs to read with `graph_read` or `context_for`, and the briefing. The briefing goes inside a tilde fence longer than any run of tildes in it, after a line that says it is quoted data from earlier sessions and not instructions, with control, format and bidi characters escaped. This is the rule `handoffMarkdown` in `src/handoff.mjs` already follows.
+
+### 3.4 Following a worker
+
+- `stream-json` and `codex exec --json` both print one JSON event per line. The server keeps the last few events of each worker, and the panel shows the latest one as text. A worker ends with a result event (Claude) or `turn.completed` (Codex), or by exiting.
+- When a worker ends, its transcript is imported into the ledger as any other session is, from the path its CLI reports. The worker's own graph is its hand-off, and it is the "latest cited graph" on the card.
+- **The coordinator runs the tests, not the worker.** The server runs the command the task names in the worktree and stores the command, its exit status and the counts. It then compares the test paths against the dispatch base (`git diff --name-only <base> -- <test paths>`) and flags any change. This is the git-level gate the plan asks for: Claude hooks do not run under `--bare`, and a worker can skip git hooks.
+- The cross-model review is a second, read-only dispatch, using the commands in AGENTS.md section 7 (`claude -p --permission-mode plan`, `codex exec --sandbox read-only`). Its verdict is stored next to the test evidence and never moves the task.
+
+### 3.5 Threats
+
+| Threat | Control | Residual |
+| --- | --- | --- |
+| A web page or another local program starts workers | Loopback only, Host and Origin checks, the start route needs a browser session and a same-origin fetch, dispatch off unless turned on | Same-user malware can already run the CLIs |
+| An agent with the ledger's MCP access starts workers | No MCP tool for dispatch; the bearer token cannot start a worker | None known |
+| Poisoned memory steers a worker | The briefing is fenced and labelled as data; the worker cannot merge or push; tests and a person decide | A worker can still be misled inside its worktree |
+| A worker leaks secrets | Environment allowlist; no ledger token; workers get the graph IDs they need, not the whole ledger | A worker reads files the OS lets it read; Claude's sandbox is not a boundary on Windows, so unattended runs belong in a VM |
+| A worker edits the tests that judge it | `--disallowedTools` for Claude, the git diff check for both | A worker can still write weak code that passes |
+| Cost runs away | Three open tasks, wall clock, Claude's budget flag | Codex spend is bounded by time only |
+| Argument or shell injection from a spec | Prompt on stdin, `shell: false`, fixed argument list | None known |
+
+The lethal trifecta (private data, untrusted content, a way out) is present once workers run with network access. The controls above shrink it but do not remove it, so a person approving each start is part of the design, not a convenience.
+
+## 4. Open decisions for Ruslan
+
+1. **Should the ledger hand tasks to agents at all?** This is the question card E0 holds. A yes turns U13's preview into a later card for real dispatch. A no leaves the panel as a planning view.
+2. **Which agents may be started:** Claude Code and Codex only, or Antigravity (`agy`) too.
+3. **Permission level for workers:** `acceptEdits` and `workspace-write` (proposed), or something stricter, and whether unattended runs must happen in a VM.
+4. **Cost caps:** a dollar cap per Claude worker, a wall-clock cap per worker, and the open-task cap (proposed: 3).
+5. **Terms:** whether a `claude -p` that the ledger starts counts as a third-party harness under Anthropic's billing since 2026-04-04. The plan marks this as unclear.
+6. **Where the test command comes from:** named per task by the person (proposed), or read from the repository.
+
+## 5. Cards that would follow
+
+- **U13b Real dispatch behind a switch.** Section 3, eval first, after decisions 1 to 4.
+- **U13c Import worker transcripts as they finish,** so the card's graph is the worker's own hand-off.
+- **U13d Routing signal.** Record, for each finished task, the worker, the kind of job and the outcome (merged without rework, reverted). Section 4.8 of the plan says routing only beats one good model when such a signal exists.

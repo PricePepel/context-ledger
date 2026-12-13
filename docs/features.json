@@ -78,6 +78,14 @@
       "timeoutMs": 60000
     },
     {
+      "id": "console-orchestration",
+      "name": "Console: orchestration preview",
+      "what": "Card U13, demo only and simulated: write a task with a spec and a definition of done, take the suggested worker, and follow it to ready for a human merge, with the test evidence beside the advisory AI review.",
+      "path": "/console/?demo&autoplay=0",
+      "steps": [{ "click": "#orchestra-step" }, { "click": "#orchestra-step" }, { "waitFor": ".stage[data-stage=\"ready\"] .task-card" }],
+      "proof": "#orchestra"
+    },
+    {
       "id": "swarm",
       "name": "Swarm page",
       "what": "The dataset, the task and the controls to run many agents at once.",

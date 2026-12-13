@@ -203,6 +203,14 @@ async function startDemo() {
   document.body.classList.add('is-demo');
   status.textContent = 'Loading the demo…';
   await startReviews();
+  // Card U13: the orchestration preview, on simulated data; live mode never loads it.
+  // It is a side panel of the demo: if it cannot load, the recorded demo still plays.
+  try {
+    const { createOrchestra } = await import('./orchestra.mjs');
+    createOrchestra($('#orchestra'), { speed, autoplay });
+  } catch (error) {
+    console.warn('The orchestration preview could not load:', error);
+  }
   const recording = await (await fetch('/console/demo-recording.json')).json();
   let clock;
   const play = () => {
