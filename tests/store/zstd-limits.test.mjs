@@ -118,6 +118,13 @@ test('I4: the decoder is told how much it may write, the room left, and is timed
   asked.length = 0;
   spied.inflateSync(frameOf([0x00, 0x00], [[2, 5, [0x18, 0x61, 0x62, 0x63, 0x00], true]]));
   assert.equal(asked[0].timed, false);
+  // The count is of the whole frame: two blocks naming 8 and 8 are not timed, 9 and 9 are.
+  const block = count => [2, 7, [0x00, count, 0x54, 0x00, 0x02, 0x01, 0x04]];
+  for (const [first, second, timed] of [[8, 8, false], [9, 9, true], [16, 1, true]]) {
+    asked.length = 0;
+    spied.inflateSync(frameOf([0x00, 0x38], [[...block(first), false], [0, 1, 'x', false], [...block(second), true]]));
+    assert.equal(asked[0].timed, timed, `${first} and ${second} sequences`);
+  }
   // A decoder that gives more than the room is not believed.
   assert.throws(() => spied.inflateSync(unsized, { limit: 99 }), { message: tooLargeFile });
 });

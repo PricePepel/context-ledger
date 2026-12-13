@@ -54,7 +54,9 @@ const pieceBytes = 64 * 1024;
 // - The time allowed grows with what the file holds (a base, and so much for each MiB of
 //   its frames as stored, each MiB of text, each GiB moved and each frame that is run
 //   under a deadline), at many times the pace the decoder works at, about 100 MiB of text
-//   a second. Only a file made to stall it is stopped.
+//   a second. Only a file made to stall it is stopped. At the very most, for a file at
+//   every limit at once, that is about two minutes (2 s, 64 s for 256 MiB as stored, 32 s
+//   for 256 MiB of text, 16 s for 32 GiB moved); for a request, about 4 seconds.
 // - What can stall the decoder is a compressed block's sequences: each can make it copy
 //   some 260,000 bytes, about 3 ms. A frame that names more than a few is run under a
 //   deadline, which costs about 0.1 ms to set up; one that names fewer is not, and cannot
@@ -127,9 +129,11 @@ export function zstdWith(decoder) {
       // The bytes are those of the frames given to the decoder: a skippable frame, which
       // costs nothing to pass over, buys no time (review round 10).
       read += frame.length;
-      const allowedMs = work.baseMs + (read / mebibyte) * work.storedMs + ((total + expected) / mebibyte) * work.textMs
+      // Time is earned by text the file has given, not by text a frame is expected to give
+      // (review round 10): this frame's own text counts once it is there.
+      const allowedMs = text => work.baseMs + (read / mebibyte) * work.storedMs + (text / mebibyte) * work.textMs
         + (moved / (1024 * mebibyte)) * work.movedMs + timedFrames * work.timedMs;
-      const milliseconds = allowedMs - spentMs;
+      const milliseconds = allowedMs(total) - spentMs;
       if (milliseconds < 1) throw new InputError(slowZstd);
       const startedAt = performance.now();
       let text;
@@ -150,7 +154,7 @@ export function zstdWith(decoder) {
       }
       // The time is the file's, and a frame that ran over it is refused when it ends too,
       // whether or not another frame follows (review round 8).
-      if (spentMs > allowedMs) throw new InputError(slowZstd);
+      if (spentMs > allowedMs(total + text.length)) throw new InputError(slowZstd);
       if (ended.contentSize !== undefined && ended.contentSize !== text.length) throw damaged();
       if (ended.checksum && frame.readUInt32LE(frame.length - 4) !== checksum) throw damaged();
       return text;

@@ -203,6 +203,13 @@ test('I4: the time is the file\'s: frames that each finish in time are refused o
   calls = 0;
   assert.throws(() => steady.inflateSync(stored('x'), { work: { ...fileWork, baseMs: 20 } }), refusedWith(slowZstd));
   assert.equal(calls, 1);
+  // Time is earned by text given, not text expected (review round 10): a frame that could
+  // give 128 KiB and gives one byte has earned almost nothing when it ends.
+  const empty = { ...fileWork, baseMs: 20, storedMs: 0, timedMs: 0, textMs: 1_000_000 };
+  const promising = frameOf([0x00, 0x38], [[2, 5, [0x18, 0x61, 0x62, 0x63, 0x00], true]]);
+  calls = 0;
+  assert.throws(() => steady.inflateSync(promising, { work: empty }), refusedWith(slowZstd));
+  assert.equal(calls, 1);
   // A decoder that says itself that it ran out of time is reported the same way.
   assert.throws(() => zstdWith(() => { throw new Slow(); }).inflateSync(stored('x')), refusedWith(slowZstd));
 });
