@@ -13,7 +13,7 @@ npm start
 
 Then choose the source agent and a JSONL file, then select **Import transcript**. Codex keeps finished sessions zstd-compressed, as `.jsonl.zst`; choose such a file the same way, in the browser or with the command below. The ledger decompresses it itself, which needs Node 22.15 or later, and the same session imported as `.jsonl` and as `.jsonl.zst` is stored once. Search terms are case-insensitive, and every term must appear somewhere in the session. The agent filter limits the results to Claude Code or Codex.
 
-The browser takes files under 8 MiB. A compressed file is sent as base64, which is a third larger, so the browser takes one under about 6 MiB, and only if its text is at most 8 MiB once decompressed. Import a larger one from a terminal. The command reads the file as a stream and writes to the same database, whether or not the server is running:
+The browser takes files under 8 MiB. A compressed file is sent as base64, which is a third larger, so the browser takes one under about 6 MiB, and only if its text is at most 8 MiB once decompressed. Import a larger one from a terminal. There a compressed file may be up to 256 MiB, as stored and once decompressed; decompress a larger one first (`zstd -d`) and import the `.jsonl` file, which has no such limit. The command reads the file as a stream and writes to the same database, whether or not the server is running:
 
 ```sh
 npm run --silent ledger -- import --provider claude path/to/session.jsonl

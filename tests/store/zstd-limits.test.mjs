@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { test as nodeTest } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
-import { damagedZstd, inflate, inflateSync } from '../../src/store/zstd.mjs';
+import { damagedZstd, inflate, inflateSync, maxInflatedFileBytes, zstdWith } from '../../src/store/zstd.mjs';
 import {
   fileOf, frameOf, inflated, sessionLines, sessionZst, skippable, stored, tooLargeFile, zstdTest as test,
 } from '../helpers/zstd-fixtures.mjs';
@@ -47,6 +48,42 @@ test('I4: the limit is on the whole file, as stored and once decompressed, at th
   assert.equal(two.length, 636);
   assert.equal(await both(two, { limit: 636 }), 'a'.repeat(300) + 'b'.repeat(300));
   await neither(two, { limit: 635 });
+});
+
+test('I4: a frame that does not state its size is held to the room left while it is decompressed', async () => {
+  // Review round 5: the frames above state their size, so the check before the decoder
+  // refuses them. This one has an 8 KiB window, no stated size, and one run-length block
+  // that expands to 5,000 bytes: only the decoder's own bound can stop it.
+  const unsized = frameOf([0x00, 0x18], [[1, 5000, [0x64], true]]);
+  const tooLarge = error => error instanceof InputError && error.message === tooLargeFile;
+  for (const cut of [file => [file], file => [...file].map(byte => Buffer.from([byte]))]) {
+    assert.equal(text(await inflated(cut(unsized), { limit: 5000 })), 'd'.repeat(5000));
+    await assert.rejects(inflated(cut(unsized), { limit: 4999 }), tooLarge);
+    // After a frame of 600 bytes the room is what is left.
+    const after = Buffer.concat([stored('a'.repeat(600)), unsized]);
+    assert.equal((await inflated(cut(after), { limit: 5600 })).length, 5600);
+    await assert.rejects(inflated(cut(after), { limit: 5599 }), tooLarge);
+  }
+  assert.equal(inflateSync(unsized, { limit: 5000 }).length, 5000);
+  assert.throws(() => inflateSync(unsized, { limit: 4999 }), tooLarge);
+});
+
+nodeTest('I4: the decoder is told how much it may write: the room left and one byte', async () => {
+  // Review round 5: so the output is never allocated past the limit before it is refused.
+  // A decoder that records its options; it runs on every Node.
+  const asked = [];
+  const spied = zstdWith({
+    zstdDecompressSync(frame, options) {
+      asked.push(options);
+      return Buffer.alloc(100, 0x20);
+    },
+  });
+  const unsized = frameOf([0x00, 0x18], [[1, 5000, [0x64], true]]);
+  spied.inflateSync(Buffer.concat([unsized, unsized, unsized]), { limit: 1000 });
+  assert.deepEqual(asked, [{ maxOutputLength: 1001 }, { maxOutputLength: 901 }, { maxOutputLength: 801 }]);
+  asked.length = 0;
+  for await (const chunk of spied.inflate((async function* each() { yield unsized.subarray(0, 4); yield unsized.subarray(4); })())) assert.equal(chunk.length, 100);
+  assert.deepEqual(asked, [{ maxOutputLength: maxInflatedFileBytes + 1 }]);
 });
 
 test('I4: a file of more frames than the limit is refused, and empty frames cost no memory', async t => {

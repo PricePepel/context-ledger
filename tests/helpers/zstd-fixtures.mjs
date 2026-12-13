@@ -15,7 +15,8 @@ import { inflate, zstdSupported } from '../../src/store/zstd.mjs';
 /** A test that decompresses: skipped on a Node without a zstd decoder (before 22.15.0). */
 export const zstdTest = (name, run) => test(name, { skip: !zstdSupported && 'node:zlib has no zstd before Node 22.15' }, run);
 
-export const tooLargeFile = 'This compressed transcript is over 1 GiB, as stored or once decompressed, more than an import reads.';
+export const tooLargeFile = 'This compressed transcript is over 256 MiB, as stored or once decompressed, more than an import reads compressed. '
+  + 'Decompress it first and import the .jsonl file.';
 
 /** A temporary folder, removed when the test ends. */
 export async function folder(t) {

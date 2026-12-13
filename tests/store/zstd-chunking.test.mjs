@@ -43,10 +43,10 @@ function chunkings(file, rng) {
   return ways;
 }
 
-async function sameHoweverCut(file, rng, name) {
-  const whole = await outcome(() => inflateSync(file));
+async function sameHoweverCut(file, rng, name, options) {
+  const whole = await outcome(() => inflateSync(file, options));
   for (const chunks of chunkings(file, rng)) {
-    assert.equal(await outcome(() => inflated(chunks)), whole, `${name}, cut into ${chunks.length} chunks`);
+    assert.equal(await outcome(() => inflated(chunks, options)), whole, `${name}, cut into ${chunks.length} chunks`);
   }
   return whole;
 }
@@ -72,6 +72,32 @@ test('I4 review: the frames the reviews named decompress, or are refused, the sa
     'the same after a skippable frame and a transcript': Buffer.concat([skippable('x'.repeat(40)), sessionZst, frameOf([0x20, 0x00], [[1, 0, [0x41], true]])]),
   };
   for (const [name, file] of Object.entries(good)) assert.match(await sameHoweverCut(file, rng, name), /^ok /u, name);
+});
+
+test('I4 review: when a file is wrong in two ways, the one that comes first in its bytes is reported, however it is cut', async () => {
+  // Review round 5: a file over the limit as stored whose fifth byte has the reserved bit set
+  // was "too large" held whole and "damaged" cut after that byte.
+  const rng = random(5);
+  const reservedBit = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x08, 0x00, 0x00, 0x00]);
+  assert.match(await sameHoweverCut(reservedBit, rng, 'reserved bit, then too long', { limit: 7 }), /^refused: .*damaged or cut off/u);
+  // The limit comes first when the fault is past it.
+  assert.match(await sameHoweverCut(reservedBit, rng, 'too long before the reserved bit', { limit: 4 }), /^refused: .*over 256 MiB/u);
+  // Too many frames, too long as stored, a window too large and stray bytes, in each order.
+  const empty = stored('');
+  const cases = [
+    [Buffer.concat([empty, empty, empty, Buffer.from('stray')]), { frames: 2 }, /more than 1,000,000 zstd frames/u],
+    [Buffer.concat([empty, empty, empty, Buffer.from('stray')]), { frames: 3 }, /damaged or cut off/u],
+    [Buffer.concat([empty, empty, empty, Buffer.from('stray')]), { frames: 5, limit: 30 }, /over 256 MiB/u],
+    [Buffer.concat([empty, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xf8]), empty]), { limit: 17 }, /over 256 MiB/u],
+    [Buffer.concat([empty, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xf8]), empty]), { limit: 18 }, /more than 128 MiB of memory/u],
+    // What a frame expands to is known at its last byte: before the stray bytes after it.
+    [Buffer.concat([stored('abcdefgh'), Buffer.from('stray')]), { limit: 21, frames: 9 }, /over 256 MiB/u],
+    [Buffer.concat([frameOf([0x00, 0x00], [[1, 500, [0x61], true]]), Buffer.from('stray')]), { limit: 499 }, /over 256 MiB/u],
+    [Buffer.concat([frameOf([0x00, 0x00], [[1, 500, [0x61], true]]), Buffer.from('stray')]), { limit: 500 }, /damaged or cut off/u],
+  ];
+  for (const [index, [file, options, expected]] of cases.entries()) {
+    assert.match(await sameHoweverCut(file, rng, `case ${index}`, options), expected, `case ${index}`);
+  }
 });
 
 /**
@@ -129,6 +155,7 @@ function generated(rng) {
 
 test('I4 review: 400 generated files, well formed and not, give the same result whole and however they are cut', async () => {
   const rng = random(20261212);
+  const limited = new Set();
   let ok = 0;
   let refused = 0;
   for (let index = 0; index < 400; index += 1) {
@@ -149,9 +176,16 @@ test('I4 review: 400 generated files, well formed and not, give the same result 
     const result = await sameHoweverCut(file, rng, `file ${index}`);
     // A well-formed file decompresses to the bytes its blocks were built from.
     if (text !== null) assert.equal(result, 'ok ' + createHash('sha256').update(Buffer.concat(text)).digest('hex'), `file ${index}`);
+    // Review round 5: the same holds with limits in play, which add refusals of their own:
+    // a limit on bytes near the file's size, and on frames near its count.
+    const tight = { limit: 1 + rng.below(2 * file.length), frames: 1 + rng.below(4) };
+    limited.add((await sameHoweverCut(file, rng, `file ${index} with limits`, tight)).slice(0, 40));
     if (result.startsWith('ok ')) ok += 1;
     else refused += 1;
   }
-  // The generator makes plenty of both kinds.
+  // The generator makes plenty of both kinds, and the limits bring every kind of refusal.
   assert.ok(ok >= 60 && refused >= 150, `${ok} decompressed, ${refused} refused`);
+  for (const start of ['ok ', 'refused: This transcript is zstd-compressed and c', 'refused: This compressed transcript is ov', 'refused: This compressed transcript has ']) {
+    assert.ok([...limited].some(result => result.startsWith(start.slice(0, 40))), `no file with limits gave: ${start}`);
+  }
 });
