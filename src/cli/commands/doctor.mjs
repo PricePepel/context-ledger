@@ -7,7 +7,7 @@ import { checkedStatus, collectStatus, localPaths, statusVersion } from '../../s
 import { terminalJson } from '../../text.mjs';
 import { clientToken } from '../../token.mjs';
 import { installedCommand, printWelcome } from '../../welcome.mjs';
-import { exposedToken, ledgerPort, noToken, refusedToken, tokenForOtherPort } from '../ledger.mjs';
+import { ledgerPort, refusedToken, tokenForOtherPort } from '../ledger.mjs';
 import { usage } from '../usage.mjs';
 
 /** The commands that fix each line, as the running copy spells them. */
@@ -20,6 +20,7 @@ export function fixCommands(installed) {
     install: key => `${cli} install --agent ${key}`,
     latent: runtime('cd runtime && python -m latent_pool.server'),
     latentUrl: 'set LATENT_URL to http://127.0.0.1:4320',
+    hubPath: 'set LATENT_HUB to an absolute path',
     vllm: runtime('bash runtime/serve-vllm.sh'),
     swarmOn: 'remove SWARM_URLS=off from the ledger\'s environment',
     swarmUrls: 'set SWARM_URLS to http://127.0.0.1:<port>/v1',
@@ -29,11 +30,16 @@ export function fixCommands(installed) {
 
 const agentNames = { claude: 'Claude Code', codex: 'Codex' };
 
-/** The ledger's answer, or why there is none, as { status } or { problem }. */
+/**
+ * The ledger's answer, or why there is none, as { status } or { problem, then }: `then` is
+ * 'start' when nothing listens, 'restart' when a running ledger must be restarted, and
+ * undefined when no command fixes it (the sentence says what to change). Review round 1:
+ * a fix that would fail (npm start on a port in use) is never printed.
+ */
 async function askLedger(port, fetchImpl) {
   const { token, otherPort, exposed } = await clientToken(port);
   // A token goes only to the port its file names; an exposed one is not used at all.
-  if (exposed) return { problem: exposedToken };
+  if (exposed) return { problem: 'The access token file can be read by other users, so it was not used; a restart writes a private one.', then: 'restart' };
   if (otherPort !== undefined) return { problem: tokenForOtherPort(otherPort) };
   let response;
   try {
@@ -43,10 +49,13 @@ async function askLedger(port, fetchImpl) {
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    return { problem: `No ledger answers on port ${port}.`, down: true };
+    return { problem: `No ledger answers on port ${port}.`, then: 'start' };
   }
-  if (response.status === 401) return { problem: token === undefined ? noToken : refusedToken };
-  if (response.status === 404) return { problem: `The ledger on port ${port} has no status route; it is an older copy. Restart it.` };
+  if (response.status === 401 && token === undefined) {
+    return { problem: `The ledger on port ${port} asks for the access token, and this command found none for that port. Run doctor with the PORT and CONTEXT_LEDGER_DB the ledger was started with.` };
+  }
+  if (response.status === 401) return { problem: refusedToken };
+  if (response.status === 404) return { problem: `The ledger on port ${port} is an older copy with no status route.`, then: 'restart' };
   if (!response.ok) return { problem: `The ledger on port ${port} returned HTTP ${response.status}.` };
   // A parse error quotes the body: it is never shown.
   const status = checkedStatus(await response.json().catch(() => undefined));
@@ -55,15 +64,21 @@ async function askLedger(port, fetchImpl) {
 }
 
 const reasonText = section => (section.reason ? `, ${section.reason}` : '');
+const ledgerFix = (then, fix) => (then === 'start' ? ` Run: ${fix.start}` : then === 'restart' ? ` Stop it, then run: ${fix.start}` : '');
 
-/** The lines doctor prints, each { text, state }; failing and off lines end with their fix. */
-export function doctorLines(status, { fix, checkedBy, problem, paths = {} }) {
+/**
+ * The lines doctor prints, each { text, state }; failing and off lines end with their fix.
+ * Paths are this command's own view, so they are shown only when this command did the
+ * probing (review round 1: the ledger's view may come from another CODEX_HOME).
+ */
+export function doctorLines(status, { fix, checkedBy, problem, then, paths: own = {} }) {
   const lines = [];
   const { server } = status;
+  const paths = checkedBy === 'doctor' ? own : {};
   if (server.state === 'ok') {
     lines.push({ text: `Ledger: ok, listening on port ${server.port} and signed in with the access token.`, state: 'ok' });
   } else {
-    lines.push({ text: `Ledger: failed. ${problem} Run: ${fix.start}`, state: 'failed' });
+    lines.push({ text: `Ledger: failed. ${problem}${ledgerFix(then, fix)}`, state: 'failed' });
   }
   if (checkedBy === 'doctor') lines.push({ text: 'The lines below were checked by this command, from its own environment, not by the ledger.', state: 'detail' });
   for (const key of ['claude', 'codex']) {
@@ -72,33 +87,33 @@ export function doctorLines(status, { fix, checkedBy, problem, paths = {} }) {
     const where = paths[key] === undefined ? '' : ` in ${paths[key]}`;
     lines.push(agent.state === 'ok'
       ? { text: `${agentNames[key]}: ok, the context-ledger MCP server is registered${where}.`, state: 'ok' }
-      : { text: `${agentNames[key]}: failed, the context-ledger MCP server is not registered${where}${reasonText(agent)}. Run: ${fix.install(key)}`, state: 'failed' });
+      : { text: `${agentNames[key]}: failed, the context-ledger MCP server is not registered${where}${agent.reason === 'not registered' ? '' : reasonText(agent)}. Run: ${fix.install(key)}`, state: 'failed' });
   }
   const { latent } = status;
   if (latent.state === 'ok') {
     lines.push({ text: `Latent runtime: ok, answering at ${latent.url} with ${latent.mappers} ${latent.mappers === 1 ? 'mapper' : 'mappers'}.`, state: 'ok' });
   } else {
-    const run = latent.reason === 'not a loopback address' ? fix.latentUrl : fix.latent;
-    lines.push({ text: `Latent runtime: off${latent.url === null ? '' : ` at ${latent.url}`}${reasonText(latent)}. Run: ${run}`, state: 'off' });
+    const run = latent.reason === 'not a loopback address' ? `Fix: ${fix.latentUrl}` : `Run: ${fix.latent}`;
+    lines.push({ text: `Latent runtime: off${latent.url === null ? '' : ` at ${latent.url}`}${reasonText(latent)}. ${run}`, state: 'off' });
   }
   const { modelServer } = status;
   if (modelServer.state === 'ok') {
     lines.push({ text: `Model server: ok, ${modelServer.servers.length} ${modelServer.servers.length === 1 ? 'server' : 'servers'} answering.`, state: 'ok' });
   } else {
-    const run = modelServer.source === 'off' ? fix.swarmOn : modelServer.reason === 'SWARM_URLS is not valid' ? fix.swarmUrls : fix.vllm;
-    lines.push({ text: `Model server: off${reasonText(modelServer)}. Run: ${run}`, state: 'off' });
+    const run = modelServer.source === 'off' ? `Fix: ${fix.swarmOn}` : modelServer.reason === 'SWARM_URLS is not valid' ? `Fix: ${fix.swarmUrls}` : `Run: ${fix.vllm}`;
+    lines.push({ text: `Model server: off${reasonText(modelServer)}. ${run}`, state: 'off' });
   }
   for (const entry of modelServer.servers) {
     lines.push({ text: `${entry.url}: ${entry.models.length ? entry.models.join(', ') : entry.reason ?? 'no model listed'}`, state: 'detail' });
   }
   lines.push(status.swarm.mode === 'live'
     ? { text: 'Swarm: ok, live runs use the model server.', state: 'ok' }
-    : { text: `Swarm: off, runs are simulated until a model server answers. Run: ${modelServer.source === 'off' ? fix.swarmOn : fix.vllm}`, state: 'off' });
+    : { text: `Swarm: off, runs are simulated until a model server answers. ${modelServer.source === 'off' ? `Fix: ${fix.swarmOn}` : `Run: ${fix.vllm}`}`, state: 'off' });
   const { hub } = status;
   const folder = paths.hub === undefined ? '' : ` in ${paths.hub}`;
   lines.push(hub.state === 'ok'
     ? { text: `Hub library: ok, ${hub.parts} mapper ${hub.parts === 1 ? 'part' : 'parts'}${folder}.`, state: 'ok' }
-    : { text: `Hub library: off${folder}${reasonText(hub)}. Run: ${fix.hub}`, state: 'off' });
+    : { text: `Hub library: off${folder}${reasonText(hub)}. ${hub.reason === 'LATENT_HUB is not an absolute path' ? `Fix: ${fix.hubPath}` : `Run: ${fix.hub}`}`, state: 'off' });
   return lines;
 }
 
@@ -122,10 +137,8 @@ export async function doctorCommand(args, { env = process.env, fetchImpl = fetch
     (stream ?? process.stdout).write(`${terminalJson({ ...status, checkedBy })}\n`);
     return;
   }
-  const lines = doctorLines(status, { fix: fixCommands(installedCommand(script)), checkedBy, problem: answer.problem, paths: localPaths({ env }) });
-  await printWelcome({
-    title: 'what is connected',
-    lines,
-    footer: failed ? 'Run the command at the end of each failed line, then run doctor again.' : 'Everything that must work does. Lines marked off are optional.',
-  }, stream ? { stream, env } : { env });
+  const lines = doctorLines(status, { fix: fixCommands(installedCommand(script)), checkedBy, problem: answer.problem, then: answer.then, paths: localPaths({ env }) });
+  const footer = failed ? 'Fix each failed line as it says, then run doctor again.' : 'Everything that must work does. Lines marked off are optional.';
+  // Review round 1: a pipe gets the footer too, as a plain line (the welcome adds it at a terminal).
+  await printWelcome({ title: 'what is connected', lines: [...lines, { text: footer, plainOnly: true }], footer }, stream ? { stream, env } : { env });
 }

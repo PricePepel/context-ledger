@@ -67,11 +67,15 @@ test('E3.2: a failing agent line ends with the install command of this copy', ()
   const status = sampleStatus();
   status.agents.codex = { state: 'failed', reason: 'not registered' };
   const paths = { codex: '/home/x/.codex/config.toml' };
-  const checkout = doctorLines(status, { fix: fixCommands(false), checkedBy: 'ledger', paths });
+  const checkout = doctorLines(status, { fix: fixCommands(false), checkedBy: 'doctor', paths });
   const installed = doctorLines(status, { fix: fixCommands(true), checkedBy: 'ledger' });
   const codexLine = lines => lines.find(line => line.text.startsWith('Codex:'));
   assert.equal(codexLine(checkout).state, 'failed');
-  assert.match(codexLine(checkout).text, /not registered in \/home\/x\/\.codex\/config\.toml, not registered\. Run: npm run ledger -- install --agent codex$/u);
+  // Review round 1: the reason is not repeated when it says the same as the sentence.
+  assert.match(codexLine(checkout).text, /not registered in \/home\/x\/\.codex\/config\.toml\. Run: npm run ledger -- install --agent codex$/u);
+  // Review round 1: a path is this command's own view, so it is not printed beside the ledger's state.
+  const fromLedger = codexLine(doctorLines(status, { fix: fixCommands(false), checkedBy: 'ledger', paths }));
+  assert.equal(fromLedger.text, 'Codex: failed, the context-ledger MCP server is not registered. Run: npm run ledger -- install --agent codex');
   assert.match(codexLine(installed).text, /Run: context-ledger install --agent codex$/u);
   assert.equal(doctorFailed(status), true);
 });
@@ -145,7 +149,7 @@ test('E3.5: the hub library counts its part files', async t => {
 
   const odd = { ...sampleStatus(), hub: { state: 'off', parts: 0, reason: 'no folder' } };
   const written = [];
-  await printWelcome({ title: 't', lines: doctorLines(odd, { fix: fixCommands(false), checkedBy: 'ledger', paths: { hub: `/tmp/a${ESC}]0;b` } }) }, { stream: { isTTY: false, write: text => { written.push(text); } }, env: {} });
+  await printWelcome({ title: 't', lines: doctorLines(odd, { fix: fixCommands(false), checkedBy: 'doctor', paths: { hub: `/tmp/a${ESC}]0;b` } }) }, { stream: { isTTY: false, write: text => { written.push(text); } }, env: {} });
   const hubLine = written.find(text => text.startsWith('Hub library:'));
   assert.ok(hubLine.includes('/tmp/a\\u001b]0;b'), hubLine);
   assert.match(hubLine, /Run: cd runtime && python -m latent_hub pull --model <ORG\/NAME> --from <HTTPS_URL> --yes\n$/u);
@@ -154,10 +158,10 @@ test('E3.5: the hub library counts its part files', async t => {
 test('E3.6: a ledger that is down fails doctor with the start command of this copy', () => {
   const status = { ...sampleStatus(), server: { state: 'failed', port: 4317 } };
   const problem = 'No ledger answers on port 4317.';
-  const [first, second] = doctorLines(status, { fix: fixCommands(false), checkedBy: 'doctor', problem });
+  const [first, second] = doctorLines(status, { fix: fixCommands(false), checkedBy: 'doctor', problem, then: 'start' });
   assert.deepEqual(first, { text: 'Ledger: failed. No ledger answers on port 4317. Run: npm start', state: 'failed' });
   assert.match(second.text, /checked by this command/u);
-  assert.match(doctorLines(status, { fix: fixCommands(true), checkedBy: 'doctor', problem })[0].text, /Run: context-ledger start$/u);
+  assert.match(doctorLines(status, { fix: fixCommands(true), checkedBy: 'doctor', problem, then: 'start' })[0].text, /Run: context-ledger start$/u);
   assert.equal(doctorFailed(status), true);
   assert.equal(doctorFailed(sampleStatus()), false);
 });

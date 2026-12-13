@@ -138,7 +138,19 @@ test('E3.1-E3.4: the status route, guarded like every route, and doctor reading 
   await writeFile(join(dir, '.codex', 'config.toml'), '[mcp_servers.context-ledger]\ncommand = "node"\n');
   const clean = await run(['src/cli.mjs', 'doctor'], own);
   assert.equal(clean.code, 0, clean.stdout);
-  assert.match(clean.stdout, /^Hub library: off .* Run: cd runtime && python -m latent_hub pull/mu);
+  assert.match(clean.stdout, /^Hub library: off, no folder\. Run: cd runtime && python -m latent_hub pull/mu, 'the ledger answered, so no local path');
+  assert.match(clean.stdout, /^Everything that must work does\. Lines marked off are optional\.$/mu, 'a pipe gets the footer (review round 1)');
+  assert.ok(!clean.stdout.includes(dir), 'no local path beside the ledger\'s view');
+
+  // Review round 1: a browser session reads the same status, marked as such.
+  const origin = `http://127.0.0.1:${port}`;
+  const minted = await (await fetch(`${origin}/api/login`, { method: 'POST', headers: bearer(token) })).json();
+  const code = new URL(minted.path, origin).searchParams.get('code');
+  const signIn = await fetch(`${origin}/api/session`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ code }) });
+  const { session } = await signIn.json();
+  const browser = await get(port, '/api/status', { 'X-Context-Ledger-Session': session });
+  assert.equal(browser.status, 200);
+  assert.deepEqual(browser.body.server, { state: 'ok', port, via: 'browser' });
 });
 
 test('E3.6: with no ledger running, doctor checks the rest itself and names the start command', { timeout: 120_000 }, async t => {
@@ -148,6 +160,7 @@ test('E3.6: with no ledger running, doctor checks the rest itself and names the 
   assert.equal(checkout.code, 1);
   assert.match(checkout.stdout, /^Ledger: failed\. No ledger answers on port 9\. Run: npm start$/mu);
   assert.match(checkout.stdout, /checked by this command, from its own environment/u);
+  assert.match(checkout.stdout, /^Fix each failed line as it says, then run doctor again\.$/mu, 'a pipe gets the footer (review round 1)');
   assert.match(checkout.stdout, /^Claude Code: ok, /mu);
   assert.match(checkout.stdout, /^Latent runtime: ok, /mu, 'probed from its own environment');
   const installed = await run(['bin/context-ledger.mjs', 'doctor'], down);
@@ -167,7 +180,8 @@ test('E3.7: a ledger that refuses the token is a failed line, and a token for an
   const port = impostor.address().port;
   const result = await run(['src/cli.mjs', 'doctor'], { ...env, PORT: String(port) });
   assert.equal(result.code, 1);
-  assert.match(result.stdout, /^Ledger: failed\. Cannot read the Context Ledger access token\./mu);
+  assert.ok(result.stdout.includes(`Ledger: failed. The ledger on port ${port} asks for the access token, and this command found none for that port. Run doctor with the PORT and CONTEXT_LEDGER_DB the ledger was started with.\n`), result.stdout);
+  assert.doesNotMatch(result.stdout, /npm start/u, 'a running ledger: no start command (review round 1)');
   assert.equal(authorization, undefined, 'no token file, so no token sent');
 
   // A token file for this port whose token the listener refuses.
@@ -176,7 +190,7 @@ test('E3.7: a ledger that refuses the token is a failed line, and a token for an
   await writeFile(file, JSON.stringify({ token: fakeToken, port }), { mode: 0o600 });
   restrictToOwner(file);
   const refused = await run(['src/cli.mjs', 'doctor'], { ...env, PORT: String(port) });
-  assert.match(refused.stdout, /^Ledger: failed\. Context Ledger refused the access token\..* Run: npm start$/mu);
+  assert.match(refused.stdout, /^Ledger: failed\. Context Ledger refused the access token\. Check that PORT and CONTEXT_LEDGER_DB match the running ledger\.$/mu, 'no start command for a port in use (review round 1)');
   assert.equal(authorization, `Bearer ${fakeToken}`);
 
   // The same file naming another port: nothing is sent at all.

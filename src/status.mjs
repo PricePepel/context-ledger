@@ -5,7 +5,7 @@
 // no file or folder (the coordinator's rule for status output): `doctor` prints the paths
 // it works out from its own environment (localPaths).
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { homeOf } from './install/common.mjs';
 import { swarmSetting } from './swarm.mjs';
 
@@ -34,6 +34,7 @@ export const reasons = Object.freeze({
   noFolder: 'no folder',
   noParts: 'no mapper parts',
   unreadableFolder: 'folder not readable',
+  relativeHub: 'LATENT_HUB is not an absolute path',
 });
 
 /** The body of a response as text, refused past `limit` bytes, before anything parses it. */
@@ -72,7 +73,9 @@ async function getJson(url, fetchImpl) {
 export function loopbackUrl(text) {
   let url;
   try { url = new URL(text); } catch { return undefined; }
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password) return undefined;
+  // A query or fragment would swallow the probe's path (review round 1), so neither is taken.
+  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password
+    || url.search || url.hash || text.includes('#') || text.includes('?')) return undefined;
   return url.href.replace(/\/+$/u, '');
 }
 
@@ -99,19 +102,50 @@ export function codexConfigPath(env, home) {
   return home === undefined ? undefined : join(home, '.codex', 'config.toml');
 }
 
-// A TOML table header for the server, bare or quoted, with an optional comment after it.
-const codexTable = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:context-ledger|"context-ledger"|'context-ledger')[ \t]*\][ \t]*(?:#.*)?$/mu;
+const bom = String.fromCodePoint(0xfeff);
+const withoutBom = text => (text.startsWith(bom) ? text.slice(1) : text);
+const name = String.raw`(?:context-ledger|"context-ledger"|'context-ledger')`;
+const serverTable = new RegExp(String.raw`^\[\s*mcp_servers\s*\.\s*${name}\s*\]\s*(?:#.*)?$`, 'u');
+const anyTable = /^\[\[?\s*([^\]]*?)\s*\]\]?\s*(?:#.*)?$/u;
+const inlineEntry = new RegExp(String.raw`^${name}\s*(?:=\s*\{|\.)`, 'u');
+const dottedEntry = new RegExp(String.raw`^mcp_servers\s*\.\s*${name}\s*(?:=\s*\{|\.)`, 'u');
+const occurrences = (line, quote) => line.split(quote).length - 1;
+
+/**
+ * Whether Codex's config.toml registers the server: as a [mcp_servers.context-ledger]
+ * table (what install writes), an inline table under [mcp_servers], or dotted keys. Lines
+ * inside multi-line strings are skipped (review round 1). Not a TOML parser: a line
+ * reader for the three forms.
+ */
+function codexRegistered(text) {
+  let table = '';
+  let open = null;
+  for (const raw of withoutBom(text).split(/\r?\n/u)) {
+    const line = raw.trim();
+    if (open) {
+      if (occurrences(line, open) % 2 === 1) open = null;
+      continue;
+    }
+    if (serverTable.test(line)) return true;
+    const header = anyTable.exec(line);
+    if (header) { table = header[1].replace(/\s+/gu, ''); continue; }
+    if (table === 'mcp_servers' && inlineEntry.test(line)) return true;
+    if (table === '' && dottedEntry.test(line)) return true;
+    open = ['"""', "'''"].find(quote => occurrences(line, quote) % 2 === 1) ?? null;
+  }
+  return false;
+}
 
 /** Whether a config file's text registers the server, for each agent. */
 export const registered = {
   claude(text) {
     let data;
-    try { data = JSON.parse(text); } catch { return false; }
+    try { data = JSON.parse(withoutBom(text)); } catch { return false; }
     const servers = data?.mcpServers;
     return Boolean(servers) && typeof servers === 'object' && Object.hasOwn(servers, serverName)
       && Boolean(servers[serverName]) && typeof servers[serverName] === 'object';
   },
-  codex: text => codexTable.test(text),
+  codex: codexRegistered,
 };
 
 async function agentStatus(key, path) {
@@ -197,12 +231,15 @@ export function localPaths({ env = process.env, platform = process.platform } = 
  */
 export async function collectStatus({ env = process.env, fetchImpl = fetch, platform = process.platform } = {}) {
   const paths = localPaths({ env, platform });
+  // A relative LATENT_HUB means one folder to the ledger and another to latent_hub pull,
+  // which runs in runtime/ (review round 1), so it is not read.
+  const relativeHub = Boolean(env.LATENT_HUB) && !/^~(?:[\\/]|$)/u.test(env.LATENT_HUB) && !isAbsolute(env.LATENT_HUB);
   const [claude, codex, latent, modelServer, hub] = await Promise.all([
     agentStatus('claude', paths.claude),
     agentStatus('codex', paths.codex),
     latentStatus(env, fetchImpl),
     modelServerStatus(env, fetchImpl),
-    hubStatus(paths.hub),
+    relativeHub ? { state: 'off', parts: 0, reason: reasons.relativeHub } : hubStatus(paths.hub),
   ]);
   const swarm = modelServer.state === 'ok' ? { state: 'ok', mode: 'live' } : { state: 'off', mode: 'simulated' };
   return { agents: { claude, codex }, latent, modelServer, swarm, hub };
@@ -235,5 +272,15 @@ export function checkedStatus(data) {
   }
   if (!swarm || !(swarm.state === 'ok' ? swarm.mode === 'live' : swarm.state === 'off' && swarm.mode === 'simulated')) return undefined;
   if (!hub || !optional.has(hub.state) || !count(hub.parts) || !reasonOk(hub, optional)) return undefined;
-  return data;
+  // Rebuilt from the checked fields only, so nothing else a ledger sent is passed on (review round 1).
+  const pick = (section, keys) => Object.fromEntries(keys.filter(key => section[key] !== undefined).map(key => [key, section[key]]));
+  return {
+    version,
+    server: pick(server, ['state', 'port', 'via']),
+    agents: { claude: pick(agents.claude, ['state', 'reason']), codex: pick(agents.codex, ['state', 'reason']) },
+    latent: pick(latent, ['state', 'url', 'mappers', 'reason']),
+    modelServer: { ...pick(modelServer, ['state', 'source', 'reason']), servers: modelServer.servers.map(entry => ({ ...pick(entry, ['url', 'state', 'reason']), models: [...entry.models] })) },
+    swarm: pick(swarm, ['state', 'mode']),
+    hub: pick(hub, ['state', 'parts', 'reason']),
+  };
 }
