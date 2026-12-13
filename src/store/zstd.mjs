@@ -51,11 +51,18 @@ const pieceBytes = 64 * 1024;
 //   windows is bounded outright. 32 GiB, a few seconds of moving, covers a single-segment
 //   frame of 64 MiB (512 blocks of 128 KiB, each moving 64 MiB) and 256 MiB of text behind
 //   an 8 MiB window; a larger one is refused with the sentence below.
-// - The time allowed grows with what the file holds (a base, and so much for each MiB as
-//   stored, each MiB of text and each GiB moved), at many times the pace the decoder works
-//   at, about 100 MiB of text a second. Only a file made to stall it is stopped.
+// - The time allowed grows with what the file holds (a base, and so much for each MiB of
+//   its frames as stored, each MiB of text, each GiB moved and each frame that is run
+//   under a deadline), at many times the pace the decoder works at, about 100 MiB of text
+//   a second. Only a file made to stall it is stopped.
+// - What can stall the decoder is a compressed block's sequences: each can make it copy
+//   some 260,000 bytes, about 3 ms. A frame that names more than a few is run under a
+//   deadline, which costs about 0.1 ms to set up; one that names fewer is not, and cannot
+//   take long (review round 10).
 export const slowZstd = 'This compressed transcript takes longer to decompress than an import allows. Decompress it first and import the .jsonl file.';
-export const fileWork = { moveBytes: 32 * 1024 * mebibyte, baseMs: 2000, storedMs: 250, textMs: 125, movedMs: 500 };
+export const fileWork = { moveBytes: 32 * 1024 * mebibyte, baseMs: 2000, storedMs: 250, textMs: 125, movedMs: 500, timedMs: 0.25 };
+// A frame whose compressed blocks name at most this many sequences is not run under a deadline.
+const untimedSequences = 16;
 
 /**
  * The decompressor on top of a decoder: a function that takes one whole frame and
@@ -88,6 +95,7 @@ export function zstdWith(decoder) {
     let total = 0;
     let count = 0;
     let moved = 0;
+    let timedFrames = 0;
     let spentMs = 0;
     const checks = {
       // Bytes that are not a frame are damage, not one frame too many: a frame counts once
@@ -114,18 +122,23 @@ export function zstdWith(decoder) {
       moved += ended.blocks * ended.windowBytes;
       if (moved > work.moveBytes) throw new InputError(slowZstd);
       const expected = Math.min(room, ended.contentSize ?? ended.textBound);
+      const timed = ended.sequences > untimedSequences;
+      if (timed) timedFrames += 1;
+      // The bytes are those of the frames given to the decoder: a skippable frame, which
+      // costs nothing to pass over, buys no time (review round 10).
+      read += frame.length;
       const allowedMs = work.baseMs + (read / mebibyte) * work.storedMs + ((total + expected) / mebibyte) * work.textMs
-        + (moved / (1024 * mebibyte)) * work.movedMs;
+        + (moved / (1024 * mebibyte)) * work.movedMs + timedFrames * work.timedMs;
       const milliseconds = allowedMs - spentMs;
       if (milliseconds < 1) throw new InputError(slowZstd);
       const startedAt = performance.now();
       let text;
       let checksum;
       try {
-        // Only a compressed block can stall the decoder, so only a frame with one is
-        // stopped while it runs. Raw and run-length blocks cost what they hold, which the
-        // bounds on text and on window moves already limit.
-        text = decoder(frame, { room, expected, milliseconds, timed: ended.compressed });
+        // Only a compressed block's sequences can stall the decoder, so only a frame with
+        // more than a few is stopped while it runs. The rest cost what they hold, which the
+        // bounds on text and on window moves limit, and the time is checked when they end.
+        text = decoder(frame, { room, expected, milliseconds, timed });
         if (text.length > room) throw new TooLarge();
         if (ended.checksum) checksum = xxh64Low32(text);
       } catch (error) {
@@ -156,7 +169,6 @@ export function zstdWith(decoder) {
         for (let bytes = chunk.subarray(0, allowed); bytes.length;) {
           walker ??= frameWalker(checks);
           const used = walker.take(bytes);
-          read += used;
           // A skippable frame is passed over, not kept.
           if (!walker.skippable) {
             if (heldBytes + used > held.length) {

@@ -23,8 +23,9 @@ const maxBlockBytes = 128 * 1024;
  * frame is complete, and skippable is known once its first four bytes were seen.
  * contentSize is the decompressed size the header states, when it states one. For the
  * bounds the decoder is held to, the walker also counts as it goes: windowBytes, blocks,
- * textBound (the most the blocks can decompress to), and whether any block is compressed
- * and whether a checksum follows the last one.
+ * textBound (the most the blocks can decompress to), sequences (how many its compressed
+ * blocks name), and whether any block is compressed and whether a checksum follows the
+ * last one.
  *
  * Each field is checked when its last byte has been read, so a fault is found at the field
  * it is in and in the order of the bytes: the window, then the dictionary, then the content
@@ -55,9 +56,11 @@ export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
   let blockLimit = maxBlockBytes;
   // Bytes of the compressed block being read that have not been reached yet.
   let blockLeft = 0;
+  // The first byte of that block's count of sequences.
+  let countByte = 0;
   const walker = {
     ended: false, skippable: undefined, contentSize: undefined, take,
-    windowBytes: 0, blocks: 0, textBound: 0, compressed: false, checksum: false,
+    windowBytes: 0, blocks: 0, textBound: 0, sequences: 0, compressed: false, checksum: false,
   };
   const little = bytes => {
     let value = 0;
@@ -211,11 +214,14 @@ export function frameWalker({ started = () => {}, headed = () => {} } = {}) {
         stage = 'content';
         afterContent();
       } else {
+        [countByte] = field;
         expectInBlock('modes', more);
       }
     } else if (stage === 'modes') {
       const modes = field.at(-1);
       if (modes & 3) throw damaged();
+      // The count: its first byte alone, two bytes (less 128 in the first), or 255 and two more.
+      walker.sequences += field.length === 1 ? countByte : field.length === 2 ? ((countByte - 128) << 8) + field[0] : field[0] + (field[1] << 8) + 0x7f00;
       // Three tables follow, for literal lengths, offsets and match lengths, each in the
       // mode two bits name: a run-length table (1) is one byte and a compressed one (2) at
       // least one. Then the sequences, a bit stream read from its last byte: at least one.

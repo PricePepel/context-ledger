@@ -12,7 +12,7 @@ export const maxRequestFrames = 1000;
 // And the decoder's work with them (src/store/zstd.mjs, fileWork): a request's text is at
 // most 8 MiB, which the decoder reads in about a tenth of a second, so a request made to
 // stall it is stopped after a few seconds at most.
-const requestWork = { moveBytes: 2 * 1024 * 1024 * 1024, baseMs: 500, storedMs: 250, textMs: 125, movedMs: 500 };
+const requestWork = { moveBytes: 2 * 1024 * 1024 * 1024, baseMs: 500, storedMs: 250, textMs: 125, movedMs: 500, timedMs: 0.25 };
 
 /**
  * Card I4: the transcript text of an import request. It is sent as text (transcript), or,

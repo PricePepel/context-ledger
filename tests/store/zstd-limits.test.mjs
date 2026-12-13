@@ -102,10 +102,22 @@ test('I4: the decoder is told how much it may write, the room left, and is timed
   asked.length = 0;
   for await (const chunk of spied.inflate((async function* each() { yield unsized.subarray(0, 4); yield unsized.subarray(4); })())) assert.equal(chunk.length, 100);
   assert.deepEqual(asked, [{ room: maxInflatedFileBytes, timed: false, positive: true }]);
-  // A frame with a compressed block is timed: the library's frame has one.
+  // A frame whose compressed blocks name more than a few sequences is timed: the library's
+  // frame names many. Review round 10: one that names none, or a few, is not, since only
+  // sequences can stall the decoder and the deadline costs time to set up; the count is in
+  // one byte, in two, and in three.
   asked.length = 0;
   assert.throws(() => spied.inflateSync(sessionZst), { message: damagedZstd });
   assert.equal(asked[0].timed, true);
+  const naming = count => frameOf([0x00, 0x38], [[2, count.length + 6, [0x00, ...count, 0x54, 0x00, 0x02, 0x01, 0x04], true]]);
+  for (const [count, timed] of [[[16], false], [[17], true], [[0x80, 16], false], [[0x80, 17], true], [[0x81, 0], true], [[0xff, 0, 0], true]]) {
+    asked.length = 0;
+    spied.inflateSync(naming(count));
+    assert.equal(asked[0].timed, timed, `count bytes ${count}`);
+  }
+  asked.length = 0;
+  spied.inflateSync(frameOf([0x00, 0x00], [[2, 5, [0x18, 0x61, 0x62, 0x63, 0x00], true]]));
+  assert.equal(asked[0].timed, false);
   // A decoder that gives more than the room is not believed.
   assert.throws(() => spied.inflateSync(unsized, { limit: 99 }), { message: tooLargeFile });
 });

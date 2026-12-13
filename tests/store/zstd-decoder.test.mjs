@@ -207,6 +207,23 @@ test('I4: the time is the file\'s: frames that each finish in time are refused o
   assert.throws(() => zstdWith(() => { throw new Slow(); }).inflateSync(stored('x')), refusedWith(slowZstd));
 });
 
+test('I4: time is earned by the frames the decoder is given, not by bytes it passes over, and small frames are not refused for the deadline\'s own cost', async () => {
+  // Review round 10. A skippable frame of 16 MiB in front of the stalling frame bought it
+  // four more seconds. With a base of 100 ms it is refused as soon as without one.
+  const quick = { ...fileWork, baseMs: 100 };
+  const padded = Buffer.concat([Buffer.from([0x50, 0x2a, 0x4d, 0x18, 0x00, 0x00, 0x00, 0x01]), Buffer.alloc(16 * 1024 * 1024), stalling]);
+  const started = performance.now();
+  assert.throws(() => inflateSync(padded, { work: quick }), refusedWith(slowZstd));
+  assert.ok(performance.now() - started < 2000, `refused after ${Math.round(performance.now() - started)} ms`);
+  // 50,000 frames of a compressed block with raw literals and no sequences were refused
+  // with the time sentence: each cost a deadline to set up and earned less. They name no
+  // sequences, so they are not timed, and decompress.
+  const small = frameOf([0x00, 0x00], [[2, 5, [0x18, 0x61, 0x62, 0x63, 0x00], true]]);
+  assert.equal(inflateSync(Buffer.concat(Array(50_000).fill(small))).length, 150_000);
+  // And frames that are timed earn the cost of it: 20,000 copies of the library's frame.
+  assert.equal(inflateSync(Buffer.concat(Array(20_000).fill(sessionZst))).length, 20_000 * sessionText.length);
+});
+
 test('I4: the work a file asks of the decoder is bounded: its blocks times their windows', async () => {
   // The decoder moves its window once for each block. 3 blocks behind a 128 MiB window is
   // 384 MiB of moving: under a bound of 400 MiB it is read, under 300 MiB it is refused
