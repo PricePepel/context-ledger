@@ -293,18 +293,14 @@ export function emptyIfOwnRecord(path, line) {
   return result;
 }
 
-/** True only when nothing is at this path or a folder above it is missing. */
-async function missing(path) {
-  // Node's \\?\ paths keep a name's trailing dot or space, which Win32 and the .NET read
-  // drop (C:\data.\x opens C:\data\x), so lstat cannot speak for such a path.
-  if (path.split(/[\\/]/u).some(name => /[. ]$/u.test(name))) return false;
-  try {
-    await lstat(path);
-    return false;
-  } catch (error) {
-    return error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
-  }
-}
+// Node's lstat (a \\?\ path) speaks for the .NET read (legacy path handling) only for one
+// spelling both take as is: resolved and absolute, no control or format character, no
+// colon after the drive, no name ending in a dot or whitespace (.NET trims those, so
+// C:\data.\x opens C:\data\x). Any other path goes to PowerShell as before H31.
+const plainPath = path => resolve(path) === path && !/\p{C}/u.test(path) && !path.includes(':', 2)
+  && path.split('\\').every(name => !/[\s.]$/u.test(name));
+// True only when nothing is at this path or a folder above it is missing.
+const missing = path => lstat(path).then(() => false, error => error?.code === 'ENOENT' || error?.code === 'ENOTDIR');
 
 /**
  * Windows: { sid, alias, sddl, bytes } of a file, all read through one handle, or
@@ -314,7 +310,7 @@ async function missing(path) {
  */
 async function readPrivateFile(path) {
   const command = [powershell(), powershellArguments(readScript), powershellOptions(path)];
-  if (await missing(path)) return undefined;
+  if (plainPath(path) && await missing(path)) return undefined;
   const { stdout } = await runTool(...command);
   const found = described(stdout);
   if (!found?.bytes) throw new Error('The token file could not be read.');

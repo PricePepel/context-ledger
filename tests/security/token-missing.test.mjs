@@ -3,7 +3,7 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { clientToken, readTokenFile, tokenFileFor } from '../../src/token.mjs';
 import { restrictToOwner } from '../helpers/ledger-auth.mjs';
@@ -47,6 +47,8 @@ test('H31: the counter sees asynchronous and synchronous child processes', async
   assert.equal(started, 2);
 });
 
+const relativePath = path => relative(process.cwd(), path);
+
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), 'context-ledger-h31-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -83,6 +85,13 @@ test('H31: on Windows a name ending in a dot or space is left to the PowerShell 
   // still PowerShell that says so.
   const spaced = await processesStarted(() => readTokenFile(tokenFileFor(join(directory, 'data ', 'ledger.sqlite'), 4317)));
   assert.deepEqual(spaced, { value: undefined, started: 1 });
+  // Codex round 2: legacy .NET path handling also trims a trailing tab, and a relative
+  // path depends on the folder PowerShell starts in; both still go to PowerShell.
+  const tabbed = await processesStarted(() => readTokenFile(`${path}\t`));
+  assert.equal(tabbed.started, 1);
+  assert.ok(tabbed.value === undefined || tabbed.value.token === token);
+  const fromHere = await processesStarted(() => readTokenFile(relativePath(path)));
+  assert.deepEqual(fromHere, { value: { port: 4317, token }, started: 1 });
 });
 
 test('H31: a token file that exists is still read through its private-file checks', async t => {
