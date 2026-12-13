@@ -153,14 +153,18 @@ export function check(files, read, tracked) {
   return broken;
 }
 
-/** Pages under docs/ (Markdown, not stubs, not the map) that docs/README.md does not link inline. */
+// Card H17: the per-card files are reached through the board, docs/evals.md and
+// docs/handoff.md, which scripts/docs-index.mjs builds and checks, so the map does not list them.
+const perCard = /^docs\/(?:cards|evals|handoff)\//u;
+
+/** Pages under docs/ (Markdown, not stubs, not the map, not per-card files) that docs/README.md does not link inline. */
 export function unmapped(tracked, read) {
   const map = 'docs/README.md';
   if (!tracked.has(map)) return [];
   const linked = new Set(links(read(map).replace(/\r\n/gu, '\n'))
     .filter(({ kind }) => kind !== 'reference')
     .map(({ target }) => resolve(map, target)?.path));
-  return [...tracked].filter(path => /^docs\/.*\.md$/u.test(path) && path !== map && !linked.has(path) && !isStub(read(path))).sort();
+  return [...tracked].filter(path => /^docs\/.*\.md$/u.test(path) && path !== map && !perCard.test(path) && !linked.has(path) && !isStub(read(path))).sort();
 }
 
 const fingerprint = line => createHash('sha256').update(line).digest('hex').slice(0, 16);
@@ -215,8 +219,9 @@ function selfTest() {
   same(check(['a.md', 'docs/user/p.md'], path => files[path], new Set(Object.keys(files))).map(b => `${b.target} ${b.reason}`), [
     'b.md#nope no such heading or anchor', 'B.md no tracked file of that name (case counts)', 'c.md no tracked file of that name (case counts)',
     'b.md#TITLE no such heading or anchor', '../s.md links a stub; link the page it moved to'], 'check');
-  const docs = { 'docs/README.md': '[a](a.md) [c](/docs/c.md)\n[unused]: b.md\n', 'docs/a.md': '', 'docs/b.md': 'text', 'docs/c.md': 'text', 'docs/s.md': files['docs/s.md'] };
-  same(unmapped(new Set(Object.keys(docs)), path => docs[path]), ['docs/b.md'], 'unmapped');
+  const docs = { 'docs/README.md': '[a](a.md) [c](/docs/c.md)\n[unused]: b.md\n', 'docs/a.md': '', 'docs/b.md': 'text', 'docs/c.md': 'text', 'docs/s.md': files['docs/s.md'],
+    'docs/cards/A1.md': '| A1 x |', 'docs/evals/A1.md': 'text', 'docs/handoff/A1.md': 'text', 'docs/cardsx.md': 'text' };
+  same(unmapped(new Set(Object.keys(docs)), path => docs[path]), ['docs/b.md', 'docs/cardsx.md'], 'unmapped, per-card files left out');
   same(lostLines('keep\n## Old heading\nmoved [x](a.md)\ngone\nKeep this.\nreworded here\n', 'keep\n',
     ['moved [x](../a.md)', 'Do not Keep this.'], new Set([fingerprint('reworded here')])), ['gone', 'Keep this.'], 'lost lines');
   process.stdout.write(`doc-links self-test: ${cases} cases pass\n`);
