@@ -89,7 +89,7 @@ test('H27: openStore sets busy_timeout on its own connection: 30 s by default, t
   assert.equal(store.busyTimeoutMs, busyTimeoutMs);
   assert.equal(store.serverBusyTimeoutMs, serverBusyTimeoutMs);
   const exec = DatabaseSync.prototype.exec;
-  for (const [options, expected] of [[{}, busyTimeoutMs], [{ readOnly: true }, busyTimeoutMs], [{ waitMs: serverBusyTimeoutMs }, 5000], [{ readOnly: true, waitMs: 0 }, 0]]) {
+  for (const [options, expected] of [[{}, busyTimeoutMs], [{ readOnly: true }, busyTimeoutMs], [{ waitMs: serverBusyTimeoutMs }, 5000], [{ readOnly: true, waitMs: 0 }, 0], [{ waitMs: 2 ** 31 - 1 }, 2 ** 31 - 1]]) {
     let connection;
     DatabaseSync.prototype.exec = function (sql) {
       connection ??= this;
@@ -107,8 +107,8 @@ test('H27: openStore sets busy_timeout on its own connection: 30 s by default, t
       opened.close();
     }
   }
-  for (const waitMs of [-1, 1.5, '5000', Number.NaN, null]) {
-    assert.throws(() => openStore(path, { waitMs }), /waitMs must be a whole number of milliseconds/u, String(waitMs));
+  for (const waitMs of [-1, 1.5, '5000', Number.NaN, null, 2 ** 31]) {
+    assert.throws(() => openStore(path, { waitMs }), /waitMs must be a whole number of milliseconds, at most 2\^31 - 1/u, String(waitMs));
   }
 });
 

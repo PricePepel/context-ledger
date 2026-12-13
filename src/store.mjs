@@ -88,7 +88,8 @@ const searchTextFor = (title, messages) => [title, ...messages.map(message => me
  * waitMs is how long it waits for another process's lock (card H27, src/lock-wait.mjs).
  */
 export function openStore(path, { readOnly = false, waitMs = busyTimeoutMs } = {}) {
-  if (!Number.isSafeInteger(waitMs) || waitMs < 0) throw new TypeError('waitMs must be a whole number of milliseconds.');
+  // SQLite keeps busy_timeout in a 32-bit int and treats a larger value as 0, no wait at all.
+  if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 2 ** 31 - 1) throw new TypeError('waitMs must be a whole number of milliseconds, at most 2^31 - 1.');
   if (!readOnly && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const database = readOnly ? new DatabaseSync(path, { readOnly: true }) : new DatabaseSync(path);
   database.exec(`PRAGMA busy_timeout = ${waitMs}; PRAGMA foreign_keys = ON;`);
