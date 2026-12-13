@@ -11,8 +11,11 @@ import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 // Card H20g: the route split moves every handler out of src/server.mjs. A sample of
 // write routes must still be refused for a foreign Host, a missing token and a foreign
 // Origin, and none of those refusals may reach the store. Synthetic data only.
+// A valid import, so a refused import that was still stored would show in the final list.
+const transcript = content => JSON.stringify({ provider: 'claude', source: 'guard.jsonl',
+  transcript: JSON.stringify({ type: 'user', message: { role: 'user', content } }) });
 const writes = [
-  { method: 'POST', path: '/api/import', operation: 'Import' },
+  { method: 'POST', path: '/api/import', operation: 'Import', body: transcript('Synthetic import that must be refused.') },
   { method: 'POST', path: '/api/graphs', operation: 'Graph publication' },
   { method: 'POST', path: '/api/artifacts', operation: 'Artifact registration' },
   // The DELETE targets a session the test imports first, so a refusal that deleted it shows.
@@ -60,9 +63,7 @@ test('H20g: write routes refuse a foreign Host, a missing token and a foreign Or
   const token = bearer(await ledgerToken(database, port));
   const origin = `http://127.0.0.1:${port}`;
 
-  const seeded = await raw(port, { method: 'POST', path: '/api/import', headers: { ...token, Origin: origin }, body: JSON.stringify({
-    provider: 'claude', source: 'guard.jsonl',
-    transcript: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Synthetic note for the H20g guard test.' } }) }) });
+  const seeded = await raw(port, { method: 'POST', path: '/api/import', headers: { ...token, Origin: origin }, body: transcript('Synthetic note for the H20g guard test.') });
   assert.equal(seeded.status, 200, 'the seed import');
   const sessionId = seeded.body.session.id;
 
