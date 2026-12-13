@@ -23,7 +23,7 @@ const digest = (...parts) => createHash('sha256').update(parts.join('\0')).diges
 /** The ID of the proposal a link makes in a room: the snapshot that holds it, and the link. */
 export const proposalIdOf = (graphId, link) => digest('proposal', graphId, link.type, link.from, link.to);
 
-/** The version 10 tables (src/migrate-steps.mjs): marks, and the link key of each proposal. */
+/** The version 11 tables (src/migrate-steps.mjs): marks, and the link key of each proposal. */
 export const roomCarrySchema = `
   CREATE TABLE IF NOT EXISTS room_carries (
     room_id TEXT NOT NULL REFERENCES rooms(id),
@@ -97,7 +97,7 @@ export function linksBetween(graphs) {
   return links;
 }
 
-/** Records the link key of every proposal of a room (when it is made, and in schema step 10). */
+/** Records the link key of every proposal of a room (when it is made, and in schema step 11). */
 export function indexRoomLinks(database, roomId, links) {
   const insert = database.prepare('INSERT OR IGNORE INTO room_links (room_id, proposal_id, link_key) VALUES (?, ?, ?)');
   for (const [key, link] of links) insert.run(roomId, link.id, key);

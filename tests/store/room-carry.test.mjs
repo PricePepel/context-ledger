@@ -300,16 +300,16 @@ test('A6: a later word survives any number of rooms opened in between', t => {
   assert.equal(of(next, 'matches').carry.ana.fromRoomId, room.id);
   assert.deepEqual(next.agreedProposalIds, []);
 });
-test('A6: schema version 10 upgrades a version 9 file: its rooms get link keys and their choices carry', t => {
-  assert.ok(schemaVersion >= 10, 'the carry step is version 10');
+test('A6: schema version 11 upgrades a version 10 file: its rooms get link keys and their choices carry', t => {
+  assert.ok(schemaVersion >= 11, 'the carry step is version 11');
   const fixture = solo(t);
   chooseAll(fixture);
   const { path, room, ga, gb } = fixture;
   fixture.store.close();
   const raw = new DatabaseSync(path);
-  // Back to version 9: every version 10 object gone (review round 3: the index too).
+  // Back to version 10: every version 11 object gone (review round 3: the index too).
   raw.exec(`DROP TABLE room_carries; DROP TABLE room_links; DROP TRIGGER room_choices_made_insert; DROP TRIGGER room_choices_made_update;
-    DROP TABLE room_choice_made; PRAGMA user_version = 9;`);
+    DROP TABLE room_choice_made; PRAGMA user_version = 10;`);
   raw.close();
   const store = openStore(path);
   try {
@@ -334,14 +334,14 @@ test('A6: schema version 10 upgrades a version 9 file: its rooms get link keys a
   check.close();
 });
 
-test('A6: schema step 10 skips a room whose graph is not valid JSON, and the ledger still opens', t => {
+test('A6: schema step 11 skips a room whose graph is not valid JSON, and the ledger still opens', t => {
   // Review round 4 (low): an unguarded JSON.parse made the upgrade throw.
   const fixture = solo(t);
   const { path, ga } = fixture;
   fixture.store.close();
   const raw = new DatabaseSync(path);
   raw.exec(`DROP TABLE room_carries; DROP TABLE room_links; DROP TRIGGER room_choices_made_insert; DROP TRIGGER room_choices_made_update;
-    DROP TABLE room_choice_made; PRAGMA user_version = 9;`);
+    DROP TABLE room_choice_made; PRAGMA user_version = 10;`);
   raw.prepare("UPDATE graphs SET payload = 'not json' WHERE id = ?").run(ga.id);
   raw.close();
   openStore(path).close();
