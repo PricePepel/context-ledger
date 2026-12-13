@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { Transform } from 'node:stream';
 import { test as nodeTest } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
 import { damagedZstd, inflate, inflateSync, isZstd, needsDictionary, unsupportedZstd, windowTooLarge, zstdWith } from '../../src/store/zstd.mjs';
 import {
-  fileOf, inflated, sessionLines, sessionText, sessionZst, sessionZstChecksum, skippable, stating, stored, tooLargeFile, windowOf, zstdTest as test,
+  fileOf, frameOf, inflated, sessionLines, sessionText, sessionZst, sessionZstChecksum, skippable, stating, stored, tooLargeFile, windowOf, zstdTest as test,
 } from '../helpers/zstd-fixtures.mjs';
 
 // Card I4: the zstd decompressor of src/store/zstd.mjs: frames, chunking, damaged files and
@@ -66,6 +65,12 @@ const damaged = {
   'an empty compressed block, last in its frame': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x05, 0x00, 0x00]),
   'an empty compressed block before the last block': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x04, 0x00, 0x00, 0x09, 0x00, 0x00, 0x78]),
   'an empty compressed block in a later frame': Buffer.concat([sessionZst, skippable('x'), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x05, 0x00, 0x00])]),
+  // Review round 3: a block may not be larger than the frame's window, and a run-length
+  // block expands to at least one byte. libzstd's two decoders did not agree on either.
+  'a raw block larger than the window of its frame': frameOf([0x00, 0x00], [[0, 1111, Buffer.alloc(1111, 0x20), true]]),
+  'a block larger than 128 KiB': frameOf([0x00, 0x60], [[0, 128 * 1024 + 1, Buffer.alloc(128 * 1024 + 1, 0x20), true]]),
+  'a run-length block of no bytes': frameOf([0x20, 0x00], [[1, 0, [0x41], true]]),
+  'a run-length block of no bytes, in a later frame': Buffer.concat([sessionZst, frameOf([0x20, 0x00], [[1, 0, [0x41], true]])]),
   // Review round 1: these two went through the decompressor only.
   'a skippable frame cut off, after a frame': Buffer.concat([sessionZst, skippable('four').subarray(0, 10)]),
   'a skippable frame cut off, first in the file': skippable('four').subarray(0, 6),
@@ -140,52 +145,54 @@ test('I4: a frame that states a content size and ends in an empty block is check
   await assert.rejects(inflated([closedEarly]), refused);
 });
 
-// Review round 1: memory use measured after a refusal cannot show that no window was
+// Review rounds 1 to 3: memory use measured after a refusal cannot show that nothing was
 // allocated. A decoder that records what it is given can: this runs on every Node.
-nodeTest('I4: an oversized frame is refused before a decoder is given its header', async () => {
+nodeTest('I4: the decoder is given one whole frame in one call, and nothing of a frame that is refused', async () => {
   const given = [];
-  let syncCalls = 0;
   const spied = zstdWith({
-    zstdDecompressSync() {
-      syncCalls += 1;
+    zstdDecompressSync(frame) {
+      given.push(Buffer.from(frame));
       return Buffer.alloc(0);
-    },
-    createZstdDecompress() {
-      const bytes = [];
-      given.push(bytes);
-      return new Transform({ transform(chunk, encoding, done) { bytes.push(...chunk); done(); } });
     },
   });
   const drain = async (chunks, options) => {
     for await (const chunk of spied.inflate((async function* each() { yield* chunks; })(), options)) assert.fail(String(chunk.length));
   };
-  for (const frame of oversized) {
-    assert.throws(() => spied.inflateSync(frame), windowRefused);
-    await assert.rejects(drain([frame]), windowRefused);
-    await assert.rejects(drain([...frame].map(byte => Buffer.from([byte]))), windowRefused);
-    await assert.rejects(drain([frame.subarray(0, 5), frame.subarray(5)]), windowRefused);
-  }
-  // No decoder was made or called: a frame's bytes are held until its header has passed.
-  assert.equal(syncCalls, 0);
-  assert.deepEqual(given, []);
-  // The same for a frame that names a dictionary.
+  const bytewise = frame => [...frame].map(byte => Buffer.from([byte]));
   const withDictionary = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x21, 0x07, 0x01, 0x09, 0x00, 0x00, 0x78]);
-  await assert.rejects(drain([...withDictionary].map(byte => Buffer.from([byte]))), { message: needsDictionary });
+  for (const [frame, refused] of [...oversized.map(frame => [frame, windowRefused]), [withDictionary, { message: needsDictionary }]]) {
+    assert.throws(() => spied.inflateSync(frame), refused);
+    await assert.rejects(drain([frame]), refused);
+    await assert.rejects(drain(bytewise(frame)), refused);
+    await assert.rejects(drain([frame.subarray(0, 5), frame.subarray(5)]), refused);
+  }
   assert.deepEqual(given, []);
-  // Review round 2: a file over the frame limit is refused at the frame after the last one
-  // allowed, so the decoder is called for the allowed frames and no more.
-  const empty = stored('');
-  assert.throws(() => spied.inflateSync(Buffer.concat(Array(500).fill(empty)), { frames: 7 }), /more than 1,000,000 zstd frames/u);
-  assert.equal(syncCalls, 7);
-  syncCalls = 0;
-  await assert.rejects(drain([Buffer.concat(Array(500).fill(empty))].map(file => file), { frames: 7 }), /more than 1,000,000 zstd frames/u);
-  assert.equal(given.length, 7);
+  // A frame that is allowed arrives whole, in one call, however the file was cut. Skippable
+  // frames around it are not given at all.
+  const allowed = windowOf(27);
+  const file = Buffer.concat([skippable('note'), allowed, skippable(''), allowed]);
+  spied.inflateSync(file);
+  await drain([file]);
+  await drain(bytewise(file));
+  await drain([file.subarray(0, 14), file.subarray(14, 15), file.subarray(15)]);
+  assert.equal(given.length, 8);
+  for (const frame of given) assert.deepEqual(frame, allowed);
   given.length = 0;
-  // The spy does see a frame that is allowed: whole, and one byte at a time.
-  spied.inflateSync(windowOf(27));
-  assert.equal(syncCalls, 1);
-  await drain([...windowOf(27)].map(byte => Buffer.from([byte])));
-  assert.deepEqual(given.map(bytes => Buffer.from(bytes).toString('hex')), [windowOf(27).toString('hex')]);
+  // A file over the frame limit is refused at the frame after the last one allowed.
+  const empties = Buffer.concat(Array(500).fill(stored('')));
+  assert.throws(() => spied.inflateSync(empties, { frames: 7 }), /more than 1,000,000 zstd frames/u);
+  assert.equal(given.length, 7);
+  await assert.rejects(drain([empties], { frames: 7 }), /more than 1,000,000 zstd frames/u);
+  assert.equal(given.length, 14);
+  given.length = 0;
+  // A frame that states more than the room left is refused before the call. One that states
+  // nothing is no longer collected once it is larger, as stored, than any frame within the
+  // limit could be.
+  await assert.rejects(drain(bytewise(stating(11)), { limit: 10 }), { message: tooLargeFile });
+  assert.throws(() => spied.inflateSync(stating(11), { limit: 10 }), { message: tooLargeFile });
+  const unsized = frameOf([0x00, 0x38], [[0, 100_000, Buffer.alloc(100_000, 0x20), false], [0, 100_000, Buffer.alloc(100_000, 0x20), true]]);
+  await assert.rejects(drain([unsized.subarray(0, 150_000), unsized.subarray(150_000)], { limit: 10 }), { message: tooLargeFile });
+  assert.deepEqual(given, []);
 });
 
 test('I4: a file of more frames than the limit is refused, and empty frames cost no memory', async t => {
@@ -297,7 +304,7 @@ nodeTest('I4: without a zstd decoder a compressed transcript is refused with the
   const refused = error => error instanceof InputError && error.message === message;
   assert.throws(() => old.inflateSync(sessionZst), refused);
   await assert.rejects((async () => { for await (const chunk of old.inflate((async function* each() { yield sessionZst; })())) assert.fail(String(chunk.length)); })(), refused);
-  // A module with only half of the interface is not used either.
-  assert.equal(zstdWith({ createZstdDecompress() {} }).supported, false);
+  // A module with zstd's other functions but not the one the ledger calls is not used either.
+  assert.equal(zstdWith({ zstdDecompress() {} }).supported, false);
   assert.match(unsupportedZstd, new RegExp(`and this is Node ${process.versions.node.replaceAll('.', '\\.')}\\. Nothing was imported\\.$`, 'u'));
 });

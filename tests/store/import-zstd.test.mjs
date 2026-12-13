@@ -316,9 +316,18 @@ test('I4: POST /api/import takes a compressed transcript as base64 and answers 4
   // The same body with one bad character gets the base64 sentence, not a server error.
   const spoiled = await post({ source: 'spoiled.jsonl.zst', zstd: '*' + large.toString('base64').slice(1) });
   assert.deepEqual(spoiled, { status: 400, body: { error: 'A compressed transcript must be sent as base64.' } });
-  const manyFrames = await post({ zstd: Buffer.concat(Array(1001).fill(stored(''))).toString('base64') });
-  assert.equal(manyFrames.status, 400);
-  assert.match(manyFrames.body.error, /^This compressed transcript has more than 1,000 zstd frames, .* import --provider codex <file>$/u);
+  // Review round 3: the two cases the eval names go through the route itself: 1,000 empty
+  // frames before the transcript, and 100,000 empty frames alone (1.6 MB as base64).
+  const empty = stored('');
+  for (const frames of [[...Array(1000).fill(empty), sessionZst], Array(100_000).fill(empty)]) {
+    const manyFrames = await post({ source: 'frames.jsonl.zst', zstd: Buffer.concat(frames).toString('base64') });
+    assert.equal(manyFrames.status, 400);
+    assert.match(manyFrames.body.error, /^This compressed transcript has more than 1,000 zstd frames, .* import --provider codex <file>$/u);
+  }
+  // 999 empty frames and the transcript are within the limit, and are the session already stored.
+  const within = await post({ source: 'frames.jsonl.zst', zstd: Buffer.concat([...Array(999).fill(empty), sessionZst]).toString('base64') });
+  assert.equal(within.status, 200);
+  assert.equal(within.body.session.id, packed.body.session.id);
 
   const sessions = await (await fetch(`${origin}/api/sessions`, { headers: auth })).json();
   assert.deepEqual(sessions.sessions.map(session => session.source).sort(), ['large.jsonl.zst', 'rollout.jsonl.zst']);

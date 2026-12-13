@@ -241,8 +241,12 @@ test('I4: a cut-off compressed transcript is refused in the browser with a fixed
   test.skip(!zstdSupported, noZstd);
   await page.goto('/');
   await page.getByLabel('Source agent').selectOption('codex');
-  // Raw blocks of its own text, cut before the last block, so no other test's session matches.
-  const cut = stored(codexLine('user', 'Vela cut-off synthetic transcript.').repeat(4), { blockSize: 50 }).subarray(0, 9 + 53 * 2);
+  // Raw blocks of its own text, so no other test's session matches. Review round 3: the cut
+  // is after eight blocks, which hold two whole records and part of a third, so a failed
+  // import that kept the records before the cut would be found by the search below.
+  const record = codexLine('user', 'Vela cut-off synthetic transcript.') + '\n';
+  expect(record.length * 2).toBeLessThan(8 * 50);
+  const cut = stored(record.repeat(4), { blockSize: 50 }).subarray(0, 9 + 53 * 8);
   await page.getByLabel('Transcript file').setInputFiles({ name: 'cut.jsonl.zst', mimeType: 'application/zstd', buffer: cut });
   await page.getByRole('button', { name: 'Import transcript' }).click();
   await expect(page.getByText('Import failed. This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.', { exact: true })).toBeVisible();

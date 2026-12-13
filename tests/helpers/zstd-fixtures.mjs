@@ -15,7 +15,7 @@ import { inflate, zstdSupported } from '../../src/store/zstd.mjs';
 /** A test that decompresses: skipped on a Node without a zstd decoder (before 22.15.0). */
 export const zstdTest = (name, run) => test(name, { skip: !zstdSupported && 'node:zlib has no zstd before Node 22.15' }, run);
 
-export const tooLargeFile = 'This compressed transcript expands to more than 4 GiB, more than an import reads.';
+export const tooLargeFile = 'This compressed transcript is over 1 GiB, as stored or once decompressed, more than an import reads.';
 
 /** A temporary folder, removed when the test ends. */
 export async function folder(t) {
@@ -104,6 +104,20 @@ export function stored(bytes, { blockSize = 100 } = {}) {
   };
   if (data.length === 0) block(data, true);
   for (let at = 0; at < data.length; at += blockSize) block(data.subarray(at, at + blockSize), at + blockSize >= data.length);
+  return Buffer.concat(parts);
+}
+
+/**
+ * A frame from its header (the bytes after the magic number) and its blocks, each
+ * [type, size, content, last]: type 0 is raw, 1 run-length, 2 compressed, 3 reserved. The
+ * size is written as given, whatever the content is, so a test can build a malformed frame.
+ */
+export function frameOf(header, blocks) {
+  const parts = [Buffer.from(magic), Buffer.from(header)];
+  for (const [type, size, content, last] of blocks) {
+    const head = (size << 3) | (type << 1) | (last ? 1 : 0);
+    parts.push(Buffer.from([head & 0xff, (head >> 8) & 0xff, (head >> 16) & 0xff]), Buffer.from(content));
+  }
   return Buffer.concat(parts);
 }
 
