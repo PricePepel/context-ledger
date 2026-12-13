@@ -8,7 +8,8 @@ import { join } from 'node:path';
 // it the adapter looks at a path that does not exist, never at a real ledger's token.
 export function startMcp(port, env = {}) {
   const child = spawn(process.execPath, ['src/mcp.mjs'], {
-    env: { ...process.env, PORT: String(port), CONTEXT_LEDGER_DB: join(tmpdir(), 'context-ledger-no-ledger', 'none.sqlite'), ...env },
+    // Card A10: no ledger is started for a test that did not start one; a test of autostart turns it on.
+    env: { ...process.env, PORT: String(port), CONTEXT_LEDGER_DB: join(tmpdir(), 'context-ledger-no-ledger', 'none.sqlite'), CONTEXT_LEDGER_AUTOSTART: '0', ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const messages = [];

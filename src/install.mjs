@@ -2,7 +2,9 @@
 // `ledger uninstall` takes the instruction block out again. Each agent gets the MCP
 // server, registered with its own CLI at user scope, and a short marked block in its
 // user instruction file. Every change is printed; --dry-run prints them without making
-// them.
+// them. Card A10 adds a SessionStart hook (src/install/hooks.mjs), only with --hook: a
+// hook that adds text to every session needs the person's explicit yes (AGENTS.md
+// section 6). Uninstall always removes it, when its command is exactly one install writes.
 //
 // Uninstall does not remove the server registration. Neither CLI shows a user-scope
 // entry exactly (Claude prints arguments joined; Codex reports the effective entry but
@@ -15,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 import packageJson from '../package.json' with { type: 'json' };
 import { findCommand, refusedByCmd, runAgent } from './install/agent-cli.mjs';
 import { InstallError, homeOf, shown } from './install/common.mjs';
+import { hookOptions, planHook, shellCommand } from './install/hooks.mjs';
 import { applyInstructions, blockLines, endMarker, planInstructions, startMarker, withBlock, withoutBlock } from './install/instructions.mjs';
+import { clientDatabase } from './autostart.mjs';
 
 // Card H20d: the moved names, re-exported by name so every existing import keeps working.
 export { InstallError, blockLines, endMarker, findCommand, homeOf, refusedByCmd, runAgent, startMarker, withBlock, withoutBlock };
@@ -100,6 +104,26 @@ export function mcpServerCommand(env = process.env, { file = mcpPath, platform =
   return platform === 'win32' ? ['cmd', '/c', ...npx] : npx;
 }
 
+/**
+ * Card A10: the session-start hook's command line. It runs the same way as the MCP adapter
+ * (node with this package's file, or npx with the same spec, never inside cmd /c: the
+ * agents run hooks in a shell), with the port and the database the adapter uses, given as
+ * options so the hook reads the same ledger whatever folder the session starts in.
+ */
+export function sessionStartCommand(env = process.env, { mode = 'install', textless = false, file = mcpPath, platform = process.platform, cwd = process.cwd() } = {}) {
+  const server = mcpServerCommand(env, { file, platform, cwd });
+  const base = shellCommand(server[0] === 'node'
+    ? ['node', join(dirname(server[1]), 'session-start.mjs')]
+    : [...(server[0] === 'cmd' ? server.slice(2) : server).slice(0, -1), 'session-start'], platform);
+  // Uninstall finds the hook by this base and the shape of its options, so it reads no
+  // CONTEXT_LEDGER_DB or PORT, as for the server step (P5b review).
+  if (mode !== 'install') return { base };
+  const port = env.PORT || defaultPort;
+  if (!/^[1-9]\d{0,4}$/u.test(port) || Number(port) > 65535) throw new InstallError('Invalid PORT.');
+  const database = databaseFor(env) ?? clientDatabase({});
+  return { base, command: `${base} ${hookOptions({ port, database, textless }, platform)}` };
+}
+
 /** The two agents, with their CLI, instruction file and MCP commands. */
 export function agentTargets(env = process.env, mode = 'install') {
   const home = homeOf(env);
@@ -120,6 +144,8 @@ export function agentTargets(env = process.env, mode = 'install') {
       envName: 'CONTEXT_LEDGER_CLAUDE_BIN',
       bin: env.CONTEXT_LEDGER_CLAUDE_BIN || 'claude',
       instructions: join(home, '.claude', 'CLAUDE.md'),
+      // Card A10: user settings, where Claude Code reads hooks.
+      hooks: join(home, '.claude', 'settings.json'),
       // No get: `claude mcp get` can start project servers for a health check. `add`
       // itself refuses a name its scope already has.
       // -e takes every value up to the next option, so it must not sit just before the name.
@@ -137,6 +163,12 @@ export function agentTargets(env = process.env, mode = 'install') {
       bin: env.CONTEXT_LEDGER_CODEX_BIN || 'codex',
       // Resolved here once; setupAgents gives Codex the same absolute path.
       instructions: join(env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(home, '.codex'), 'AGENTS.md'),
+      // Card A10: Codex reads user hooks from hooks.json beside its config.
+      hooks: join(env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(home, '.codex'), 'hooks.json'),
+      hookNote: 'Codex runs it only once you trust it: run /hooks in Codex and approve it.',
+      // Codex adds hook output to its developer context, so its hook names the graph and
+      // prints no transcript text (A10 review).
+      hookTextless: true,
       codexHome: env.CODEX_HOME ? resolve(env.CODEX_HOME) : undefined,
       // `codex mcp add` replaces an entry of the same name, so install asks first.
       get: ['mcp', 'get', serverName, '--json'],
@@ -201,7 +233,28 @@ function installServer(target, dryRun, run) {
   return { ok: false, stop: true, line: `${command(target.add)} failed (${failure(result)}).` };
 }
 
-function setupOne(target, mode, dryRun, run) {
+/** Card A10: the session-start hook step. Returns { ok, lines }. */
+function setupHook(target, mode, dryRun) {
+  let plan;
+  try {
+    plan = planHook(target, mode, sessionStartCommand(target.env, { mode, textless: target.hookTextless }));
+  } catch (error) {
+    if (!(error instanceof InstallError)) throw error;
+    return { ok: false, lines: [`Session-start hook: ${error.message}`] };
+  }
+  const note = mode === 'install' && target.hookNote ? [target.hookNote] : [];
+  if (plan.note) return { ok: true, lines: [`Session-start hook: ${plan.note}`] };
+  if (dryRun) return { ok: true, lines: [`Session-start hook: would ${plan.verb} ${shown(plan.path)}.`] };
+  try {
+    applyInstructions(plan);
+  } catch (error) {
+    const why = error instanceof InstallError ? error.message : `cannot write ${shown(plan.path)} (${shown(error.code ?? 'error')}).`;
+    return { ok: false, lines: [`Session-start hook: ${why}`] };
+  }
+  return { ok: true, lines: [`Session-start hook: ${plan.done} ${shown(plan.path)}.`, ...note] };
+}
+
+function setupOne(target, mode, dryRun, run, hook = false) {
   const lines = [target.name + (dryRun ? ' (dry run)' : '')];
   const say = text => lines.push('  ' + text);
   let plan;
@@ -240,6 +293,13 @@ function setupOne(target, mode, dryRun, run) {
       say(`Instructions: ${why}`);
     }
   }
+  if (hook || mode === 'uninstall') {
+    const step = setupHook(target, mode, dryRun);
+    ok &&= step.ok;
+    step.lines.forEach(say);
+  } else {
+    say('Session-start hook: not added. To have each session start with a briefing of its project, run install again with --hook.');
+  }
   return { ok, lines };
 }
 
@@ -247,7 +307,7 @@ function setupOne(target, mode, dryRun, run) {
  * Install or uninstall for the chosen agents. Returns { ok, lines, sections }: the printed
  * report, and the same lines grouped per agent with that agent's own ok. `run` replaces runAgent in tests.
  */
-export function setupAgents({ mode, agents = ['claude', 'codex'], dryRun = false, env = process.env, run }) {
+export function setupAgents({ mode, agents = ['claude', 'codex'], dryRun = false, hook = false, env = process.env, run }) {
   const targets = agentTargets(env, mode);
   // A relative CODEX_HOME means the same folder to Codex as to the instruction step.
   const childEnv = env.CODEX_HOME ? { ...env, CODEX_HOME: resolve(env.CODEX_HOME) } : env;
@@ -257,7 +317,7 @@ export function setupAgents({ mode, agents = ['claude', 'codex'], dryRun = false
   const sections = [];
   let ok = true;
   for (const key of agents) {
-    const result = setupOne(targets[key], mode, dryRun, runner);
+    const result = setupOne(targets[key], mode, dryRun, runner, hook);
     ok &&= result.ok;
     lines.push(...result.lines);
     sections.push({ ok: result.ok, lines: result.lines });

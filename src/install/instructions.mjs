@@ -70,7 +70,7 @@ export function withoutBlock(text, path = 'file') {
 }
 
 /** A file's text and how to write it back, or null if it does not exist. */
-function readFileText(path) {
+export function readFileText(path) {
   let real = path;
   let link = false;
   try {

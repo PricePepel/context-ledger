@@ -361,7 +361,7 @@ test('F3 review: separator-bearing ledger errors and redirects are not passed th
 test('an unreachable ledger is reported with the port and how to start it', async t => {
   const port = await freePort();
   const client = mcp(t, port);
-  const message = `Cannot reach Context Ledger on port ${port}. Start it with npm start.`;
+  const message = `Cannot reach Context Ledger on port ${port}. Start it with npm start (automatic start is off: CONTEXT_LEDGER_AUTOSTART=0).`;
   assert.equal(errorText(await client.call(1, 'graph_read', { graphId })), message);
   assert.equal(errorText(await client.call(2, 'graph_publish', { packet: { version: 2 } })), message);
   assert.equal(errorText(await client.call(3, 'room_open', { graphIds: [graphId, otherGraphId] })), message);
