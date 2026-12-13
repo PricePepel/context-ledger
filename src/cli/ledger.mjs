@@ -1,5 +1,7 @@
 // Card H20e: what the CLI commands that call the running ledger share, moved from cli.mjs
-// without edits: the port, the token sentences and the server-message filter.
+// without edits: the port, the token sentences and the server-message filter. Card H27:
+// also how long a command waits for the ledger (longer than the ledger waits for a lock).
+export { clientDeadlineMs } from '../lock-wait.mjs';
 
 // Fixed sentences: they never name the token or the file's path.
 export const noToken = 'Cannot read the Context Ledger access token. Start the ledger with npm start, and run this with the same PORT and CONTEXT_LEDGER_DB as the ledger.';

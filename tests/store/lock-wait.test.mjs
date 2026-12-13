@@ -137,7 +137,8 @@ test('H27: every HTTP client of the ledger waits longer than the ledger may wait
   // Each client's deadline comes from clientDeadlineMs, not a number of its own.
   for (const file of ['src/cli.mjs', 'src/cli/commands/import.mjs', 'src/mcp/ledger.mjs']) {
     const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
-    assert.match(source, /import \{ clientDeadlineMs \} from '[./]+lock-wait\.mjs';/u, file);
+    assert.match(source, /import \{ clientDeadlineMs\b[^}]*\} from '[./]+(?:lock-wait|cli\/ledger|ledger)\.mjs';/u, file);
+    assert.match(source, /AbortSignal\.timeout\(clientDeadlineMs\)|timeoutMs = clientDeadlineMs/u, file);
     assert.doesNotMatch(source, /AbortSignal\.timeout\(\d|timeoutMs = \d/u, file);
   }
 });

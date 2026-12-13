@@ -4,9 +4,8 @@
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { terminalJson } from '../../text.mjs';
-import { clientDeadlineMs } from '../../lock-wait.mjs';
 import { clientToken } from '../../token.mjs';
-import { exposedToken, ledgerPort, noToken, refusedToken, tokenForOtherPort } from '../ledger.mjs';
+import { clientDeadlineMs, exposedToken, ledgerPort, noToken, refusedToken, tokenForOtherPort } from '../ledger.mjs';
 import { usage } from '../usage.mjs';
 
 /**

@@ -12,9 +12,8 @@ import { clientToken } from './token.mjs';
 import { openCurrentStore, readSmallFile } from './cli/common.mjs';
 import { receiveCommand, receiveFromCommand, shareCommand } from './cli/commands/share.mjs';
 import { importFile, importT3 } from './cli/commands/import.mjs';
-import { exposedToken, ledgerPort, noToken, refusedToken, serverProblem, tokenForOtherPort } from './cli/ledger.mjs';
+import { clientDeadlineMs, exposedToken, ledgerPort, noToken, refusedToken, serverProblem, tokenForOtherPort } from './cli/ledger.mjs';
 import { usage } from './cli/usage.mjs';
-import { clientDeadlineMs } from './lock-wait.mjs';
 
 // parseArgs errors quote the user's argument, so they are replaced by the usage text.
 function options(args, spec) {
