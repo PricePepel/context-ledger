@@ -21,7 +21,7 @@ Do not start coding until you know which card you are working on.
 ## 2. Claim work on the delivery board
 
 - Every piece of work is a card: one file, `docs/cards/<ID>.md`, holding its board row. Before you start, set the card's owner and state to `In progress` in your first commit, and push that commit promptly so others can see the claim.
-- A pull request changes only its own card, eval and handoff files. It leaves the generated parts of `docs/delivery-board.md`, `docs/evals.md` and `docs/handoff.md` as they are on main, even though they are then stale: main rebuilds them with `node scripts/docs-index.mjs`, so open pull requests no longer conflict on them. Never edit those parts by hand. Run `git config merge.docs-index.driver "node scripts/docs-index-merge.mjs %O %A %B %P"` once per clone; with it, merging main settles the generated parts by itself. Without it, on a merge conflict there, take main's side.
+- A pull request changes only its own card, eval and handoff files. It leaves the generated parts of `docs/delivery-board.md`, `docs/evals.md` and `docs/handoff.md` as they are on main, even though they are then stale: main rebuilds them with `node scripts/docs-index.mjs`, so open pull requests no longer conflict on them. Never edit those parts by hand. Run `git config merge.docs-index.driver "node scripts/docs-index-merge.mjs %O %A %B %P"` once per clone; with it, merging main settles the generated parts by itself. Without it, after merging main run `git checkout origin/main -- docs/delivery-board.md docs/evals.md docs/handoff.md`, even for files Git merged cleanly (`git checkout --theirs` resets only the files that conflicted).
 - One owner per card. Do not edit files that an `In progress` card owned by someone else is changing; ask in the PR or add a new card instead.
 - New ideas go on the board as `Backlog` cards. Do not widen a card's scope silently.
 
@@ -72,3 +72,7 @@ Do not start coding until you know which card you are working on.
 
 - Write commit messages that say what changed and why.
 - Credit agents with a trailer, for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or the equivalent for your agent.
+
+## 9. Answering the person
+
+- Work at the scope the person asked for. "The whole X" means all of X, not the part you worked on last; when a request could mean a narrow or a wide thing, say in one line which one you are doing before you start, and widen it if they asked for the wide one. (Learning loop: the `misread-request` kind of `ledger corrections` came back in two sessions; card F7.)

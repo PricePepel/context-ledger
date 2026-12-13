@@ -49,7 +49,7 @@ test('round 4: anywhere signals need a word break before them too, and phrases m
 
 test('rounds 4 and 5: sessions come from a generator, and each is classified before the next is asked for', () => {
   const events = [];
-  const watched = (id, text) => ({ role: 'user', line: 1, key: 'k', get text() { events.push(`read ${id}`); return text; } });
+  const watched = (id, text) => ({ role: 'user', line: 1, key: `k-${id}`, get text() { events.push(`read ${id}`); return text; } });
   function* sessions() {
     for (const id of ['a', 'b']) {
       events.push(`yield ${id}`);

@@ -3,7 +3,7 @@
 import { appendEvent } from './reviews.mjs';
 import { laterSteps } from './migrate-steps.mjs';
 
-export const schemaVersion = 9;
+export const schemaVersion = 10;
 
 const userVersion = database => database.prepare('PRAGMA user_version').get().user_version;
 const columns = (database, table) => new Set(database.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
