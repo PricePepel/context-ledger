@@ -176,3 +176,30 @@ test('retryUntilAnswered retries a refused connection and a 503, and nothing els
   assert.ok(limits.at(-1) < limits[0]);
   assert.ok(Date.now() - begun < 600);
 });
+
+test('ledger() with autostart: false makes one attempt: no start, no wait (for card A5\'s status poll)', async t => {
+  const port = await freePort();
+  const folder = mkdtempSync(join(tmpdir(), 'ledger-a10-no-autostart-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  Object.assign(process.env, { PORT: String(port), CONTEXT_LEDGER_DB: join(folder, 'ledger.sqlite'), CONTEXT_LEDGER_AUTOSTART: '1' });
+  const { ledger } = await import('../../src/mcp/ledger.mjs');
+  let begun = Date.now();
+  await assert.rejects(ledger('/api/latent/status', { timeoutMs: 1500, autostart: false }),
+    { message: `Cannot reach Context Ledger on port ${port}. Start it with npm start (automatic start is off: CONTEXT_LEDGER_AUTOSTART=0).` });
+  assert.ok(Date.now() - begun < 1500);
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.equal(await portRefuses(port), true, 'nothing was started');
+  // A ledger that is starting is not waited for either.
+  let calls = 0;
+  const server = createServer((request, response) => {
+    calls += 1;
+    response.writeHead(503, { 'Content-Type': 'application/json' });
+    response.end('{"error":"Context Ledger is starting."}');
+  });
+  await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  begun = Date.now();
+  await assert.rejects(ledger('/api/latent/status', { timeoutMs: 1500, autostart: false }), { message: 'Context Ledger returned HTTP 503.' });
+  assert.equal(calls, 1);
+  assert.ok(Date.now() - begun < 1500);
+});

@@ -43,7 +43,9 @@ export const exposedToken = 'The Context Ledger access token file can be read by
 export const refusedToken = 'Context Ledger refused the access token. Check that PORT and CONTEXT_LEDGER_DB match the running ledger.';
 export const tokenForOtherPort = other => `The Context Ledger access token is for the ledger on port ${other}, so it was not sent. Set PORT to ${other} for this MCP server, or give it the CONTEXT_LEDGER_DB of the ledger on this port.`;
 
-export async function ledger(path, { body, notFound, timeoutMs = 5000, startWaitMs = autostartWaitMs } = {}) {
+// autostart: false makes one plain attempt: no start, and no wait for a ledger that is
+// starting (for a status check that must not start a ledger nobody asked for, card A5).
+export async function ledger(path, { body, notFound, timeoutMs = 5000, startWaitMs = autostartWaitMs, autostart = true } = {}) {
   // The token is read again on every attempt: a ledger started below writes a new one.
   let token;
   let otherPort;
@@ -72,7 +74,7 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
       response = await attempt();
     } catch (error) {
       // Card A10: nothing listens on the port, so start the ledger and wait for it.
-      if (!refused(error) || !autostartEnabled()) throw error;
+      if (!autostart || !refused(error) || !autostartEnabled()) throw error;
       const start = startOnce();
       waited = true;
       response = await retryUntilAnswered(attempt, { waitMs: startWaitMs, retryStatuses: [503, 401] });
@@ -87,7 +89,7 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
     }
     // A ledger that is starting (another client started it) answers 503 until its token
     // is written: wait for it as for one started here.
-    if (response.status === 503 && !waited) {
+    if (response.status === 503 && !waited && autostart) {
       await response.body?.cancel().catch(() => {});
       response = await retryUntilAnswered(attempt, { waitMs: startWaitMs });
     }
@@ -98,7 +100,7 @@ export async function ledger(path, { body, notFound, timeoutMs = 5000, startWait
       throw new ToolError(`Context Ledger did not answer within ${timeoutMs / 1000} seconds. Retrying a publish is safe: an identical publish returns the same ID.`);
     }
     if (refused(error)) {
-      throw new ToolError(autostartEnabled()
+      throw new ToolError(autostart && autostartEnabled()
         ? `Cannot reach Context Ledger on port ${port}. It was started but did not answer within ${startWaitMs / 1000} seconds; run context-ledger start to see why.`
         : `Cannot reach Context Ledger on port ${port}. Start it with npm start (automatic start is off: CONTEXT_LEDGER_AUTOSTART=0).`);
     }
