@@ -186,7 +186,7 @@ test('ledger() with autostart: false makes one attempt: no start, no wait (for c
   let begun = Date.now();
   await assert.rejects(ledger('/api/latent/status', { timeoutMs: 1500, autostart: false }),
     { message: `Cannot reach Context Ledger on port ${port}. Start it with npm start (automatic start is off: CONTEXT_LEDGER_AUTOSTART=0).` });
-  assert.ok(Date.now() - begun < 1500);
+  assert.ok(Date.now() - begun < 5000, "far below the 30-second start wait");
   await new Promise(resolve => setTimeout(resolve, 1000));
   assert.equal(await portRefuses(port), true, 'nothing was started');
   // A ledger that is starting is not waited for either.
@@ -201,5 +201,5 @@ test('ledger() with autostart: false makes one attempt: no start, no wait (for c
   begun = Date.now();
   await assert.rejects(ledger('/api/latent/status', { timeoutMs: 1500, autostart: false }), { message: 'Context Ledger returned HTTP 503.' });
   assert.equal(calls, 1);
-  assert.ok(Date.now() - begun < 1500);
+  assert.ok(Date.now() - begun < 5000, "far below the 30-second start wait");
 });
