@@ -8,7 +8,7 @@
 - A finding's status is a fold of append-only events: `open` (implicit), `fixed`, `disputed`, `wontfix` or `duplicate`, each with an optional commit and note. Nothing is edited in place.
 - A reviewer may mark a finding as repeating an earlier one (`repeats: "r1.2"`), which is how re-raised findings are counted.
 - `code_review_brief` returns the whole thread, open findings first. It is read whole, not queried: card X1 measured that a structured memory read whole kept 1.00 and 0.97 of facts, and that querying it lost facts. Similar findings on other cards of the project are attached to each open finding by word overlap, as a hint for AGENTS.md step 5 ("was this found before?").
-- The brief holds findings, fixes and the eval's path, never the author's chat or reasoning, so the reviewer still starts cold (AGENTS.md section 7).
+- The brief holds findings and fixes, never the author's chat or reasoning, so the reviewer still starts cold (AGENTS.md section 7). The eval's path comes in the review prompt (`scripts/review-round.mjs --eval`, by default `docs/evals/<card>.md`), not the brief: the ledger does not know a repository's layout (Codex round 15, r15.3).
 - Agents may write rounds and resolutions. Nothing here settles a room proposal or a graph node review, which stay with people in the browser.
 - Text from models is data: every field is length-limited and checked for one-line or well-formed text, secrets are replaced by markers before storing, and everything printed goes through `terminalJson`.
 
@@ -83,6 +83,7 @@ Many of the findings raised again were justified. The author script disputes eve
 | 12 | 1 | 0 | 0 | 630,770 (581,760) | 1,545 | 1.3 |
 | 13 | 2 | 0 | 0 | 601,195 (535,936) | 1,433 | 1.3 |
 | 14 | 3 | 0 | 0 | 668,408 (595,072) | 2,065 | 1.6 |
+| 15 | 2 | 1 | 1 (low) | 843,006 (753,920) | 1,787 | 2.6 |
 
 No round found a high-severity defect.
 
@@ -92,11 +93,12 @@ One limit showed in round 1. Finding r1.5's detail lost its text after a `passwo
 
 Rounds 5 and 6 found that a short secret (under the shared redactor's six-character copy search) stayed in another field of the same write. A review write now also masks a recognised value of 2 to 5 characters, holding a letter or digit, wherever it stands alone in the write (round 7 added values with punctuation, such as `a!`). Because a marker is longer than the value it replaces, every field is checked against the page bound again after redaction, and a write that outgrows it is refused (r7.1). A one-character value is left as is. In the review text of `docs/evals`, every short value the detector found was prose read as a value: `**`, `…`, `<a`, and `a` in "password=a". A first version refused writes holding a one-character copy, and it refused a real review during the backfill.
 
-Rounds 5 to 14 kept finding inputs for two heuristics. One was the masking of short secrets, closed in round 9 by masking any recognised short value standing alone. The other was the eval's keyword scorer for the sibling-folder defect, which took 10 of the 25 findings in rounds 5 to 14. That scorer classifies model prose by keywords, so it can always be shown one more misread sentence. Rounds 12 to 14 therefore stopped adding wording rules. A finding the scorer cannot place is now held, and the trial pauses until a person records a decision (`run.mjs --resume --decide`). Both repeats ended in a change to how the code works, not a `scripts/check.mjs` rule. No source pattern can catch either one: one is about values in model-written text, the other about how prose is classified.
+Rounds 5 to 14 kept finding inputs for two heuristics. One was the masking of short secrets, closed in round 9 by masking any recognised short value standing alone. The other was the eval's keyword scorer for the sibling-folder defect, which accounted for 10 of the 25 findings in rounds 5 to 14. That scorer classifies model prose by keywords, so it can always be shown one more misread sentence. Rounds 12 to 14 therefore stopped adding wording rules. A finding the scorer cannot place is now held, and the trial pauses until a person records a decision (`run.mjs --resume --decide`). Both repeats ended in a change to how the code works, not a `scripts/check.mjs` rule. No source pattern can catch either one: one is about values in model-written text, the other about how prose is classified.
 
-**Review outcome: stopped for convergence after round 14, with the stop rule not met.** All 48 findings are resolved: 47 fixed with a regression test, and 1 disputed (r1.4). The stop rule itself (a last round with no high or medium finding) was never met. It was stopped because:
+**Review outcome: stopped for convergence after round 15, with the stop rule not met.** All 51 findings are resolved: 50 fixed with a regression test, and 1 disputed (r1.4). The stop rule itself (a last round with no high or medium finding) was never met. It was stopped because:
 
-- No finding has touched shipped code since round 9. Rounds 10 to 14 found problems only in the synthetic eval's own scorer and runner, which affect how eval 3 is scored, not what the ledger stores or shows.
+- No medium finding has touched shipped code since round 9. Rounds 10 to 15 found problems in the synthetic eval's own scorer and runner, which affect how eval 3 is scored, not what the ledger stores or shows. The one shipped-code finding after round 9 was r15.3 (low): the design text said the brief carries the eval's path, but the review prompt carries it. The text was corrected.
 - The eval 3 table above holds: re-scoring the saved runs with each round's scorer changed no finding's classification. The one finding the scorer cannot place is decided by a person and recorded in the run's report.
+- Rounds 13 to 15 show the pattern: each round of the runner's pause and resume asked for the next layer of crash recovery. Round 15 asked for atomic report writes and no duplicate resolutions on a retried author turn. Both are now fixed with tests that interrupt a write and a resolution.
 
-Round 15 was meant as a final check of the round-14 fixes. It could not run: the Codex CLI reported its usage limit before reading anything. The round-14 fixes are covered by their tests (pause, refused overrides, an interrupted resume run through `runTrial` with a real ledger), but no independent Codex round has read them yet. That round should run when the limit resets.
+Round 15 first failed on the Codex usage limit on 2026-12-05 and ran on 2026-12-12. Its fixes are covered by their tests, and no independent round has read them.

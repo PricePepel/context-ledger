@@ -1,3 +1,5 @@
+# Card H26: every text file is stored and checked out with LF; Git still detects binaries.
+* text=auto eol=lf
 *.sh text eol=lf
 demo/*.jsonl text eol=lf
 # Card P5c: the bin keeps LF, so its #!/usr/bin/env node line works on macOS and Linux
