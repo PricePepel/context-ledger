@@ -17,9 +17,12 @@ const requestKeys = [versionKey, capabilitiesKey,
 const serverInfoKey = 'io.modelcontextprotocol/serverInfo';
 const unsupportedProtocolVersion = -32022;
 
-// The tool list and the server's description are fixed for the life of the process and
-// hold nothing about the caller. Five minutes is the hint the specification's examples use.
+// The server's description is fixed for the life of the process and holds nothing about
+// the caller. Five minutes is the hint the specification's examples use. The tool list
+// holds nothing about the caller either, but changes when the latent runtime starts or
+// stops (card A5), and this revision has no session to notify, so it is kept 30 seconds.
 const cacheHints = { ttlMs: 300_000, cacheScope: 'public' };
+const listHints = { ttlMs: 30_000, cacheScope: 'public' };
 
 // The version a client sent goes back to it in an error, cut to its first 64 code points.
 // The string is walked only that far, since a line may hold 16 MiB (review round 2). Its
@@ -65,7 +68,7 @@ export function selectsModern(params) {
  * modern request that is malformed, names another version or names a method this
  * revision does not have (ping and initialize are gone from it).
  */
-export function modernEra({ serverInfo, instructions, toolList, callTool }) {
+export function modernEra({ serverInfo, instructions, listTools, callTool }) {
   // Every result says it is final and names the server, since no handshake did.
   const complete = result => ({
     resultType: 'complete',
@@ -76,7 +79,7 @@ export function modernEra({ serverInfo, instructions, toolList, callTool }) {
     'server/discover': () => complete({
       supportedVersions: modernVersions, capabilities: { tools: {} }, instructions, ...cacheHints,
     }),
-    'tools/list': () => complete({ tools: toolList, ...cacheHints }),
+    'tools/list': async () => complete({ tools: await listTools(), ...listHints }),
     'tools/call': async params => complete(await callTool(params)),
   };
 

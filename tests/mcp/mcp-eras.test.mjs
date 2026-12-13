@@ -54,8 +54,8 @@ function assertModernResult(result) {
   assert.deepEqual(result._meta, { [serverInfoKey]: serverInfo });
 }
 
-function assertCacheHints(result) {
-  assert.equal(result.ttlMs, 300_000);
+function assertCacheHints(result, ttlMs = 300_000) {
+  assert.equal(result.ttlMs, ttlMs);
   assert.equal(result.cacheScope, 'public');
 }
 
@@ -64,13 +64,14 @@ test('1: a handshake client gets the answers of its own era, with nothing of the
   const initialize = await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
   assert.deepEqual(Object.keys(initialize.result), ['protocolVersion', 'capabilities', 'serverInfo', 'instructions']);
   assert.equal(initialize.result.protocolVersion, '2025-06-18');
-  assert.deepEqual(initialize.result.capabilities, { tools: {} });
+  // Card A5: the latent tools come and go with the runtime, so the list can change.
+  assert.deepEqual(initialize.result.capabilities, { tools: { listChanged: true } });
   assert.deepEqual(initialize.result.serverInfo, serverInfo);
   client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
 
   const list = await client.request(2, 'tools/list');
   assert.deepEqual(Object.keys(list.result), ['tools']);
-  assert.equal(list.result.tools.length, 14);
+  assert.equal(list.result.tools.length, 11);
   assert.deepEqual(await client.request(3, 'ping'), { jsonrpc: '2.0', id: 3, result: {} });
 
   // A handshake client may send a _meta of its own; that does not make the request modern.
@@ -103,14 +104,15 @@ test('2: server/discover names the version, the capabilities and the server', as
     ['_meta', 'cacheScope', 'capabilities', 'instructions', 'resultType', 'supportedVersions', 'ttlMs']);
 });
 
-test('3: a modern tools/list, sent first, lists the same fourteen tools with the new result fields', async t => {
+test('3: a modern tools/list, sent first, lists the same tools with the new result fields', async t => {
   const client = mcp(t);
   const { result } = await client.request(1, 'tools/list', modern());
   assertModernResult(result);
-  assertCacheHints(result);
+  // Card A5: the list changes with the latent runtime and no session is notified, so 30 seconds.
+  assertCacheHints(result, 30_000);
   assert.deepEqual(Object.keys(result).sort(), ['_meta', 'cacheScope', 'resultType', 'tools', 'ttlMs']);
   const handshake = await client.request(2, 'tools/list');
-  assert.equal(result.tools.length, 14);
+  assert.equal(result.tools.length, 11);
   assert.deepEqual(result.tools, handshake.result.tools);
 });
 
@@ -245,7 +247,7 @@ test('7: a modern request id is a string or an integer, and is written without r
 
   const hostileId = String.fromCodePoint(0x202e) + 'id' + String.fromCodePoint(0x9b) + String.fromCodePoint(0x2028);
   const answered = await client.request(hostileId, 'tools/list', modern());
-  assert.equal(answered.result.tools.length, 14);
+  assert.equal(answered.result.tools.length, 11);
   const refusedVersion = await client.request(hostileId + '2', 'tools/list', modern({}, 'nope'));
   assert.equal(refusedVersion.error.code, -32022);
   const unknown = await client.request(hostileId + '3', 'nope', modern());
@@ -274,7 +276,7 @@ test('9: a cancelled modern request gets no response, and the next request is an
     assert.deepEqual(JSON.parse(response.result.content[0].text), { graph: { id: graphId } }, id);
   }
   const later = await client.request('never-sent', 'tools/list', modern());
-  assert.equal(later.result.tools.length, 14);
+  assert.equal(later.result.tools.length, 11);
   // Closing stdin lets every request in flight finish, the cancelled one included.
   assert.equal(await client.close(), 0);
   assert.deepEqual(client.messages().map(message => message.id).sort(),
@@ -287,15 +289,15 @@ test('9: a cancelled request never answers a later request that reuses its id (r
   client.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } });
   // The reused id is answered with its own result while the cancelled call still runs.
   const reused = await client.request(1, 'tools/list', modern());
-  assert.equal(reused.result.tools.length, 14);
+  assert.equal(reused.result.tools.length, 11);
   // After the cancelled call has ended, id 1 is still answered: nothing stays silenced.
   await new Promise(resolve => setTimeout(resolve, 2500));
   const later = await client.request(1, 'tools/list', modern());
-  assert.equal(later.result.tools.length, 14);
+  assert.equal(later.result.tools.length, 11);
   assert.equal(await client.close(), 0);
   const answers = client.messages();
   assert.equal(answers.length, 2, 'the cancelled graph_read is never answered');
-  for (const answer of answers) assert.equal(answer.result.tools.length, 14);
+  for (const answer of answers) assert.equal(answer.result.tools.length, 11);
 });
 
 test('9: a cancelled handshake request is still answered, as before', async t => {

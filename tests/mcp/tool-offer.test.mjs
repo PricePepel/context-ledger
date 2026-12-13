@@ -1,0 +1,169 @@
+// Card A5: tools/list shows latent_read and latent_transfer only while the ledger says its
+// latent runtime answers, and latent_team only when CONTEXT_LEDGER_LATENT_TEAM=1 is also
+// set. The cases are those of docs/evals/A5.md. The ledger is a stub on loopback that
+// answers GET /api/latent/status; no runtime and no model are started.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { toolList } from '../../src/mcp/tools.mjs';
+import { createOffer, pollInterval, teamFlag } from '../../src/mcp/offer.mjs';
+import { startMcp } from '../helpers/mcp-client.mjs';
+
+const modern = (params = {}) => ({ ...params, _meta: {
+  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+  'io.modelcontextprotocol/clientCapabilities': {},
+} });
+const latent = ['latent_read', 'latent_transfer', 'latent_team'];
+const names = result => result.tools.map(tool => tool.name);
+const allNames = toolList.map(tool => tool.name);
+const withoutNames = (...left) => allNames.filter(name => !left.includes(name));
+
+// A stub ledger whose runtime status the test sets; it records every request path.
+async function stubLedger(t, initial = 'stopped') {
+  const state = { runtime: initial, paths: [] };
+  const server = createServer((request, response) => {
+    request.resume();
+    state.paths.push(request.url);
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/api/latent/status') return response.end(JSON.stringify({ runtime: state.runtime }));
+    if (request.url === '/api/latent/team') return response.end(JSON.stringify({ mode: 'unavailable', reason: 'The latent runtime is not running.' }));
+    response.statusCode = 404;
+    response.end('{}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return { port: server.address().port, state };
+}
+
+function mcp(t, port, env = {}) {
+  const client = startMcp(port, env);
+  t.after(async () => {
+    if (client.child.exitCode === null) await client.close();
+    assert.deepEqual(client.nonProtocol(), [], 'stdout must carry only JSON-RPC messages');
+    assert.equal(client.stderr(), '', 'stderr stays empty');
+  });
+  return client;
+}
+
+const listChanged = message => message.method === 'notifications/tools/list_changed';
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('no runtime: eleven tools of about 7,600 characters, in both eras and with no ledger at all', async t => {
+  const ledger = await stubLedger(t, 'stopped');
+  for (const port of [ledger.port, 1]) {
+    const client = mcp(t, port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
+    const handshake = (await client.request(1, 'tools/list')).result;
+    assert.deepEqual(names(handshake), withoutNames(...latent));
+    const size = JSON.stringify(handshake.tools).length;
+    assert.ok(size > 7600 * 0.95 && size < 7600 * 1.05, `${size} characters`);
+    const current = (await client.request(2, 'tools/list', modern())).result;
+    assert.deepEqual(current.tools, handshake.tools);
+    assert.equal(current.ttlMs, 30_000);
+  }
+});
+
+test('a runtime with the flag off lists thirteen tools; with the flag, the fourteen of today', async t => {
+  const ledger = await stubLedger(t, 'running');
+  for (const flag of [undefined, '0', 'true', '', ' 1']) {
+    const client = mcp(t, ledger.port, flag === undefined ? {} : { CONTEXT_LEDGER_LATENT_TEAM: flag });
+    assert.deepEqual(names((await client.request(1, 'tools/list')).result), withoutNames('latent_team'), `flag ${JSON.stringify(flag)}`);
+  }
+  const client = mcp(t, ledger.port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
+  assert.deepEqual((await client.request(1, 'tools/list')).result.tools, toolList);
+  assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, 14);
+});
+
+test('a runtime that starts after the MCP server is announced once, and its stop once more', async t => {
+  const ledger = await stubLedger(t, 'stopped');
+  const client = mcp(t, ledger.port, { CONTEXT_LEDGER_LATENT_TEAM: '1', CONTEXT_LEDGER_LATENT_POLL_MS: '100' });
+  const init = await client.request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  assert.deepEqual(init.result.capabilities, { tools: { listChanged: true } });
+  client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  assert.equal(names((await client.request(2, 'tools/list')).result).length, 11);
+  await wait(600);
+  assert.equal(client.messages().filter(listChanged).length, 0, 'no change, no notification');
+
+  ledger.state.runtime = 'running';
+  const notice = await client.waitFor(listChanged, 5000);
+  assert.deepEqual(notice, { jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+  assert.equal(names((await client.request(3, 'tools/list')).result).length, 14);
+  await wait(600);
+  assert.equal(client.messages().filter(listChanged).length, 1, 'one change, one notification');
+
+  ledger.state.runtime = 'stopped';
+  await client.waitFor(listChanged, 5000);
+  assert.equal(names((await client.request(4, 'tools/list')).result).length, 11);
+  await wait(600);
+  assert.equal(client.messages().filter(listChanged).length, 2);
+});
+
+test('a current-revision client is sent no notification, and its next list shows the runtime', async t => {
+  const ledger = await stubLedger(t, 'stopped');
+  const client = mcp(t, ledger.port, { CONTEXT_LEDGER_LATENT_POLL_MS: '100' });
+  const discover = (await client.request(1, 'server/discover', modern())).result;
+  assert.deepEqual(discover.capabilities, { tools: {} });
+  assert.equal(discover.ttlMs, 300_000);
+  assert.equal(names((await client.request(2, 'tools/list', modern())).result).length, 11);
+  ledger.state.runtime = 'running';
+  await wait(600);
+  assert.equal(names((await client.request(3, 'tools/list', modern())).result).length, 13);
+  assert.equal(client.messages().filter(listChanged).length, 0);
+});
+
+test('hidden tools called by name: latent_team without its flag is refused, the others answer as before', async t => {
+  const ledger = await stubLedger(t, 'running');
+  const client = mcp(t, ledger.port);
+  const refused = await client.call(1, 'latent_team', { question: 'q' });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /^latent_team is off\. Set CONTEXT_LEDGER_LATENT_TEAM=1 /u);
+  assert.equal(ledger.state.paths.includes('/api/latent/team'), false, 'nothing is sent to the team');
+  // Also in the current revision, and the process keeps answering.
+  const modernRefused = (await client.request(2, 'tools/call', modern({ name: 'latent_team', arguments: { question: 'q' } }))).result;
+  assert.equal(modernRefused.isError, true);
+  assert.deepEqual(await client.request(3, 'ping'), { jsonrpc: '2.0', id: 3, result: {} });
+
+  // With the flag but no runtime the call goes through, and the ledger's answer says the runtime is down.
+  ledger.state.runtime = 'stopped';
+  const flagged = mcp(t, ledger.port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
+  const down = await flagged.call(1, 'latent_team', { question: 'q' });
+  assert.equal(down.isError, undefined);
+  assert.match(down.content[0].text, /not running\. Answer the question yourself\./u);
+  // A latent tool hidden for want of a runtime, with no ledger at all, still gives a clear error.
+  const noLedger = mcp(t, 1);
+  const unreachable = await noLedger.call(1, 'latent_read', { paths: ['a.js'], question: 'q' });
+  assert.equal(unreachable.isError, true);
+  // Windows does not always report the refused connection as such; either sentence names the port.
+  assert.match(unreachable.content[0].text, /^(?:Cannot reach Context Ledger|Context Ledger request to port 1 failed)/u);
+});
+
+test('the offer: the flag, the poll interval and a failing status read', async () => {
+  assert.equal(teamFlag({ CONTEXT_LEDGER_LATENT_TEAM: '1' }), true);
+  for (const value of [undefined, '', '0', 'yes', '1 ', 'TRUE']) assert.equal(teamFlag({ CONTEXT_LEDGER_LATENT_TEAM: value }), false);
+  assert.equal(pollInterval({}), 30_000);
+  assert.equal(pollInterval({ CONTEXT_LEDGER_LATENT_POLL_MS: '250' }), 250);
+  for (const value of ['99', '-5', '1e3', '2.5', 'x', '', '9999999999']) {
+    assert.equal(pollInterval({ CONTEXT_LEDGER_LATENT_POLL_MS: value }), 30_000, value);
+  }
+
+  // A status that throws counts as stopped; concurrent reads share one request.
+  let reads = 0;
+  const failing = createOffer({ status: async () => { reads++; throw new Error('down'); }, team: true });
+  assert.deepEqual(await failing.offered(['graph_read', ...latent]), ['graph_read']);
+  let release;
+  const slow = createOffer({ status: () => { reads++; return new Promise(resolve => { release = resolve; }); }, team: true });
+  reads = 0;
+  const both = Promise.all([slow.offered(latent), slow.offered(latent)]);
+  release(true);
+  assert.deepEqual(await both, [latent, latent]);
+  assert.equal(reads, 1);
+  // The first read is the baseline, not a change; later reads report a change once.
+  let value = false;
+  const flipping = createOffer({ status: async () => value, team: false });
+  assert.equal((await flipping.refresh()).changed, false);
+  value = true;
+  assert.deepEqual(await flipping.refresh(), { running: true, changed: true });
+  assert.deepEqual(await flipping.refresh(), { running: true, changed: false });
+  assert.deepEqual(await flipping.offered(latent), ['latent_read', 'latent_transfer']);
+  assert.equal(flipping.refusal('latent_team'), flipping.refusal('latent_team'));
+  assert.equal(flipping.refusal('latent_read'), undefined);
+});

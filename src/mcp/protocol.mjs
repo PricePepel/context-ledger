@@ -28,6 +28,9 @@ function send(message, modern = false) {
   process.stdout.write((modern ? terminalLabel(line) : line) + '\n');
 }
 
+/** Write a notification to a handshake-era client (card A5: notifications/tools/list_changed). */
+export const notify = method => send({ method });
+
 const sendError = (id, code, message, data, modern) => send({
   id, error: data === undefined ? { code, message } : { code, message, data },
 }, modern);

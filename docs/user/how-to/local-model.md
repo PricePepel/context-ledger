@@ -10,4 +10,4 @@ Start the ledger with the folder the model may read:
 LATENT_ROOT=/path/to/project LATENT_URL=http://127.0.0.1:4320 npm start
 ```
 
-Agents call the `latent_read` MCP tool with `paths` relative to that folder and a `question`. If the runtime is not running, the tool returns the numbered file text instead, so the agent can still read the files itself.
+Agents call the `latent_read` MCP tool with `paths` relative to that folder and a `question`. The MCP server lists `latent_read` and `latent_transfer` only while the runtime answers, and `latent_team` only when `CONTEXT_LEDGER_LATENT_TEAM=1` is also set in the MCP server's environment; a runtime started later is picked up within 30 seconds (card A5, see [the MCP reference](../reference/mcp.md#latent-tools-listed-only-when-they-can-work)). If the runtime stops, the tool returns the numbered file text instead, so the agent can still read the files itself.

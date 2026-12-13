@@ -4,6 +4,7 @@ import { terminalJson } from './text.mjs';
 import { createServer } from 'node:http';
 import { GraphInputError } from './graph.mjs';
 import { LatentError, latentFiles, latentRead, latentTeam, latentTransfer } from './latent.mjs';
+import { latentStatus } from './latent-status.mjs';
 import { contextParameters } from './scope.mjs';
 import { createSwarm } from './swarm.mjs';
 import { staticFiles, staticFileUrl } from './static-files.mjs';
@@ -297,6 +298,8 @@ const routes = [
     const input = await readJson(request, origin, 'A latent team run');
     return latentTeam(input, { latentUrl: latentUrl() });
   } },
+  // Card A5: the MCP adapter lists the latent tools only while this says running.
+  { method: 'GET', path: '/api/latent/status', handler: () => latentStatus({ latentUrl: latentUrl() }) },
   { method: 'GET', path: '/api/swarm', handler: () => swarm.config() },
   { method: 'GET', path: '/api/swarm/task', handler: () => swarm.task() },
   { method: 'POST', path: '/api/swarm/runs', handler: async ({ request, origin }) => {
