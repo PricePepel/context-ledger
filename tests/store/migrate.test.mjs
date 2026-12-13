@@ -218,7 +218,7 @@ test('migration is atomic, runs once under concurrency and refuses newer files u
   };
   const children = [open(), open()];
   await Promise.all(children.map(child => child.ready));
-  // Each child now reads user_version 0 and waits for the lock (busy_timeout is 5 s).
+  // Each child now reads user_version 0 and waits for the lock (busy_timeout is 30 s, card H27).
   await new Promise(resolve => setTimeout(resolve, 750));
   assert.equal(userVersion(holder), 0, 'neither child could migrate while the lock was held');
   holder.exec('ROLLBACK');
