@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { test as nodeTest } from 'node:test';
+import { test } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
-import { damagedZstd, inflate, inflateSync, isZstd, needsDictionary, unsupportedZstd, windowTooLarge, zstdWith } from '../../src/store/zstd.mjs';
+import { damagedZstd, inflateSync, isZstd, needsDictionary, windowTooLarge, zstdWith } from '../../src/store/zstd.mjs';
 import {
-  fileOf, frameOf, inflated, sessionLines, sessionText, sessionZst, sessionZstChecksum, skippable, stating, stored, tooLargeFile, windowOf, zstdTest as test,
+  fileOf, frameOf, inflated, sessionLines, sessionText, sessionZst, sessionZstChecksum, skippable, stating, stored, tooLargeFile, windowOf,
 } from '../helpers/zstd-fixtures.mjs';
 
-// Card I4: the zstd decompressor of src/store/zstd.mjs: frames, chunking, damaged files and
-// what an older Node answers. Synthetic text only. Imports are tested in import-zstd.test.mjs.
+// Card I4: the zstd decompressor of src/store/zstd.mjs: frames, chunking and damaged
+// files. Synthetic text only. Imports are tested in import-zstd.test.mjs.
 const text = bytes => Buffer.from(bytes).toString('utf8');
 
 test('I4: the fixtures are zstd frames of the synthetic session, compressed blocks and raw blocks alike', () => {
@@ -145,14 +145,12 @@ test('I4: a frame that states a content size and ends in an empty block is check
 });
 
 // Review rounds 1 to 3: memory use measured after a refusal cannot show that nothing was
-// allocated. A decoder that records what it is given can: this runs on every Node.
-nodeTest('I4: the decoder is given one whole frame in one call, and nothing of a frame that is refused', async () => {
+// allocated. A decoder that records what it is given can.
+test('I4: the decoder is given one whole frame in one call, and nothing of a frame that is refused', async () => {
   const given = [];
-  const spied = zstdWith({
-    zstdDecompressSync(frame) {
-      given.push(Buffer.from(frame));
-      return Buffer.alloc(0);
-    },
+  const spied = zstdWith(frame => {
+    given.push(Buffer.from(frame));
+    return Buffer.alloc(0);
   });
   const drain = async (chunks, options) => {
     for await (const chunk of spied.inflate((async function* each() { yield* chunks; })(), options)) assert.fail(String(chunk.length));
@@ -265,18 +263,4 @@ test('I4: a frame that names a dictionary, or sets the reserved header bit, is r
   }
   assert.deepEqual(store.list('', null), []);
   store.close();
-});
-
-// These run on every Node: what a Node without zstd answers.
-nodeTest('I4: without a zstd decoder a compressed transcript is refused with the Node version needed', async () => {
-  const old = zstdWith({}, '22.14.0');
-  assert.equal(old.supported, false);
-  const message = 'This transcript is zstd-compressed, as Codex keeps finished sessions. Reading it needs Node 22.15 or later, '
-    + 'and this is Node 22.14.0. Nothing was imported.';
-  const refused = error => error instanceof InputError && error.message === message;
-  assert.throws(() => old.inflateSync(sessionZst), refused);
-  await assert.rejects((async () => { for await (const chunk of old.inflate((async function* each() { yield sessionZst; })())) assert.fail(String(chunk.length)); })(), refused);
-  // A module with zstd's other functions but not the one the ledger calls is not used either.
-  assert.equal(zstdWith({ zstdDecompress() {} }).supported, false);
-  assert.match(unsupportedZstd, new RegExp(`and this is Node ${process.versions.node.replaceAll('.', '\\.')}\\. Nothing was imported\\.$`, 'u'));
 });

@@ -4,21 +4,18 @@ import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test as nodeTest } from 'node:test';
+import { test } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
 import { maxInflatedRequestBytes, maxRequestFrames, transcriptText } from '../../src/store/import-request.mjs';
-import { damagedZstd, inflateSync, unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
+import { damagedZstd, inflateSync, slowZstd } from '../../src/store/zstd.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 import {
-  codexLine, fileOf, folder, repeated, sessionLines, sessionText, sessionZst, sessionZstChecksum, stored, tooLargeFile, zstdTest as test,
+  codexLine, fileOf, folder, repeated, sessionLines, sessionText, sessionZst, sessionZstChecksum, stored, tooLargeFile,
 } from '../helpers/zstd-fixtures.mjs';
 
 // Card I4: importing zstd-compressed transcripts (Codex's .jsonl.zst) through a file, a
 // request and the command line. Synthetic transcripts only. The decompressor itself is
-// tested in zstd-frames.test.mjs.
-//
-// Node has a zstd decoder from 22.15.0. On an older Node the tests that decompress are
-// skipped (zstdTest), and the last test of this file checks the refusal instead.
+// tested in zstd-frames.test.mjs, zstd-chunking.test.mjs and zstd-limits.test.mjs.
 const claudeLine = (role, text) => JSON.stringify({ type: role, message: { role, content: text } });
 
 test('I4: a compressed Codex file stores exactly what its plain text stores, with the same lines', async t => {
@@ -319,6 +316,10 @@ test('I4: POST /api/import takes a compressed transcript as base64 and answers 4
   // The same body with one bad character gets the base64 sentence, not a server error.
   const spoiled = await post({ source: 'spoiled.jsonl.zst', zstd: '*' + large.toString('base64').slice(1) });
   assert.deepEqual(spoiled, { status: 400, body: { error: 'A compressed transcript must be sent as base64.' } });
+  // A frame made to stall the decoder is answered within the request's time, and the
+  // server answers the next request (tests/store/zstd-decoder.test.mjs has the frame).
+  const stalling = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38, 0x4d, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x54, 35, 31, 52, 0x01]);
+  assert.deepEqual(await post({ zstd: stalling.toString('base64') }), { status: 400, body: { error: slowZstd } });
   // Review round 3: the two cases the eval names go through the route itself: 1,000 empty
   // frames before the transcript, and 100,000 empty frames alone (1.6 MB as base64).
   const empty = stored('');
@@ -335,25 +336,3 @@ test('I4: POST /api/import takes a compressed transcript as base64 and answers 4
   const sessions = await (await fetch(`${origin}/api/sessions`, { headers: auth })).json();
   assert.deepEqual(sessions.sessions.map(session => session.source).sort(), ['large.jsonl.zst', 'rollout.jsonl.zst']);
 });
-
-// This runs only on a Node without zstd.
-nodeTest('I4: on a Node without zstd, a compressed file is refused, plain files import as before, and nothing is stored',
-  { skip: zstdSupported && 'this Node has zstd' }, async t => {
-    const directory = await folder(t);
-    const packed = join(directory, 'rollout.jsonl.zst');
-    const plain = join(directory, 'rollout.jsonl');
-    await writeFile(packed, sessionZst);
-    await writeFile(plain, sessionText);
-    const store = openStore(':memory:');
-    const refused = error => error instanceof InputError && error.message === unsupportedZstd;
-    await assert.rejects(store.importTranscriptFile({ provider: 'codex', path: packed }), refused);
-    assert.throws(() => store.importTranscript({ provider: 'codex', source: 'rollout.jsonl.zst', zstd: sessionZst.toString('base64') }), refused);
-    assert.deepEqual(store.list('', null), []);
-    assert.equal((await store.importTranscriptFile({ provider: 'codex', path: plain })).messageCount, sessionLines.length);
-    store.close();
-    const database = join(directory, 'ledger.sqlite');
-    const viaCli = await cli(['import', '--provider', 'codex', packed], { CONTEXT_LEDGER_DB: database, PORT: '1' });
-    assert.equal(viaCli.code, 1);
-    assert.equal(viaCli.stdout, '');
-    assert.deepEqual(ownLines(viaCli.stderr), [unsupportedZstd]);
-  });

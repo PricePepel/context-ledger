@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { test as nodeTest } from 'node:test';
+import { test } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
 import { damagedZstd, inflate, inflateSync, maxInflatedFileBytes, zstdWith } from '../../src/store/zstd.mjs';
 import {
-  fileOf, frameOf, inflated, sessionLines, sessionZst, skippable, stored, tooLargeFile, zstdTest as test,
+  fileOf, frameOf, inflated, sessionLines, sessionZst, skippable, stored, tooLargeFile,
 } from '../helpers/zstd-fixtures.mjs';
 
 // Card I4: the limits of the zstd decompressor (bytes as stored and decompressed, frames),
@@ -68,57 +68,46 @@ test('I4: a frame that does not state its size is held to the room left while it
   assert.throws(() => inflateSync(unsized, { limit: 4999 }), tooLarge);
 });
 
-nodeTest('I4: frames are decompressed one at a time as their text is taken, and a short text keeps no large buffer', async () => {
-  // Review round 6: 5,041 frames of one byte in one chunk were all decompressed, each in a
-  // buffer the decoder sized for itself, before the first text was handed on. A decoder that
-  // counts its calls and returns such a view; it runs on every Node.
+test('I4: frames are decompressed one at a time, as their text is taken', async () => {
+  // Review round 6: 5,041 frames of one byte in one chunk were all decompressed before the
+  // first text was handed on. A decoder that counts its calls.
   let calls = 0;
-  const backing = [];
-  const spied = zstdWith({
-    zstdDecompressSync(frame) {
-      calls += 1;
-      const buffer = Buffer.alloc(16 * 1024, 0x78);
-      backing.push(buffer.buffer);
-      // A raw block's content starts at byte 12 of these frames; "long" frames get a long text.
-      return buffer.subarray(0, frame.length > 13 ? 12 * 1024 : 1);
-    },
+  const spied = zstdWith(() => {
+    calls += 1;
+    return Buffer.from('x');
   });
-  const one = stored('x');
-  const chunk = Buffer.concat(Array(5041).fill(one));
+  const chunk = Buffer.concat(Array(5041).fill(stored('x')));
   const seen = [];
   for await (const text of spied.inflate((async function* each() { yield chunk; })())) {
+    assert.equal(text.toString(), 'x');
     seen.push(calls);
-    // The text is a copy: the decoder's 16 KiB buffer is not kept alive by one byte.
-    assert.equal(text.length, 1);
-    assert.ok(!backing.includes(text.buffer));
     if (seen.length === 3) break;
   }
   // When the first text arrived one frame had been decompressed, then two, then three.
   assert.deepEqual(seen, [1, 2, 3]);
   assert.equal(calls, 3);
-  // A text that fills most of the decoder's buffer is handed on as it is, not copied. This
-  // frame states no size, so the spy's 12 KiB are taken as its text.
-  const long = spied.inflateSync(frameOf([0x00, 0x38], [[0, 40, 'y'.repeat(40), true]]));
-  assert.equal(long.length, 12 * 1024);
-  assert.ok(backing.includes(long.buffer));
 });
 
-nodeTest('I4: the decoder is told how much it may write: the room left and one byte', async () => {
-  // Review round 5: so the output is never allocated past the limit before it is refused.
-  // A decoder that records its options; it runs on every Node.
+test('I4: the decoder is told how much it may write, the room left, and is timed only for compressed blocks', async () => {
+  // Review round 5: so the output is never taken past the limit before it is refused.
+  // A decoder that records what it is asked.
   const asked = [];
-  const spied = zstdWith({
-    zstdDecompressSync(frame, options) {
-      asked.push(options);
-      return Buffer.alloc(100, 0x20);
-    },
+  const spied = zstdWith((frame, { room, milliseconds, timed }) => {
+    asked.push({ room, timed, positive: milliseconds >= 1 });
+    return Buffer.alloc(100, 0x20);
   });
   const unsized = frameOf([0x00, 0x18], [[1, 5000, [0x64], true]]);
   spied.inflateSync(Buffer.concat([unsized, unsized, unsized]), { limit: 1000 });
-  assert.deepEqual(asked, [{ maxOutputLength: 1001 }, { maxOutputLength: 901 }, { maxOutputLength: 801 }]);
+  assert.deepEqual(asked, [{ room: 1000, timed: false, positive: true }, { room: 900, timed: false, positive: true }, { room: 800, timed: false, positive: true }]);
   asked.length = 0;
   for await (const chunk of spied.inflate((async function* each() { yield unsized.subarray(0, 4); yield unsized.subarray(4); })())) assert.equal(chunk.length, 100);
-  assert.deepEqual(asked, [{ maxOutputLength: maxInflatedFileBytes + 1 }]);
+  assert.deepEqual(asked, [{ room: maxInflatedFileBytes, timed: false, positive: true }]);
+  // A frame with a compressed block is timed: the library's frame has one.
+  asked.length = 0;
+  assert.throws(() => spied.inflateSync(sessionZst), { message: damagedZstd });
+  assert.equal(asked[0].timed, true);
+  // A decoder that gives more than the room is not believed.
+  assert.throws(() => spied.inflateSync(unsized, { limit: 99 }), { message: tooLargeFile });
 });
 
 test('I4: a file of more frames than the limit is refused, and empty frames cost no memory', async t => {
@@ -131,7 +120,7 @@ test('I4: a file of more frames than the limit is refused, and empty frames cost
   // Review round 6: a decoder that counts its calls is called for the 50 frames allowed and
   // not for the 51st, whole and as a stream.
   let calls = 0;
-  const counting = zstdWith({ zstdDecompressSync() { calls += 1; return Buffer.alloc(0); } });
+  const counting = zstdWith(() => { calls += 1; return Buffer.alloc(0); });
   assert.throws(() => counting.inflateSync(many(51), { frames: 50 }), tooMany);
   assert.equal(calls, 50);
   await assert.rejects((async () => { for await (const chunk of counting.inflate((async function* each() { yield many(51); })(), { frames: 50 })) assert.fail(String(chunk.length)); })(), tooMany);

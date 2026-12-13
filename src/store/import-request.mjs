@@ -9,6 +9,10 @@ export const maxInflatedRequestBytes = 8 * 1024 * 1024;
 // A request is decompressed in one go on the server's thread, a decoder call for each
 // frame, so the number of frames is bounded too. Codex writes one frame a file.
 export const maxRequestFrames = 1000;
+// And the decoder's work with them (src/store/zstd.mjs, fileWork): a request's text is at
+// most 8 MiB, which the decoder reads in about a tenth of a second, so a request made to
+// stall it is stopped after a few seconds at most.
+const requestWork = { moveBytes: 2 * 1024 * 1024 * 1024, baseMs: 500, storedMs: 250, textMs: 125, movedMs: 500 };
 
 /**
  * Card I4: the transcript text of an import request. It is sent as text (transcript), or,
@@ -33,5 +37,5 @@ export function transcriptText(input, { limit = maxInflatedRequestBytes } = {}) 
   const commandLine = `Import the file from the command line: import --provider ${provider} <file>`;
   const tooLarge = `This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. ${commandLine}`;
   const tooManyFrames = `This compressed transcript has more than 1,000 zstd frames, more than an import through the browser reads. ${commandLine}`;
-  return new TextDecoder('utf-8').decode(inflateSync(bytes, { limit, tooLarge, frames: maxRequestFrames, tooManyFrames }));
+  return new TextDecoder('utf-8').decode(inflateSync(bytes, { limit, tooLarge, frames: maxRequestFrames, tooManyFrames, work: requestWork }));
 }

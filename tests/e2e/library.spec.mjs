@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
-import { unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
 import { codexLine, repeated, sessionLines, sessionText, sessionZst, skippable, stored } from '../helpers/zstd-fixtures.mjs';
 
 const asJsonl = (...records) => records.map(record => JSON.stringify(record)).join('\n');
@@ -205,11 +204,8 @@ test('U8: the library loads the console fonts, sits in the framed sheet and link
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-// Card I4. The server runs on the Node that runs these specs; zstd is in Node from 22.15.
-const noZstd = 'this Node has no zstd decoder (it came in Node 22.15)';
-
+// Card I4: zstd-compressed transcripts in the browser.
 test('I4: a zstd-compressed Codex transcript imports in the browser like its plain text, and only once', async ({ page, request }) => {
-  test.skip(!zstdSupported, noZstd);
   await page.goto('/');
   const file = page.getByLabel('Transcript file');
   await expect(file).toHaveAttribute('accept', /(^|,)\.zst(,|$)/u);
@@ -238,7 +234,6 @@ test('I4: a zstd-compressed Codex transcript imports in the browser like its pla
 });
 
 test('I4: a cut-off compressed transcript is refused in the browser with a fixed sentence', async ({ page, request }) => {
-  test.skip(!zstdSupported, noZstd);
   await page.goto('/');
   await page.getByLabel('Source agent').selectOption('codex');
   // Raw blocks of its own text, so no other test's session matches. Review round 3: the cut
@@ -256,7 +251,6 @@ test('I4: a cut-off compressed transcript is refused in the browser with a fixed
 
 test('I4: a small compressed file that expands past 8 MiB is refused in the browser with the command-line hint', async ({ page }) => {
   // Review round 2: the page must show the ledger's sentence, which names the way to import it.
-  test.skip(!zstdSupported, noZstd);
   await page.goto('/');
   await page.getByLabel('Source agent').selectOption('codex');
   // A few hundred bytes of run-length blocks that expand to 8 MiB and one byte.
@@ -264,15 +258,4 @@ test('I4: a small compressed file that expands past 8 MiB is refused in the brow
   await page.getByRole('button', { name: 'Import transcript' }).click();
   await expect(page.getByText('Import failed. This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. '
     + 'Import the file from the command line: import --provider codex <file>', { exact: true })).toBeVisible();
-});
-
-test('I4: on a Node without zstd the browser says which Node a compressed transcript needs', async ({ page, request }) => {
-  test.skip(zstdSupported, 'this Node has a zstd decoder');
-  await page.goto('/');
-  await page.getByLabel('Source agent').selectOption('codex');
-  await page.getByLabel('Transcript file').setInputFiles({ name: 'rollout-synthetic.jsonl.zst', mimeType: 'application/zstd', buffer: sessionZst });
-  await page.getByRole('button', { name: 'Import transcript' }).click();
-  await expect(page.getByText(`Import failed. ${unsupportedZstd}`, { exact: true })).toBeVisible();
-  const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Orion latency dashboard'))).json();
-  expect(listed.sessions).toEqual([]);
 });

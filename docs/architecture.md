@@ -523,3 +523,20 @@ The recommended default, taken under the user's standing instruction.
   - Agent configs that `ledger install` wrote name `node` or `npx`, not a path. So they pick up the new Node only if the agent's own environment finds it. A desktop agent may not see a version manager's Node, and the start-up line shows which Node it ran.
   - A registration pinned to an older package version keeps running that version until it is reinstalled.
   - The next baseline review is due before Node 24's support ends in April 2028. Node 27, the first line on the yearly schedule, becomes LTS in October 2027 ([schedule announcement](https://nodejs.org/en/blog/announcements/evolving-the-nodejs-release-schedule)).
+
+## 21. Compressed transcripts (I4, 2026-12-12)
+
+- **ADR-25, a second runtime dependency: `fzstd` 0.1.1, to read zstd-compressed transcripts (Ruslan's decision of 2026-12-12).** Codex keeps finished sessions zstd-compressed, 717 of 797 files on Ruslan's machine, and Node has a zstd decoder only from 22.15.0, above this package's floor of 22.14.0. Ruslan was asked whether to add a decoder package or to rely on Node's, and answered "Install fzstd". Card I4 builds it; the evidence is in `docs/evals/I4.md`.
+  - **What it is.** A zstd decoder written in JavaScript: one file of 750 lines, MIT, no dependencies, no install scripts, one author (the author of `fflate`), last released in 2024. The version is pinned exactly, and the lockfile holds its integrity hash. It was installed with scripts off, and its source was read before it was used.
+  - **Where it is used.** In `src/store/zstd-decoder.mjs` and nowhere else. `src/store/zstd.mjs` takes a decoder as a function, so tests pass their own.
+  - **What it does not do, and what the ledger does instead.** Each was measured (the I4 eval):
+    - It does not check a frame's stated size or checksum. The ledger counts the text block by block and compares the size, and checks the checksum with its own XXH64 (`src/store/xxh64.mjs`).
+    - It does not follow a file's frames strictly. The ledger follows them itself (`src/store/zstd-frame.mjs`) and gives the decoder one whole frame at a time.
+    - It does not bound its work: a compressed block of a few bytes can keep it in its copy loop for minutes, and it moves its whole window once for each block. The ledger runs a frame with a compressed block under a time limit (`node:vm`'s timeout, in the same thread) and bounds a file's blocks times their windows. A request can keep the server's thread for a few seconds at most: about 4 seconds for a request made for that purpose, and about a tenth of a second for a real one.
+  - **What it costs.** A dependency to watch, though a small and still one; about 100 MiB of text a second where libzstd gives several times that; a refusal by time, which depends on the machine as no other check does; and a 256 MiB limit on a compressed file, since a frame is held whole.
+  - **Rejected.**
+    - **Node's decoder alone**, with the floor as it is: it was built first and reviewed (pull request #214's first seven rounds), and on Node 22.14.0 it refuses every compressed transcript, which is most of Ruslan's Codex history.
+    - **Raising the floor to 22.15 in this card:** ADR-21 moves the floor to 24.15, so `engines`, the README and the entry test would change twice.
+    - **Node's decoder where the Node has it and `fzstd` elsewhere:** a damaged file could then import on one Node and be refused on another, and two decoders would need testing.
+    - **A WebAssembly build of libzstd:** the reference decoder, but a binary in the package that cannot be read as this file can.
+  - **When it goes.** When card P1h has moved the floor to a Node with zstd in `node:zlib` (ADR-21), `src/store/zstd-decoder.mjs` calls that instead and `fzstd` is removed. The frame check, the size and checksum checks and the tests stay; the time limit and the bound on window moves can go with the decoder they were written for.

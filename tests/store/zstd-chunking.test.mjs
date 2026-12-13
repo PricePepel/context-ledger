@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { test } from 'node:test';
 import { InputError } from '../../src/store.mjs';
 import { inflate, inflateSync } from '../../src/store/zstd.mjs';
-import { frameOf, sessionText, sessionZst, sessionZstChecksum, skippable, stored, zstdTest as test } from '../helpers/zstd-fixtures.mjs';
+import { frameOf, sessionText, sessionZst, sessionZstChecksum, skippable, stored } from '../helpers/zstd-fixtures.mjs';
 
 // Card I4, review round 3: what a compressed file decompresses to, or the sentence it is
 // refused with, depends only on its bytes. It is the same for the bytes held whole (a
