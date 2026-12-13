@@ -20,6 +20,13 @@ import { parseTranscript, parseTranscriptFile, titleFor } from './store/transcri
 
 export { ConflictError, InputError };
 
+// Card H27: how long a connection waits for another process's lock before it fails with
+// "database is locked". SQLite's busy handler is not fair: a waiter sleeps between tries
+// (up to 100 ms), while writers that commit back to back take the lock again at once, so
+// on a slow disk one process can lose every try for seconds although no single write is
+// slow. With 5 s, Windows CI runners lost review appends that way. 30 s outlasts such a
+// burst; a lock that is never released still fails, only later.
+export const busyTimeoutMs = 30_000;
 const secureDeleteModes = ['OFF', 'ON', 'FAST'];
 // Journal modes in which a committed delete leaves no copy of the old pages behind.
 // WAL keeps them in the main file until a checkpoint and in older frames, and PERSIST
@@ -87,7 +94,7 @@ const searchTextFor = (title, messages) => [title, ...messages.map(message => me
 export function openStore(path, { readOnly = false } = {}) {
   if (!readOnly && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const database = readOnly ? new DatabaseSync(path, { readOnly: true }) : new DatabaseSync(path);
-  database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+  database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}; PRAGMA foreign_keys = ON;`);
   // The version 0 tables, created under the migration's lock after its version check,
   // so a newer file is refused before any DDL. The migration then upgrades them.
   const bootstrap = () => database.exec(`
