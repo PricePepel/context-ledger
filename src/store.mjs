@@ -12,6 +12,7 @@ import { mountCodeReviews } from './code-reviews.mjs';
 import { mountReviews, nodeHashes } from './reviews.mjs';
 import { canonicalPacket, isPartyGraph, packetCitations, resolveCitations, serializeGraphPacket, validateGraph } from './graph.mjs';
 import { groundNodes } from './grounding.mjs';
+import { busyTimeoutMs, serverBusyTimeoutMs } from './lock-wait.mjs';
 import { defaultProject, migrate, refuseNewerSchema, schemaVersion } from './migrate.mjs';
 import { byLine, checkParcel, compatibleTurns, sameTurn } from './parcel.mjs';
 import { mountRooms, roomsSchema } from './rooms.mjs';
@@ -20,7 +21,7 @@ import { sourceName } from './text.mjs';
 import { transcriptText } from './store/import-request.mjs';
 import { parseTranscript, parseTranscriptFile, titleFor } from './store/transcript.mjs';
 
-export { ConflictError, InputError };
+export { busyTimeoutMs, ConflictError, InputError, serverBusyTimeoutMs };
 
 const secureDeleteModes = ['OFF', 'ON', 'FAST'];
 // Journal modes in which a committed delete leaves no copy of the old pages behind.
@@ -85,11 +86,14 @@ const searchTextFor = (title, messages) => [title, ...messages.map(message => me
  * Opens the ledger. With readOnly (card P3c), the file must already exist at this build's
  * schema: the connection cannot create, migrate or write it, and an older or newer file is
  * refused with an error whose code is LEDGER_SCHEMA and whose version is the file's.
+ * waitMs is how long it waits for another process's lock (card H27, src/lock-wait.mjs).
  */
-export function openStore(path, { readOnly = false } = {}) {
+export function openStore(path, { readOnly = false, waitMs = busyTimeoutMs } = {}) {
+  // SQLite keeps busy_timeout in a 32-bit int and treats a larger value as 0, no wait at all.
+  if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 2 ** 31 - 1) throw new TypeError('waitMs must be a whole number of milliseconds, at most 2^31 - 1.');
   if (!readOnly && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const database = readOnly ? new DatabaseSync(path, { readOnly: true }) : new DatabaseSync(path);
-  database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+  database.exec(`PRAGMA busy_timeout = ${waitMs}; PRAGMA foreign_keys = ON;`);
   // The version 0 tables, created under the migration's lock after its version check,
   // so a newer file is refused before any DDL. The migration then upgrades them.
   const bootstrap = () => database.exec(`
