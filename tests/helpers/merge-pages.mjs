@@ -41,7 +41,7 @@ export const resultSize = result => result.content.reduce((sum, item) => sum + m
  * Follow more.fromItem from a first call until the last page. Checks the bound, that
  * more is the first key of every partial page, and that pages cover items in order.
  */
-export async function walkJson(client, firstId, name, args, { first } = {}) {
+export async function walkJson(client, firstId, name, args, { first, carry } = {}) {
   const pages = [];
   let id = firstId;
   let result = first ?? await client.call(id++, name, args);
@@ -55,7 +55,8 @@ export async function walkJson(client, firstId, name, args, { first } = {}) {
     assert.equal(parsed.more.fromItem, parsed.page.toItem + 1);
     assert.ok(parsed.page.toItem >= parsed.page.fromItem, 'a page holds at least one item');
     assert.ok(pages.length < 500, 'paging ends');
-    result = await client.call(id++, name, { ...args, fromItem: parsed.more.fromItem });
+    // carry: arguments a later page takes from the first one (code_review_brief's version).
+    result = await client.call(id++, name, { ...args, ...carry?.(pages[0]), fromItem: parsed.more.fromItem });
   }
   return { pages, id };
 }

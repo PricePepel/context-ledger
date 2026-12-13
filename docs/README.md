@@ -66,12 +66,14 @@ Since card H17 each card has three files: its board row in `cards/<ID>.md`, its 
 ### Research and direction
 
 - [Many agents on one small GPU](latent-gpu-plan.md).
+- [Stack research (2026-11)](stack-research-2026-11.md): whether Node and JavaScript fit, and the options for typing, storage, runtimes and Python tooling. The evidence for ADR-21 (P1g).
 - [Watchdog research report](watchdog-research.md) and [watchdogs compared with two reels](watchdog-vs-reels.md).
 - [Product direction: the console](product-direction-console.md) and [Murmur fit report](murmur-fit-report.md).
+- [Graph sync and shared memory (X1 analysis)](x1-sync-memory-analysis.md), with its [research notes](x1-sync-memory-analysis/research.md) and [graph format research](x1-sync-memory-analysis/research-graph-format.md).
 - [Agent-to-agent communication](a2a-communication.md) (A0): a survey of A2A, MCP, ACP, AGNTCY, ANP, two coding agents and four agent frameworks, where the ledger stands against them, and cards A1 to A9.
-
 - [Experience analysis: one memory, three lanes](experience-analysis.md) (E0): what a new user meets, what the evidence supports, and cards E1 to E9.
 - [Weights for the harness loop](harness-weights.md) (V0): what "weights" can mean for card E10 (weighting traces and memories, or changing a local model's weights), what the ledger already stores, the risks, and cards V1 to V6.
+- [Workflow integration analysis](workflow-integration-analysis-2026-12-05.md): how the Anthropic skills talk, Lauren Tan's workflow, Context Ledger, hop and graphify fit together; the source of cards F1 to F7.
 - Competitive research: [FlashDrive](competitive-flashdrive.md), [Linger](competitive-linger.md), [Mem0](competitive-mem0.md), [RADSuite](competitive-radsuite.md), [T3 Code and Capy](competitive-t3code-capy.md).
 
 ### Brand and video
