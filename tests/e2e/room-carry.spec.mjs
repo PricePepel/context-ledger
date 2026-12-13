@@ -83,6 +83,17 @@ test('a republished graph opens a room that keeps choices on unchanged nodes and
   await expect(conflict).toContainText('carry-ben: undecided (undecided again: a linked node changed since the earlier confirm)');
   await expect(conflict).toContainText('State: proposed');
 
+  // Codex round 6: once every mark is cleared by a choice made here, the counts are gone too.
+  await match.getByRole('button', { name: 'Confirm as carry-ana' }).click();
+  await match.getByRole('button', { name: 'Confirm as carry-ben' }).click();
+  await conflict.getByRole('button', { name: 'Reject as carry-ben' }).click();
+  await expect(conflict.locator('.choice-made').nth(1)).toHaveText('carry-ben: reject');
+  await page.reload();
+  await expect(page.locator('#room-status')).toContainText('2 proposals');
+  await expect(page.locator('#room-status')).not.toContainText('carried over');
+  await expect(page.locator('#room-status')).not.toContainText('undecided again');
+  await expect(match).not.toContainText('carried over');
+
   // The old room still holds what was agreed on the older snapshots.
   await page.goto(firstRoom);
   await page.reload();

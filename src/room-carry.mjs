@@ -156,19 +156,38 @@ export function mountRoomCarry(database, readGraph) {
         JOIN room_choices c ON c.room_id = m.room_id AND c.proposal_id = m.proposal_id AND c.party = m.party
         WHERE k.link_key = ? AND k.room_id <> ? AND m.party = ? ORDER BY m.made DESC LIMIT 1`);
       const rooms = new Map();
+      const room = id => {
+        if (!rooms.has(id)) rooms.set(id, earlierRoom(id));
+        return rooms.get(id);
+      };
+      // The party's word may be a copy no one chose again in its room: a dispute in the room
+      // it was copied from, and so on back to where a person chose it, counts too (review
+      // round 6: a contradiction pulled there after the copy was otherwise skipped).
+      const carriedFrom = statement(`SELECT from_room AS fromRoom FROM room_carries
+        WHERE room_id = ? AND proposal_id = ? AND party = ? AND outcome = 'carried'`);
+      const disputedSince = (key, party, last) => {
+        const seen = new Set();
+        for (let at = last.roomId; at !== undefined && !seen.has(at); ) {
+          seen.add(at);
+          const proposalId = room(at).links.get(key)?.id;
+          if (proposalId === undefined) return false;
+          if ([...room(at).pulled.get(proposalId)?.get(party) ?? []].some(other => other !== last.choice)) return true;
+          at = carriedFrom.get(at, proposalId, party)?.fromRoom;
+        }
+        return false;
+      };
       const parties = [...new Set(graphs.map(graph => graph.packet.party))];
       for (const [key, link] of links) {
         for (const party of parties) {
           const last = lastMade.get(key, roomId, party);
           if (!last) continue;
-          if (!rooms.has(last.roomId)) rooms.set(last.roomId, earlierRoom(last.roomId));
-          const earlier = rooms.get(last.roomId);
+          const earlier = room(last.roomId);
           // That party's last word was on content without hashes: it cannot be compared, so
           // nothing is carried and nothing is claimed about it.
           if (!earlier.hashed) continue;
           const old = earlier.links.get(key);
           const changed = ['from', 'to'].filter(end => old[end] !== link[end]);
-          const disputed = [...earlier.pulled.get(old.id)?.get(party) ?? []].some(other => other !== last.choice);
+          const disputed = disputedSince(key, party, last);
           const reason = disputed ? 'disputed' : changed.length === 2 ? 'both' : changed[0] ?? null;
           if (reason === null) statement('INSERT INTO room_choices (room_id, proposal_id, party, choice) VALUES (?, ?, ?, ?)').run(roomId, link.id, party, last.choice);
           statement('INSERT INTO room_carries (room_id, proposal_id, party, outcome, choice, from_room, reason) VALUES (?, ?, ?, ?, ?, ?, ?)')

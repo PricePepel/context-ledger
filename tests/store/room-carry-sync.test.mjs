@@ -132,6 +132,30 @@ test('A6: a dispute in the earlier room is not carried away', t => {
   assert.equal(proposal.carry.ana.outcome, 'carried');
 });
 
+test('A6: a dispute that reaches the room a carried choice came from is not carried away again', t => {
+  // Codex round 6 (medium): the next carry took the copy in the second room and looked for a
+  // dispute only there, so a contradiction pulled into the first room after the first carry
+  // was skipped and the proposal agreed again.
+  const fixture = pair(t);
+  const { a, b, roomId } = fixture;
+  const match = of(a.store.getRoom(roomId), 'matches').id;
+  a.store.decide(roomId, { proposalId: match, party: 'ana', choice: 'confirm' });
+  a.store.decide(roomId, { proposalId: match, party: 'ben', choice: 'confirm' });
+  const first = republish(fixture);
+  assert.equal(of(first.onA, 'matches').state, 'agreed');
+  // Only now does Ben's own machine answer in the first room.
+  b.store.decide(roomId, { proposalId: match, party: 'ben', choice: 'reject' });
+  sync(b, a, roomId);
+  assert.equal(state(a.store, roomId, match).state, 'disputed');
+
+  const { onA } = republish({ a, b, ga: first.ga2, gb: first.gb2 }, 'Port 4319');
+  const proposal = of(onA, 'matches');
+  assert.equal(proposal.state, 'proposed', 'not agreed from a confirm the other machine contradicted where it was made');
+  assert.deepEqual(proposal.choices, { ana: 'confirm', ben: null });
+  assert.deepEqual(proposal.carry.ben, { outcome: 'reset', choice: 'confirm', fromRoomId: first.nextId, reason: 'disputed' });
+  assert.equal(proposal.carry.ana.outcome, 'carried');
+});
+
 test('A6: a dispute is named even when the node also changed', t => {
   const fixture = pair(t);
   const { a, b, roomId } = fixture;
