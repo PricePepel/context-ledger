@@ -1,14 +1,16 @@
 // Card CR1, eval 3: findings a person must adjudicate, and the trial runner's pause and resume
-// (Codex CR1 rounds 12 to 14), without calling Codex.
+// (Codex CR1 rounds 12 to 15), without calling Codex.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { defectOf, defects, files, needsAdjudication } from '../../evals/review-memory/fixture.mjs';
 import { summarizeReport } from '../../evals/review-memory/report.mjs';
-import { applyDecisions, authorTurn, parseDecisions, runTrial, scoreFindings, trialSettings } from '../../evals/review-memory/run.mjs';
+import { applyDecisions, authorTurn, parseDecisions, runTrial, scoreFindings, trialSettings, unrecorded, writeJsonAtomically } from '../../evals/review-memory/run.mjs';
 
 test('CR1 round 12 fix: mixed sibling and link findings are held for a person, through the runner (r12.1)', async () => {
   // Codex's two examples: credited and disputed before this fix.
@@ -164,5 +166,61 @@ test('CR1 round 14 fixes: a negated rejection is held, and a resumed trial keeps
   assert.equal(report.rounds[1].head, gitIn('rev-parse', 'HEAD'));
   const row = summarizeReport(report);
   assert.deepEqual([row.valid, row.plantedFound, row.decidedByPerson], [true, 'traversal', 'r1.1=traversal']);
+});
+
+test('CR1 round 15 fixes: an interrupted report write keeps the checkpoint; a retried author turn records each resolution once (r15.1, r15.2)', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'cr1-retry-'));
+  t.after(() => rm(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+
+  // r15.1: a write killed part-way leaves the previous report readable.
+  const path = join(out, 'checkpoint.json');
+  writeJsonAtomically(path, { paused: { round: 1 } });
+  const killed = (file, text) => { writeFileSync(file, text.slice(0, 5)); throw new Error('killed'); };
+  assert.throws(() => writeJsonAtomically(path, { paused: null, more: 'x'.repeat(100) }, { write: killed }), /killed/u);
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { paused: { round: 1 } });
+  writeJsonAtomically(path, { done: true });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { done: true });
+
+  // r15.2: only a resolution the ledger does not already end with is recorded.
+  const known = [{ id: 'r1.1', history: [{ status: 'fixed', commit: 'abc1234' }] }, { id: 'r1.3', history: [{ status: 'disputed' }] }];
+  assert.equal(unrecorded({ finding: 'r1.1', status: 'fixed', commit: 'abc1234' }, known), false);
+  assert.equal(unrecorded({ finding: 'r1.1', status: 'fixed', commit: 'def5678' }, known), true);
+  assert.equal(unrecorded({ finding: 'r1.3', status: 'disputed' }, known), false);
+  assert.equal(unrecorded({ finding: 'r1.2', status: 'fixed', commit: 'abc1234' }, known), true);
+
+  // Through runTrial: the paused round fixes two findings, and the second resolution fails once.
+  const replies = [
+    [{ severity: 'medium', file: 'src/files.mjs', line: 3, title: 'Sibling folders pass the prefix check', detail: 'uploads-backup passes startsWith; no symlink is needed.' },
+      { severity: 'medium', file: 'src/money.mjs', line: 2, title: 'Floating-point sums of dollars', detail: '0.1 + 0.2 is not 0.3.' }],
+    [],
+  ];
+  let calls = 0;
+  const review = async () => ({ final: JSON.stringify({ findings: replies[calls++] }), usage: { input: 1, cachedInput: 0, output: 1 }, code: 0, toolCalls: [], events: [] });
+  const base = ['--arm', 'prompt', '--out', out, '--label', 'retry'];
+  const reportPath = join(out, 'report-prompt-retry.json');
+  await runTrial([...base, '--rounds', '2'], { review });
+  let failOnce = true;
+  const beforeResolve = body => {
+    if (failOnce && body.finding === 'r1.2') {
+      failOnce = false;
+      throw new Error('interrupted after the first resolution');
+    }
+  };
+  const resume = [...base, '--resume', '--decide', 'r1.1=traversal'];
+  await assert.rejects(runTrial(resume, { review, beforeResolve }), /interrupted/u);
+  assert.ok(JSON.parse(await readFile(reportPath, 'utf8')).paused, 'the checkpoint still says paused');
+  await runTrial(resume, { review, beforeResolve });
+
+  const report = JSON.parse(await readFile(reportPath, 'utf8'));
+  assert.equal(report.paused, undefined);
+  assert.deepEqual(report.rounds[0].findings.map(finding => [finding.id, finding.resolution]), [['r1.1', 'fixed'], ['r1.2', 'fixed']]);
+  const head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: join(out, 'repo-prompt-retry'), encoding: 'utf8' }).trim();
+  const database = new DatabaseSync(join(out, 'ledger-prompt-retry.sqlite'), { readOnly: true });
+  try {
+    const events = database.prepare('SELECT number, status, commit_sha FROM code_review_events ORDER BY seq').all().map(row => [row.number, row.status, row.commit_sha]);
+    assert.deepEqual(events, [[1, 'fixed', head], [2, 'fixed', head]], 'one event per finding, on the fix commit the trial kept');
+  } finally {
+    database.close();
+  }
 });
 
