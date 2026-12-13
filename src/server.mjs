@@ -8,7 +8,7 @@ import { LatentError, latentFiles, latentRead, latentTeam, latentTransfer } from
 import { contextParameters } from './scope.mjs';
 import { createSwarm } from './swarm.mjs';
 import { staticFiles, staticFileUrl } from './static-files.mjs';
-import { ConflictError, InputError, isProjectSlug, isProvider, openStore, projectSlugRule } from './store.mjs';
+import { ConflictError, InputError, isProjectSlug, isProvider, openStore, projectSlugRule, serverBusyTimeoutMs } from './store.mjs';
 import { codeLifetimeMs, createAuth, newToken, sessionHeader, sessionLifetimeMs, removeTokenFile, tokenFileFor, writeTokenFile } from './token.mjs';
 import { installedCommand, loginCommand, printWelcome, startLines } from './welcome.mjs';
 
@@ -99,7 +99,7 @@ const latentUrl = () => process.env.LATENT_URL ?? defaultLatentUrl;
 
 const port = Number(process.env.PORT ?? 4317);
 const database = process.env.CONTEXT_LEDGER_DB ?? '.context-ledger/ledger.sqlite';
-const store = openStore(database);
+const store = openStore(database, { waitMs: serverBusyTimeoutMs });
 // Card S1: SWARM_URLS names local model servers; a bad value stops the start, like a bad database.
 let swarm;
 try {

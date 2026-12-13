@@ -12,7 +12,7 @@ import { clientToken } from './token.mjs';
 import { openCurrentStore, readSmallFile } from './cli/common.mjs';
 import { receiveCommand, receiveFromCommand, shareCommand } from './cli/commands/share.mjs';
 import { importFile, importT3 } from './cli/commands/import.mjs';
-import { clientDeadlineMs, exposedToken, ledgerPort, noToken, refusedToken, serverProblem, tokenForOtherPort } from './cli/ledger.mjs';
+import { exposedToken, ledgerPort, noToken, refusedToken, serverProblem, tokenForOtherPort } from './cli/ledger.mjs';
 import { usage } from './cli/usage.mjs';
 
 // parseArgs errors quote the user's argument, so they are replaced by the usage text.
@@ -410,11 +410,11 @@ async function main() {
       ...write,
       headers: { ...write.headers, ...headers },
       redirect: 'error',
-      signal: AbortSignal.timeout(clientDeadlineMs),
+      signal: AbortSignal.timeout(5000),
     });
   } catch (error) {
     if (action === 'delete' && error?.name === 'TimeoutError') {
-      throw new Error(`Context Ledger did not answer within ${clientDeadlineMs / 1000} seconds. The session may or may not be deleted; search to check.`);
+      throw new Error('Context Ledger did not answer within 5 seconds. The session may or may not be deleted; search to check.');
     }
     throw new Error(`Cannot reach Context Ledger on port ${port}. Start it with npm start.`);
   }

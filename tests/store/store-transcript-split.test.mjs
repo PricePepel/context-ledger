@@ -11,8 +11,8 @@ import * as store from '../../src/store.mjs';
 import * as transcript from '../../src/store/transcript.mjs';
 
 // The export names of src/store.mjs on main at dfd20e4, before H20a, less the two
-// transcript limits that H21 stopped re-exporting, plus the lock wait that H27 added.
-const storeExports = ['ConflictError', 'InputError', 'busyTimeoutMs', 'isProjectSlug', 'isProvider', 'openStore', 'projectSlugRule'];
+// transcript limits that H21 stopped re-exporting, plus the two lock waits that H27 added.
+const storeExports = ['ConflictError', 'InputError', 'busyTimeoutMs', 'isProjectSlug', 'isProvider', 'openStore', 'projectSlugRule', 'serverBusyTimeoutMs'];
 
 test('H21: store.mjs exports what it did before H20a, without the transcript limits', () => {
   assert.deepEqual(Object.keys(store).sort(), storeExports);

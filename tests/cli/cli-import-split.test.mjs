@@ -17,7 +17,7 @@ const localImports = text => [...text.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*['"]
 
 test('H20e: the new modules export exactly the moved names', () => {
   assert.deepEqual(Object.keys(importCommands).sort(), ['importFile', 'importT3']);
-  assert.deepEqual(Object.keys(ledger).sort(), ['clientDeadlineMs', 'exposedToken', 'ledgerPort', 'noToken', 'refusedToken', 'serverProblem', 'tokenForOtherPort']);
+  assert.deepEqual(Object.keys(ledger).sort(), ['exposedToken', 'ledgerPort', 'noToken', 'refusedToken', 'serverProblem', 'tokenForOtherPort']);
   assert.deepEqual(Object.keys(usage), ['usage']);
   assert.match(usage.usage, /^Usage: npm run ledger -- search /u);
   assert.match(usage.usage, /import-t3 <copy-of-statev2\.sqlite>/u);
@@ -26,7 +26,7 @@ test('H20e: the new modules export exactly the moved names', () => {
 test('H20e: each new module imports only the local modules listed for it', () => {
   const expected = {
     'cli/usage.mjs': [],
-    'cli/ledger.mjs': ['../lock-wait.mjs'],
+    'cli/ledger.mjs': [],
     'cli/commands/import.mjs': ['../../store.mjs', '../../t3code.mjs', '../../text.mjs', '../../token.mjs', '../ledger.mjs', '../usage.mjs'],
   };
   for (const [file, imports] of Object.entries(expected)) assert.deepEqual(localImports(source(file)), imports, file);
