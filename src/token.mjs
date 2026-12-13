@@ -10,10 +10,13 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { described, privateToOwner } from './token-acl.mjs';
+
+export { privateToOwner };
 
 const secretBytes = 32;
 const secretPattern = /^[A-Za-z0-9_-]{43}$/u;
@@ -62,8 +65,6 @@ export const newToken = newSecret;
 const windows = process.platform === 'win32';
 const powershell = () => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const runTool = promisify(execFile);
-const sidPattern = /^S-1-[0-9]+(?:-[0-9]+)+$/u;
-const aliasPattern = /^[A-Z]{2}$/u;
 const pathVariable = 'CONTEXT_LEDGER_PRIVATE_FILE';
 // Exit codes of the write script: the path already names something (nothing was created,
 // so nothing is removed), or a later step failed (the new file was emptied through its
@@ -125,31 +126,6 @@ const readScript = powershellLines([
 const powershellArguments = script => ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
 // Options of the read script (the write script uses runWithInput below).
 const powershellOptions = path => ({ env: { ...process.env, [pathVariable]: path }, windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 });
-
-/**
- * True when an SDDL security descriptor (owner, optional group, DACL) has this SID as
- * owner and a DACL whose every allow entry is for this SID. Deny entries are harmless.
- * Another owner (who may always change the DACL), a NULL DACL (anyone), a conditional
- * or object entry, or text in any other shape is false. `alias` is how SDDL spells this
- * SID (ownAlias above): the SID itself, or a two-letter alias that names the same account.
- */
-export function privateToOwner(sddl, sid, alias = sid) {
-  if (typeof sddl !== 'string' || typeof sid !== 'string' || !sidPattern.test(sid)) return false;
-  if (alias !== sid && !(typeof alias === 'string' && aliasPattern.test(alias))) return false;
-  const self = new Set([sid, alias]);
-  const parts = /^O:([A-Z]{2}|S-1-[0-9-]+)(?:G:(?:[A-Z]{2}|S-1-[0-9-]+))?D:[A-Z]*((?:\([^()]*\))*)(?:S:.*)?$/u.exec(sddl.trim());
-  if (!parts || !self.has(parts[1])) return false;
-  const entries = [...parts[2].matchAll(/\(([^()]*)\)/gu)].map(entry => entry[1].split(';'));
-  return entries.every(fields => fields[0] === 'D' || (fields[0] === 'A' && fields.length === 6 && self.has(fields[5])));
-}
-
-/** The lines the scripts print: { sid, alias, sddl, bytes }, or undefined. */
-function described(output) {
-  const [sid, alias, sddl, base64] = String(output).split(/\r?\n/u);
-  if (!sid || !sddl || !sidPattern.test(sid)) return undefined;
-  if (alias !== sid && !aliasPattern.test(alias ?? '')) return undefined;
-  return { sid, alias, sddl, bytes: base64 === undefined ? undefined : Buffer.from(base64, 'base64') };
-}
 
 // Card H15: on a loaded Windows runner one PowerShell start took more than 30 s, so the
 // write is asynchronous (the server answers 503 until it is done), each attempt has its
@@ -317,6 +293,16 @@ export function emptyIfOwnRecord(path, line) {
   return result;
 }
 
+/** True only when nothing is at this path or a folder above it is missing. */
+async function missing(path) {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error) {
+    return error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
+  }
+}
+
 /** Windows: { sid, alias, sddl, bytes } of a file, all read through one handle. */
 async function readPrivateFile(path) {
   const { stdout } = await runTool(powershell(), powershellArguments(readScript), powershellOptions(path));
@@ -441,6 +427,10 @@ export async function readTokenFile(path) {
   try {
     let bytes;
     if (windows) {
+      // H31: a file that is not there is no token, without a PowerShell start (seconds
+      // under load, on every MCP tool call while no ledger runs). Only a missing path
+      // ends here; anything at the path, a link included, is checked below as before.
+      if (await missing(path)) return undefined;
       // One open, in PowerShell: type, size, owner, ACL and content all come from it.
       const found = await readPrivateFile(path);
       if (!privateToOwner(found.sddl, found.sid, found.alias)) return { exposed: true };
