@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { codeReviewRoutes as oldPath } from '../../src/code-review-routes.mjs';
+import { codeReviewRoutes } from '../../src/server/routes/code-review.mjs';
 import { matchRoute, routeTable } from '../../src/server/routes.mjs';
 import { staticFiles } from '../../src/static-files.mjs';
 
@@ -19,6 +21,13 @@ test('H20g: the table has the same routes as before the split', () => {
   assert.equal(new Set(api).size, api.length, 'no route is listed twice');
   assert.deepEqual(routes.filter(isStatic).map(route => route.path), [...staticFiles.keys()], 'every static file, in its order');
   for (const route of routes) assert.equal(typeof route.handler, 'function', key(route));
+  // The fixture keeps each pattern's source; its flags must stay those of idPattern, so
+  // no ID route starts accepting, say, upper-case IDs (Codex round 1).
+  for (const route of routes.filter(route => route.pattern)) assert.equal(route.pattern.flags, 'u', key(route));
+});
+
+test('H20g: the old path of CR1\'s routes still gives the moved function, for open branches', () => {
+  assert.equal(oldPath, codeReviewRoutes);
 });
 
 /** A request path the route matches: its path, or its pattern with an ID in each group. */

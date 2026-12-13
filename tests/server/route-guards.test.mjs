@@ -15,16 +15,16 @@ const writes = [
   { method: 'POST', path: '/api/import', operation: 'Import' },
   { method: 'POST', path: '/api/graphs', operation: 'Graph publication' },
   { method: 'POST', path: '/api/artifacts', operation: 'Artifact registration' },
-  { method: 'DELETE', path: `/api/sessions/${'a'.repeat(64)}`, operation: 'Deleting a session' },
+  // The DELETE targets a session the test imports first, so a refusal that deleted it shows.
+  { method: 'DELETE', path: '/api/sessions/<seeded>', operation: 'Deleting a session' },
   { method: 'POST', path: '/api/rooms', operation: 'Opening a room' },
   { method: 'POST', path: '/api/latent/read', operation: 'A latent read' },
   { method: 'POST', path: '/api/swarm/runs', operation: 'Starting a swarm run' },
   { method: 'POST', path: '/api/code-reviews/rounds', operation: 'A review round' },
 ];
 
-function raw(port, { method, path, headers }) {
+function raw(port, { method, path, headers, body = method === 'POST' ? '{}' : undefined }) {
   return new Promise((resolve, reject) => {
-    const body = method === 'POST' ? '{}' : undefined;
     const request = httpRequest({ host: '127.0.0.1', port, method, path, agent: false,
       headers: { Host: `127.0.0.1:${port}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } }, response => {
       const chunks = [];
@@ -60,7 +60,14 @@ test('H20g: write routes refuse a foreign Host, a missing token and a foreign Or
   const token = bearer(await ledgerToken(database, port));
   const origin = `http://127.0.0.1:${port}`;
 
-  for (const route of writes) {
+  const seeded = await raw(port, { method: 'POST', path: '/api/import', headers: { ...token, Origin: origin }, body: JSON.stringify({
+    provider: 'claude', source: 'guard.jsonl',
+    transcript: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Synthetic note for the H20g guard test.' } }) }) });
+  assert.equal(seeded.status, 200, 'the seed import');
+  const sessionId = seeded.body.session.id;
+
+  for (const { path, ...rest } of writes) {
+    const route = { ...rest, path: path.replace('<seeded>', sessionId) };
     const name = `${route.method} ${route.path}`;
     const foreignHost = await raw(port, { ...route, headers: { ...token, Host: `evil.example:${port}`, Origin: origin } });
     assert.equal(foreignHost.status, 403, name);
@@ -75,8 +82,12 @@ test('H20g: write routes refuse a foreign Host, a missing token and a foreign Or
     assert.deepEqual(foreignOrigin.body, { error: `${route.operation} requires the same origin.` }, name);
   }
 
-  // Nothing was written: every list is still empty.
-  for (const [path, key] of [['/api/sessions', 'sessions'], ['/api/graphs', 'graphs'], ['/api/artifacts', 'artifacts'], ['/api/rooms', 'rooms']]) {
+  // Nothing was written or deleted: the seeded session is still there and is the only one,
+  // and every other list is still empty. (The refused round and swarm run carried an
+  // empty body, which neither route would accept even if it were read.)
+  const sessions = await raw(port, { method: 'GET', path: '/api/sessions', headers: token });
+  assert.deepEqual(sessions.body.sessions.map(session => session.id), [sessionId]);
+  for (const [path, key] of [['/api/graphs', 'graphs'], ['/api/artifacts', 'artifacts'], ['/api/rooms', 'rooms']]) {
     const listed = await raw(port, { method: 'GET', path, headers: token });
     assert.equal(listed.status, 200, path);
     assert.deepEqual(listed.body[key], [], path);
