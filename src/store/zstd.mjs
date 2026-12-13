@@ -28,6 +28,10 @@ const damaged = () => new InputError(damagedZstd);
 // line and on a session's messages apply to the decompressed text as well.
 export const maxInflatedFileBytes = 4 * 1024 * 1024 * 1024;
 const fileTooLarge = 'This compressed transcript expands to more than 4 GiB, more than an import reads.';
+// Each frame gets a decoder of its own, so the number of frames is bounded as well as the
+// bytes they expand to: an empty frame is twelve bytes. Codex writes one frame a file.
+export const maxFileFrames = 1_000_000;
+const fileTooManyFrames = 'This compressed transcript has more than 1,000,000 zstd frames, more than an import reads.';
 
 // zstd's own default bound on the memory one frame may ask a decoder for (window log 27).
 // The zstd tool writes such a frame only when asked for a longer window (--long=28 and up).
@@ -131,9 +135,13 @@ function frameWalker() {
       const header = little(field, 0, 3);
       lastBlock = (header & 1) === 1;
       const type = (header >> 1) & 3;
-      // Type 3 is reserved. A run-length block holds one byte, whatever size it expands to.
-      if (type === 3) throw damaged();
-      skip = type === 1 ? 1 : header >> 3;
+      const size = header >> 3;
+      // Type 3 is reserved. A compressed block (type 2) holds at least its literals and
+      // sequences headers, so an empty one is malformed (RFC 8878, 3.1.1.3); libzstd's
+      // stream decoder takes it as an empty block, and its one-pass decoder refuses it.
+      if (type === 3 || (type === 2 && size === 0)) throw damaged();
+      // A run-length block holds one byte, whatever size it expands to.
+      skip = type === 1 ? 1 : size;
       stage = 'content';
       if (skip === 0) afterContent();
     }
@@ -179,13 +187,17 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
 
   /**
    * Decompresses a whole file held in memory, of one or more frames. More than limit
-   * bytes of output is refused with the tooLarge sentence.
+   * bytes of output is refused with the tooLarge sentence, and more than frames frames
+   * with the tooManyFrames sentence.
    */
-  function inflateSync(bytes, { limit = maxInflatedFileBytes, tooLarge = fileTooLarge } = {}) {
+  function inflateSync(bytes, { limit = maxInflatedFileBytes, tooLarge = fileTooLarge, frames = maxFileFrames, tooManyFrames = fileTooManyFrames } = {}) {
     requireSupport();
     const parts = [];
     let total = 0;
+    let count = 0;
     for (let at = 0; at < bytes.length;) {
+      count += 1;
+      if (count > frames) throw new InputError(tooManyFrames);
       const walker = frameWalker();
       const frame = bytes.subarray(at, at + walker.take(bytes.subarray(at)));
       if (!walker.ended) throw damaged();
@@ -201,7 +213,7 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
       total += part.length;
       if (total > limit) throw new InputError(tooLarge);
       if (sizeDiffers(walker, part.length)) throw damaged();
-      parts.push(part);
+      if (part.length) parts.push(part);
     }
     return parts.length === 1 ? parts[0] : Buffer.concat(parts, total);
   }
@@ -241,7 +253,7 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
    * error from reading the chunks is thrown as it is, so the caller can tell an unreadable
    * file from a damaged one.
    */
-  async function* inflate(chunks, { limit = maxInflatedFileBytes, tooLarge = fileTooLarge } = {}) {
+  async function* inflate(chunks, { limit = maxInflatedFileBytes, tooLarge = fileTooLarge, frames = maxFileFrames, tooManyFrames = fileTooManyFrames } = {}) {
     requireSupport();
     const input = chunks[Symbol.asyncIterator]();
     // Bytes of the current chunk that the frame before did not use.
@@ -258,9 +270,12 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
       return null;
     };
     let total = 0;
+    let count = 0;
     try {
       for (let piece = await nextPiece(); piece !== null; piece = await nextPiece()) {
         rest = piece;
+        count += 1;
+        if (count > frames) throw new InputError(tooManyFrames);
         const walker = frameWalker();
         // This frame's bytes, held back until its header has passed the check, so a decoder
         // is given nothing of a frame that is refused there.

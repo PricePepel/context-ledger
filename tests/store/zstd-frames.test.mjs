@@ -61,6 +61,11 @@ const damaged = {
   'a checksum cut off': sessionZstChecksum.subarray(0, sessionZstChecksum.length - 2),
   'bytes after the frame that are not a frame': Buffer.concat([sessionZst, Buffer.from('{"type":"x"}\n')]),
   'a second frame cut off': Buffer.concat([sessionZst, sessionZst.subarray(0, 40)]),
+  // Review round 2: a compressed block must hold its two section headers. libzstd's stream
+  // decoder took an empty one as an empty block, and its one-pass decoder refused it.
+  'an empty compressed block, last in its frame': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x05, 0x00, 0x00]),
+  'an empty compressed block before the last block': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x04, 0x00, 0x00, 0x09, 0x00, 0x00, 0x78]),
+  'an empty compressed block in a later frame': Buffer.concat([sessionZst, skippable('x'), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x05, 0x00, 0x00])]),
   // Review round 1: these two went through the decompressor only.
   'a skippable frame cut off, after a frame': Buffer.concat([sessionZst, skippable('four').subarray(0, 10)]),
   'a skippable frame cut off, first in the file': skippable('four').subarray(0, 6),
@@ -151,8 +156,8 @@ nodeTest('I4: an oversized frame is refused before a decoder is given its header
       return new Transform({ transform(chunk, encoding, done) { bytes.push(...chunk); done(); } });
     },
   });
-  const drain = async chunks => {
-    for await (const chunk of spied.inflate((async function* each() { yield* chunks; })())) assert.fail(String(chunk.length));
+  const drain = async (chunks, options) => {
+    for await (const chunk of spied.inflate((async function* each() { yield* chunks; })(), options)) assert.fail(String(chunk.length));
   };
   for (const frame of oversized) {
     assert.throws(() => spied.inflateSync(frame), windowRefused);
@@ -167,11 +172,41 @@ nodeTest('I4: an oversized frame is refused before a decoder is given its header
   const withDictionary = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x21, 0x07, 0x01, 0x09, 0x00, 0x00, 0x78]);
   await assert.rejects(drain([...withDictionary].map(byte => Buffer.from([byte]))), { message: needsDictionary });
   assert.deepEqual(given, []);
+  // Review round 2: a file over the frame limit is refused at the frame after the last one
+  // allowed, so the decoder is called for the allowed frames and no more.
+  const empty = stored('');
+  assert.throws(() => spied.inflateSync(Buffer.concat(Array(500).fill(empty)), { frames: 7 }), /more than 1,000,000 zstd frames/u);
+  assert.equal(syncCalls, 7);
+  syncCalls = 0;
+  await assert.rejects(drain([Buffer.concat(Array(500).fill(empty))].map(file => file), { frames: 7 }), /more than 1,000,000 zstd frames/u);
+  assert.equal(given.length, 7);
+  given.length = 0;
   // The spy does see a frame that is allowed: whole, and one byte at a time.
   spied.inflateSync(windowOf(27));
   assert.equal(syncCalls, 1);
   await drain([...windowOf(27)].map(byte => Buffer.from([byte])));
   assert.deepEqual(given.map(bytes => Buffer.from(bytes).toString('hex')), [windowOf(27).toString('hex')]);
+});
+
+test('I4: a file of more frames than the limit is refused, and empty frames cost no memory', async t => {
+  // Review round 2: every frame is a decoder call, whatever it expands to.
+  const empty = stored('');
+  const many = count => Buffer.concat(Array(count).fill(empty));
+  const tooMany = error => error instanceof InputError && error.message === 'This compressed transcript has more than 1,000,000 zstd frames, more than an import reads.';
+  assert.equal(inflateSync(many(50), { frames: 50 }).length, 0);
+  assert.throws(() => inflateSync(many(51), { frames: 50 }), tooMany);
+  assert.equal((await inflated([many(50)], { frames: 50 })).length, 0);
+  await assert.rejects(inflated([many(51)], { frames: 50 }), tooMany);
+  // Skippable frames count: each is walked. Frames with text among empty ones still give it.
+  assert.throws(() => inflateSync(Buffer.concat([many(25), ...Array(26).fill(skippable(''))]), { frames: 50 }), tooMany);
+  const mixed = Buffer.concat([many(10), stored('a\n'), many(10), stored('b\n')]);
+  assert.equal(text(inflateSync(mixed)), 'a\nb\n');
+  assert.equal(text(await inflated([mixed])), 'a\nb\n');
+  // Through a file, with the importer's own limit left alone: a thousand empty frames and one transcript.
+  const path = await fileOf(t, 'frames.jsonl.zst', Buffer.concat([many(1000), sessionZst]));
+  const store = openStore(':memory:');
+  assert.equal((await store.importTranscriptFile({ provider: 'codex', path })).messageCount, sessionLines.length);
+  store.close();
 });
 
 test('I4: skippable frames before, between and after the frames of a file are passed over', async t => {

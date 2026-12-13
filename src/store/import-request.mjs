@@ -6,6 +6,9 @@ import { inflateSync, isZstd } from './zstd.mjs';
 // Card I4: what a transcript sent over HTTP may be once decompressed, in UTF-8 bytes: the
 // bound a plain transcript has there (the 8 MiB request limit of src/server.mjs).
 export const maxInflatedRequestBytes = 8 * 1024 * 1024;
+// A request is decompressed in one go on the server's thread, a decoder call for each
+// frame, so the number of frames is bounded too. Codex writes one frame a file.
+export const maxRequestFrames = 1000;
 
 /**
  * Card I4: the transcript text of an import request. It is sent as text (transcript), or,
@@ -27,7 +30,8 @@ export function transcriptText(input, { limit = maxInflatedRequestBytes } = {}) 
   const bytes = typeof zstd === 'string' ? Buffer.from(zstd, 'base64') : null;
   if (bytes === null || bytes.toString('base64') !== zstd) throw new InputError('A compressed transcript must be sent as base64.');
   if (!isZstd(bytes)) throw new InputError('The zstd field must hold a zstd-compressed transcript.');
-  const tooLarge = 'This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. '
-    + `Import the file from the command line: import --provider ${provider} <file>`;
-  return new TextDecoder('utf-8').decode(inflateSync(bytes, { limit, tooLarge }));
+  const commandLine = `Import the file from the command line: import --provider ${provider} <file>`;
+  const tooLarge = `This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. ${commandLine}`;
+  const tooManyFrames = `This compressed transcript has more than 1,000 zstd frames, more than an import through the browser reads. ${commandLine}`;
+  return new TextDecoder('utf-8').decode(inflateSync(bytes, { limit, tooLarge, frames: maxRequestFrames, tooManyFrames }));
 }

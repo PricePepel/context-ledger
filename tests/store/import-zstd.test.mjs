@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
-import { maxInflatedRequestBytes, transcriptText } from '../../src/store/import-request.mjs';
+import { maxInflatedRequestBytes, maxRequestFrames, transcriptText } from '../../src/store/import-request.mjs';
 import { damagedZstd, inflateSync, unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 import {
@@ -189,6 +189,22 @@ test('I4: a request holds the transcript as text or as zstd bytes, and says what
 const ownLines = stderr => stderr.split(/\r?\n/u)
   .filter(line => line && !/ExperimentalWarning: SQLite is an experimental feature|--trace-warnings/u.test(line));
 
+test('I4: a request of more than 1,000 frames is refused before its frames are decompressed', () => {
+  // Review round 2: 100,000 empty frames fit in 1.2 MB and kept the server's thread for over half a second.
+  assert.equal(maxRequestFrames, 1000);
+  const empty = stored('');
+  const message = 'This compressed transcript has more than 1,000 zstd frames, more than an import through the browser reads. '
+    + 'Import the file from the command line: import --provider codex <file>';
+  const store = openStore(':memory:');
+  const request = frames => ({ provider: 'codex', source: 'frames.jsonl.zst', zstd: Buffer.concat(frames).toString('base64') });
+  // 999 empty frames and the transcript are 1,000 frames: imported.
+  assert.equal(store.importTranscript(request([...Array(999).fill(empty), sessionZst])).messageCount, sessionLines.length);
+  assert.throws(() => store.importTranscript(request([...Array(1000).fill(empty), sessionZst])), error => error instanceof InputError && error.message === message);
+  assert.throws(() => store.importTranscript(request(Array(100_000).fill(empty))), { message });
+  assert.equal(store.list('', null).length, 1);
+  store.close();
+});
+
 test('I4: a compressed transcript of several MiB as base64 is read, and a bad character in it is refused, not thrown', () => {
   // Nearly 6 MiB of raw blocks is nearly 8 MiB of base64, the most a request can carry.
   const bytes = Buffer.alloc(Math.floor(5.9 * 1024 * 1024), 0x20);
@@ -289,9 +305,23 @@ test('I4: POST /api/import takes a compressed transcript as base64 and answers 4
   const tooLarge = await post({ zstd: repeated(0x20, maxInflatedRequestBytes + 1).toString('base64') });
   assert.equal(tooLarge.status, 400);
   assert.match(tooLarge.body.error, /^This compressed transcript is over 8 MiB once decompressed, .* import --provider codex <file>$/u);
+  // Review round 2: the largest compressed request the route takes, nearly 8 MiB of JSON, goes
+  // through the route itself: one message and 5.9 MiB of blank line, in raw blocks.
+  const large = stored(Buffer.concat([Buffer.from(codexLine('user', 'Large compressed request, synthetic.') + '\n'), Buffer.alloc(Math.floor(5.9 * 1024 * 1024), 0x20)]), { blockSize: 128 * 1024 });
+  const largeBody = JSON.stringify({ provider: 'codex', source: 'large.jsonl.zst', zstd: large.toString('base64') });
+  assert.ok(largeBody.length > 7.8 * 1024 * 1024 && largeBody.length < 8 * 1024 * 1024);
+  const accepted = await post({ source: 'large.jsonl.zst', zstd: large.toString('base64') });
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.session.messageCount, 1);
+  // The same body with one bad character gets the base64 sentence, not a server error.
+  const spoiled = await post({ source: 'spoiled.jsonl.zst', zstd: '*' + large.toString('base64').slice(1) });
+  assert.deepEqual(spoiled, { status: 400, body: { error: 'A compressed transcript must be sent as base64.' } });
+  const manyFrames = await post({ zstd: Buffer.concat(Array(1001).fill(stored(''))).toString('base64') });
+  assert.equal(manyFrames.status, 400);
+  assert.match(manyFrames.body.error, /^This compressed transcript has more than 1,000 zstd frames, .* import --provider codex <file>$/u);
 
   const sessions = await (await fetch(`${origin}/api/sessions`, { headers: auth })).json();
-  assert.equal(sessions.sessions.length, 1);
+  assert.deepEqual(sessions.sessions.map(session => session.source).sort(), ['large.jsonl.zst', 'rollout.jsonl.zst']);
 });
 
 // This runs only on a Node without zstd.

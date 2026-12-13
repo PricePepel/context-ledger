@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
 import { unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
-import { codexLine, sessionLines, sessionText, sessionZst, skippable, stored } from '../helpers/zstd-fixtures.mjs';
+import { codexLine, repeated, sessionLines, sessionText, sessionZst, skippable, stored } from '../helpers/zstd-fixtures.mjs';
 
 const asJsonl = (...records) => records.map(record => JSON.stringify(record)).join('\n');
 const claude = asJsonl(
@@ -248,6 +248,18 @@ test('I4: a cut-off compressed transcript is refused in the browser with a fixed
   await expect(page.getByText('Import failed. This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.', { exact: true })).toBeVisible();
   const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Vela cut-off'))).json();
   expect(listed.sessions).toEqual([]);
+});
+
+test('I4: a small compressed file that expands past 8 MiB is refused in the browser with the command-line hint', async ({ page }) => {
+  // Review round 2: the page must show the ledger's sentence, which names the way to import it.
+  test.skip(!zstdSupported, noZstd);
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  // A few hundred bytes of run-length blocks that expand to 8 MiB and one byte.
+  await page.getByLabel('Transcript file').setInputFiles({ name: 'expands.jsonl.zst', mimeType: 'application/zstd', buffer: repeated(0x20, 8 * 1024 * 1024 + 1) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Import failed. This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. '
+    + 'Import the file from the command line: import --provider codex <file>', { exact: true })).toBeVisible();
 });
 
 test('I4: on a Node without zstd the browser says which Node a compressed transcript needs', async ({ page, request }) => {
