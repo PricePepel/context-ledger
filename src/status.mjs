@@ -38,7 +38,7 @@ export const reasons = Object.freeze({
 });
 
 /** The body of a response as text, refused past `limit` bytes, before anything parses it. */
-async function cappedText(response, limit = maxAnswerBytes) {
+export async function cappedText(response, limit = maxAnswerBytes) {
   if (Number(response.headers.get('content-length')) > limit) throw new Error('too large');
   const chunks = [];
   let size = 0;
@@ -110,6 +110,7 @@ const anyTable = /^\[\[?\s*([^\]]*?)\s*\]\]?\s*(?:#.*)?$/u;
 const inlineEntry = new RegExp(String.raw`^${name}\s*(?:=\s*\{|\.)`, 'u');
 const dottedEntry = new RegExp(String.raw`^mcp_servers\s*\.\s*${name}\s*(?:=\s*\{|\.)`, 'u');
 const occurrences = (line, quote) => line.split(quote).length - 1;
+const multiLineValue = /^[^#]*?=\s*("{3}|'{3})(.*)$/u;
 
 /**
  * Whether Codex's config.toml registers the server: as a [mcp_servers.context-ledger]
@@ -131,7 +132,10 @@ function codexRegistered(text) {
     if (header) { table = header[1].replace(/\s+/gu, ''); continue; }
     if (table === 'mcp_servers' && inlineEntry.test(line)) return true;
     if (table === '' && dottedEntry.test(line)) return true;
-    open = ['"""', "'''"].find(quote => occurrences(line, quote) % 2 === 1) ?? null;
+    // Only a value that starts a multi-line string opens one; a comment or a one-line
+    // string holding three quotes does not (review round 2).
+    const opened = multiLineValue.exec(line);
+    open = opened && !opened[2].includes(opened[1]) ? opened[1] : null;
   }
   return false;
 }
@@ -191,7 +195,10 @@ async function modelServerStatus(env, fetchImpl) {
     if (!answer.answered) return { url, state: 'off', models: [], reason: reasons.notAnswering };
     if (!answer.ok) return { url, state: 'off', models: [], reason: reasons.unexpected };
     const models = modelIds(answer.body);
-    return models.length ? { url, state: 'ok', models } : { url, state: 'off', models, reason: reasons.noModels };
+    // Live as the swarm decides it: the first model listed (src/swarm.mjs models(); review round 2).
+    const first = answer.body?.data?.[0]?.id;
+    const usable = typeof first === 'string' && first.length > 0 && first.length <= maxModelIdLength;
+    return usable ? { url, state: 'ok', models } : { url, state: 'off', models, reason: reasons.noModels };
   }));
   const ok = servers.length > 0 && servers.every(server => server.state === 'ok');
   return ok ? { state: 'ok', source: setting.source, servers }

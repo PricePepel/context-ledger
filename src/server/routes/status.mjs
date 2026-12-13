@@ -9,8 +9,9 @@ import { collectStatus, statusVersion } from '../../status.mjs';
  */
 export function statusRoutes({ auth, env = process.env, fetchImpl = fetch }) {
   return [
-    { method: 'GET', path: '/api/status', handler: async ({ request, url }) => {
-      const port = Number(url.port);
+    { method: 'GET', path: '/api/status', handler: async ({ request }) => {
+      // The listening port itself: a URL drops a default port such as 80 (review round 2).
+      const port = request.socket.localPort;
       const via = auth().bearer(request) ? 'token' : 'browser';
       return { version: statusVersion, server: { state: 'ok', port, via }, ...await collectStatus({ env, fetchImpl }) };
     } },

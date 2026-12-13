@@ -3,7 +3,7 @@
 // probes from its own environment and says so. Every fix command is spelled by this copy
 // (installedCommand), never taken from the ledger's answer, and every line goes through
 // terminalLine (in printWelcome), so a model ID or a path cannot drive the terminal.
-import { checkedStatus, collectStatus, localPaths, statusVersion } from '../../status.mjs';
+import { cappedText, checkedStatus, collectStatus, localPaths, statusVersion } from '../../status.mjs';
 import { terminalJson } from '../../text.mjs';
 import { clientToken } from '../../token.mjs';
 import { installedCommand, printWelcome } from '../../welcome.mjs';
@@ -36,7 +36,7 @@ const agentNames = { claude: 'Claude Code', codex: 'Codex' };
  * undefined when no command fixes it (the sentence says what to change). Review round 1:
  * a fix that would fail (npm start on a port in use) is never printed.
  */
-async function askLedger(port, fetchImpl) {
+export async function askLedger(port, fetchImpl = fetch) {
   const { token, otherPort, exposed } = await clientToken(port);
   // A token goes only to the port its file names; an exposed one is not used at all.
   if (exposed) return { problem: 'The access token file can be read by other users, so it was not used; a restart writes a private one.', then: 'restart' };
@@ -57,9 +57,10 @@ async function askLedger(port, fetchImpl) {
   if (response.status === 401) return { problem: refusedToken };
   if (response.status === 404) return { problem: `The ledger on port ${port} is an older copy with no status route.`, then: 'restart' };
   if (!response.ok) return { problem: `The ledger on port ${port} returned HTTP ${response.status}.` };
-  // A parse error quotes the body: it is never shown.
-  const status = checkedStatus(await response.json().catch(() => undefined));
-  if (!status || status.server.port !== port) return { problem: `The ledger on port ${port} returned an unexpected status.` };
+  // A parse error quotes the body: it is never shown. The body is capped (review round 2),
+  // and an answer to the token must say it was read as the token.
+  const status = checkedStatus(await cappedText(response).then(JSON.parse).catch(() => undefined));
+  if (!status || status.server.port !== port || status.server.via !== 'token') return { problem: `The ledger on port ${port} returned an unexpected status.` };
   return { status };
 }
 
@@ -103,12 +104,13 @@ export function doctorLines(status, { fix, checkedBy, problem, then, paths: own 
     const run = modelServer.source === 'off' ? `Fix: ${fix.swarmOn}` : modelServer.reason === 'SWARM_URLS is not valid' ? `Fix: ${fix.swarmUrls}` : `Run: ${fix.vllm}`;
     lines.push({ text: `Model server: off${reasonText(modelServer)}. ${run}`, state: 'off' });
   }
+  const swarmRun = modelServer.source === 'off' ? `Fix: ${fix.swarmOn}` : modelServer.reason === 'SWARM_URLS is not valid' ? `Fix: ${fix.swarmUrls}` : `Run: ${fix.vllm}`;
   for (const entry of modelServer.servers) {
     lines.push({ text: `${entry.url}: ${entry.models.length ? entry.models.join(', ') : entry.reason ?? 'no model listed'}`, state: 'detail' });
   }
   lines.push(status.swarm.mode === 'live'
     ? { text: 'Swarm: ok, live runs use the model server.', state: 'ok' }
-    : { text: `Swarm: off, runs are simulated until a model server answers. ${modelServer.source === 'off' ? `Fix: ${fix.swarmOn}` : `Run: ${fix.vllm}`}`, state: 'off' });
+    : { text: `Swarm: off, runs are simulated until a model server answers. ${swarmRun}`, state: 'off' });
   const { hub } = status;
   const folder = paths.hub === undefined ? '' : ` in ${paths.hub}`;
   lines.push(hub.state === 'ok'
