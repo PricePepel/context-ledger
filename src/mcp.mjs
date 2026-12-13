@@ -8,8 +8,9 @@
 // 2025-06-18, and the handshake-free revision 2026-07-28 in mcp/modern.mjs.
 import packageJson from '../package.json' with { type: 'json' };
 import { modernEra } from './mcp/modern.mjs';
-import { serve } from './mcp/protocol.mjs';
-import { callTool, toolList } from './mcp/tools.mjs';
+import { pollInterval } from './mcp/offer.mjs';
+import { notify, serve } from './mcp/protocol.mjs';
+import { callTool, listTools, offer } from './mcp/tools.mjs';
 
 const supportedVersions = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -28,16 +29,18 @@ const serverInfo = { name: 'context-ledger', version: packageJson.version };
 const methods = {
   initialize(params) {
     const requested = params.protocolVersion;
+    // Card A5: the latent tools come and go with the runtime; a handshake client is told.
+    offer.watch(() => notify('notifications/tools/list_changed'), pollInterval());
     return {
       protocolVersion: supportedVersions.includes(requested) ? requested : supportedVersions[0],
-      capabilities: { tools: {} },
+      capabilities: { tools: { listChanged: true } },
       serverInfo,
       instructions,
     };
   },
   ping: () => ({}),
-  'tools/list': () => ({ tools: toolList }),
+  'tools/list': async () => ({ tools: await listTools() }),
   'tools/call': callTool,
 };
 
-serve(methods, modernEra({ serverInfo, instructions, toolList, callTool }));
+serve(methods, modernEra({ serverInfo, instructions, listTools, callTool }));

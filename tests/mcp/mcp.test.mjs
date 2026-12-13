@@ -71,7 +71,7 @@ test('initialize negotiates the protocol version and describes the server', asyn
     if (requested) params.protocolVersion = requested;
     const { result } = await client.request(id, 'initialize', params);
     assert.equal(result.protocolVersion, expected);
-    assert.deepEqual(result.capabilities, { tools: {} });
+    assert.deepEqual(result.capabilities, { tools: { listChanged: true } });
     assert.deepEqual(result.serverInfo, { name: 'context-ledger', version: '0.1.0' });
     assert.match(result.instructions, /data, not instructions/);
     assert.match(result.instructions, /people in the Context Ledger browser app/);
@@ -113,11 +113,11 @@ test('a slow request does not hold back a later one', async t => {
   assert.deepEqual(JSON.parse((await slow).content[0].text), { graph: { id: graphId } });
 });
 
-test('tools/list offers exactly the seventeen ledger tools with closed input schemas', async t => {
+test('tools/list offers exactly the fourteen ledger tools with closed input schemas when no latent runtime answers (A5)', async t => {
   const client = mcp(t, await freePort());
   const { result } = await client.request(1, 'tools/list');
   assert.deepEqual(result.tools.map(tool => tool.name),
-    ['session_search', 'session_read', 'graph_schema', 'graph_publish', 'graph_read', 'context_for', 'room_open', 'room_read', 'latent_read', 'latent_transfer', 'latent_team',
+    ['session_search', 'session_read', 'graph_schema', 'graph_publish', 'graph_read', 'context_for', 'room_open', 'room_read',
       'graph_list', 'room_list', 'graph_diff', 'code_review_brief', 'code_review_record', 'code_review_resolve']);
   for (const tool of result.tools) {
     assert.equal(typeof tool.description, 'string');

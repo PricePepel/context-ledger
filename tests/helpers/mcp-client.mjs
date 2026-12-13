@@ -6,9 +6,13 @@ import { join } from 'node:path';
 // A minimal stdio MCP client for tests: one JSON-RPC message per line in each direction.
 // Pass the test server's CONTEXT_LEDGER_DB so the adapter finds its token file; without
 // it the adapter looks at a path that does not exist, never at a real ledger's token.
+// Card A5 review: the latent offer's variables come only from the test, never the shell.
 export function startMcp(port, env = {}) {
+  const inherited = { ...process.env };
+  delete inherited.CONTEXT_LEDGER_LATENT_TEAM;
+  delete inherited.CONTEXT_LEDGER_LATENT_POLL_MS;
   const child = spawn(process.execPath, ['src/mcp.mjs'], {
-    env: { ...process.env, PORT: String(port), CONTEXT_LEDGER_DB: join(tmpdir(), 'context-ledger-no-ledger', 'none.sqlite'), ...env },
+    env: { ...inherited, PORT: String(port), CONTEXT_LEDGER_DB: join(tmpdir(), 'context-ledger-no-ledger', 'none.sqlite'), ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const messages = [];

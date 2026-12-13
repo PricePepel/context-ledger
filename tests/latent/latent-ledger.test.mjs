@@ -171,7 +171,8 @@ test('latent_team over MCP: one flattened unverified answer, and a clear message
     }
   });
   ledger = await startLedger({ CONTEXT_LEDGER_DB: join(directory, 'a.sqlite'), LATENT_URL: `http://127.0.0.1:${runtime.address().port}` });
-  client = startMcp(ledger.port, ledger.mcpEnv);
+  // Card A5: latent_team is served only with its flag.
+  client = startMcp(ledger.port, { ...ledger.mcpEnv, CONTEXT_LEDGER_LATENT_TEAM: '1' });
   const result = await client.call(1, 'latent_team', { question: 'Janet has 16 eggs...', latentSteps: 40 });
   assert.equal(result.isError, undefined, result.content[0].text);
   assert.equal(result.content[0].text,
@@ -181,7 +182,7 @@ test('latent_team over MCP: one flattened unverified answer, and a clear message
   await client.close();
 
   downLedger = await startLedger({ CONTEXT_LEDGER_DB: join(directory, 'b.sqlite'), LATENT_URL: 'http://127.0.0.1:9' });
-  client = startMcp(downLedger.port, downLedger.mcpEnv);
+  client = startMcp(downLedger.port, { ...downLedger.mcpEnv, CONTEXT_LEDGER_LATENT_TEAM: '1' });
   const down = await client.call(2, 'latent_team', { question: 'q' });
   assert.equal(down.isError, undefined);
   assert.match(down.content[0].text, /not running\. Answer the question yourself\./u);

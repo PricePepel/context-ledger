@@ -32,8 +32,8 @@ async function fakeLedger(t, respond) {
   return { port: server.address().port, requests };
 }
 
-function mcp(t, port) {
-  const client = startMcp(port);
+function mcp(t, port, env) { // env: card A5's latent flag, for a test that needs latent_team
+  const client = startMcp(port, env);
   t.after(async () => {
     if (client.child.exitCode === null) await client.close();
     assert.deepEqual(client.nonProtocol(), [], 'stdout must carry only JSON-RPC messages');
@@ -494,7 +494,7 @@ test('version skew, unknown cursors and the backstop give fixed errors', async t
     if (request.url === '/api/latent/team') return { body: { mode: 'latent-team', answer, receipt: null } };
     return { status: 404, body: { error: 'Not found.' } };
   });
-  const client = mcp(t, ledger.port);
+  const client = mcp(t, ledger.port, { CONTEXT_LEDGER_LATENT_TEAM: '1' });
   const error = async (id, name, args) => {
     const result = await client.call(id, name, args);
     assert.equal(result.isError, true);
@@ -566,7 +566,7 @@ const withoutProject = tool => {
 const cycleSize = tools => JSON.stringify(tools.filter(tool => cycleTools.includes(tool.name)).map(withoutProject)).length;
 
 test('review round 3: required arguments are those of 19f6522, and every new paging argument is optional', async t => {
-  const client = mcp(t, 9);
+  const client = mcp(t, (await fakeLedger(t, () => ({ body: { runtime: 'running' } }))).port, { CONTEXT_LEDGER_LATENT_TEAM: '1' }); // A5: all 14
   const { result } = await client.request(1, 'tools/list');
   const required = Object.fromEntries(result.tools.map(tool => [tool.name, tool.inputSchema.required ?? []]));
   assert.deepEqual(required, {
@@ -579,7 +579,7 @@ test('review round 3: required arguments are those of 19f6522, and every new pag
 });
 
 test('tools/list: the cycle\'s thirteen closed tools, at most 3,500 characters more than 19f6522, no settlement words or route', async t => {
-  const client = mcp(t, 9);
+  const client = mcp(t, (await fakeLedger(t, () => ({ body: { runtime: 'running' } }))).port, { CONTEXT_LEDGER_LATENT_TEAM: '1' }); // A5: all 14
   const { result } = await client.request(1, 'tools/list');
   const names = result.tools.map(tool => tool.name);
   assert.equal(new Set(names).size, names.length);
