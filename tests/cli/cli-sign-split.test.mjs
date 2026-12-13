@@ -34,8 +34,9 @@ test('H20f: sign.mjs exports exactly what cli.mjs calls', () => {
 test('H20f: sign.mjs imports only the modules listed for it, and reaches neither cli.mjs nor itself', () => {
   const text = readFileSync(signUrl, 'utf8');
   const staticImports = [...text.matchAll(/^import .* from '([^']+)';$/gmu)].map(match => match[1]);
-  assert.deepEqual(staticImports, ['../../handoff.mjs', '../../secrets.mjs', '../../sign.mjs', '../../text.mjs', '../common.mjs']);
-  assert.deepEqual(localImports(text), ['../../handoff.mjs', '../../secrets.mjs', '../../sign.mjs', '../../text.mjs', '../common.mjs']);
+  // W2 moved redactSession from secrets.mjs to redact-session.mjs (H18 budget).
+  assert.deepEqual(staticImports, ['../../handoff.mjs', '../../redact-session.mjs', '../../sign.mjs', '../../text.mjs', '../common.mjs']);
+  assert.deepEqual(localImports(text), ['../../handoff.mjs', '../../redact-session.mjs', '../../sign.mjs', '../../text.mjs', '../common.mjs']);
   const reached = reachable(signUrl);
   assert.ok(!reached.has(cliUrl.href), 'reaches cli.mjs');
   assert.ok(!reached.has(signUrl.href), 'in a cycle');
