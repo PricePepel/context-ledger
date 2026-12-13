@@ -1,0 +1,229 @@
+// Card E3: what is connected, for `context-ledger doctor` and GET /api/status. Every probe
+// here reads a file or asks a loopback address; none starts a program. Probed servers'
+// text never reaches a reason: reasons are fixed phrases, and model IDs are kept only when
+// they are short strings (they are escaped wherever they are printed).
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { homeOf } from './install/common.mjs';
+import { swarmSetting } from './swarm.mjs';
+
+export const statusVersion = 1;
+export const serverName = 'context-ledger';
+export const defaultLatentUrl = 'http://127.0.0.1:4320';
+export const maxModelIds = 20;
+export const maxModelIdLength = 200;
+const maxConfigBytes = 64 * 1024 * 1024;
+const maxAnswerBytes = 256 * 1024;
+const probeMs = 2500;
+export const partFile = /^[0-9a-f]{64}\.part$/u;
+
+/** Fixed reasons, the only ones a status may give. */
+export const reasons = Object.freeze({
+  notRegistered: 'not registered',
+  noConfig: 'no config file',
+  unreadableConfig: 'config not readable',
+  noHome: 'no home folder',
+  notAnswering: 'not answering',
+  unexpected: 'unexpected answer',
+  notLoopback: 'not a loopback address',
+  turnedOff: 'turned off (SWARM_URLS=off)',
+  badSetting: 'SWARM_URLS is not valid',
+  noModels: 'no model listed',
+  noFolder: 'no folder',
+  noParts: 'no mapper parts',
+  unreadableFolder: 'folder not readable',
+});
+
+/** The body of a response as text, refused past `limit` bytes, before anything parses it. */
+async function cappedText(response, limit = maxAnswerBytes) {
+  if (Number(response.headers.get('content-length')) > limit) throw new Error('too large');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    if (size > limit) throw new Error('too large');
+    chunks.push(chunk);
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), size));
+}
+
+/** GET a loopback URL as JSON: no redirect (it could leave this machine), a timeout and a size cap. */
+async function getJson(url, fetchImpl) {
+  let response;
+  try {
+    response = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(probeMs) });
+  } catch {
+    return { answered: false };
+  }
+  try {
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { answered: true, ok: false };
+    }
+    return { answered: true, ok: true, body: JSON.parse(await cappedText(response)) };
+  } catch {
+    return { answered: true, ok: false };
+  }
+}
+
+/** True for http://127.0.0.1, http://localhost or http://[::1] with no credentials. */
+export function loopbackUrl(text) {
+  let url;
+  try { url = new URL(text); } catch { return undefined; }
+  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password) return undefined;
+  return url.href.replace(/\/+$/u, '');
+}
+
+/** The home folder, or undefined when the environment names none. */
+function homeFolder(env, platform) {
+  try { return homeOf(env, platform); } catch { return undefined; }
+}
+
+async function readSmall(path) {
+  const info = await stat(path);
+  if (!info.isFile() || info.size > maxConfigBytes) throw Object.assign(new Error('not readable'), { code: 'EREAD' });
+  return readFile(path, 'utf8');
+}
+
+/** Claude Code's user config: CLAUDE_CONFIG_DIR/.claude.json, else ~/.claude.json. */
+export function claudeConfigPath(env, home) {
+  if (env.CLAUDE_CONFIG_DIR) return join(resolve(env.CLAUDE_CONFIG_DIR), '.claude.json');
+  return home === undefined ? undefined : join(home, '.claude.json');
+}
+
+/** Codex's config: CODEX_HOME/config.toml, else ~/.codex/config.toml. */
+export function codexConfigPath(env, home) {
+  if (env.CODEX_HOME) return join(resolve(env.CODEX_HOME), 'config.toml');
+  return home === undefined ? undefined : join(home, '.codex', 'config.toml');
+}
+
+// A TOML table header for the server, bare or quoted, with an optional comment after it.
+const codexTable = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:context-ledger|"context-ledger"|'context-ledger')[ \t]*\][ \t]*(?:#.*)?$/mu;
+
+/** Whether a config file's text registers the server, for each agent. */
+export const registered = {
+  claude(text) {
+    let data;
+    try { data = JSON.parse(text); } catch { return false; }
+    const servers = data?.mcpServers;
+    return Boolean(servers) && typeof servers === 'object' && Object.hasOwn(servers, serverName)
+      && Boolean(servers[serverName]) && typeof servers[serverName] === 'object';
+  },
+  codex: text => codexTable.test(text),
+};
+
+async function agentStatus(key, path) {
+  if (path === undefined) return { state: 'failed', config: null, reason: reasons.noHome };
+  let text;
+  try {
+    text = await readSmall(path);
+  } catch (error) {
+    return { state: 'failed', config: path, reason: error?.code === 'ENOENT' ? reasons.noConfig : reasons.unreadableConfig };
+  }
+  return registered[key](text) ? { state: 'ok', config: path } : { state: 'failed', config: path, reason: reasons.notRegistered };
+}
+
+async function latentStatus(env, fetchImpl) {
+  const setting = env.LATENT_URL ?? defaultLatentUrl;
+  const url = loopbackUrl(setting);
+  if (url === undefined) return { state: 'off', url: String(setting), reason: reasons.notLoopback };
+  const answer = await getJson(`${url}/latent/mappers`, fetchImpl);
+  if (!answer.answered) return { state: 'off', url, reason: reasons.notAnswering };
+  if (!answer.ok || !Array.isArray(answer.body?.pairs)) return { state: 'off', url, reason: reasons.unexpected };
+  return { state: 'ok', url, mappers: answer.body.pairs.length };
+}
+
+/** The model IDs a /models answer lists, kept only when each is a short non-empty string. */
+export function modelIds(body) {
+  const data = Array.isArray(body?.data) ? body.data : [];
+  return data.map(entry => entry?.id)
+    .filter(id => typeof id === 'string' && id.length > 0 && id.length <= maxModelIdLength)
+    .slice(0, maxModelIds);
+}
+
+async function modelServerStatus(env, fetchImpl) {
+  let setting;
+  try {
+    setting = swarmSetting(env.SWARM_URLS);
+  } catch {
+    return { state: 'off', source: 'set', servers: [], reason: reasons.badSetting };
+  }
+  if (setting.source === 'off') return { state: 'off', source: 'off', servers: [], reason: reasons.turnedOff };
+  const servers = await Promise.all(setting.urls.map(async url => {
+    const answer = await getJson(`${url}/models`, fetchImpl);
+    if (!answer.answered) return { url, state: 'off', models: [], reason: reasons.notAnswering };
+    if (!answer.ok) return { url, state: 'off', models: [], reason: reasons.unexpected };
+    const models = modelIds(answer.body);
+    return models.length ? { url, state: 'ok', models } : { url, state: 'off', models, reason: reasons.noModels };
+  }));
+  const ok = servers.length > 0 && servers.every(server => server.state === 'ok');
+  return ok ? { state: 'ok', source: setting.source, servers }
+    : { state: 'off', source: setting.source, servers, reason: servers.find(server => server.state !== 'ok')?.reason ?? reasons.notAnswering };
+}
+
+/** The mapper library folder, as latent_hub pull finds it: LATENT_HUB, else ~/.context-ledger/mappers. */
+export function hubFolder(env, home) {
+  const named = env.LATENT_HUB;
+  if (named) {
+    const expanded = home !== undefined && (named === '~' || /^~[\\/]/u.test(named)) ? join(home, named.slice(1)) : named;
+    return resolve(expanded);
+  }
+  return home === undefined ? undefined : join(home, '.context-ledger', 'mappers');
+}
+
+async function hubStatus(folder) {
+  if (folder === undefined) return { state: 'off', folder: null, parts: 0, reason: reasons.noHome };
+  let entries;
+  try {
+    entries = await readdir(folder, { withFileTypes: true });
+  } catch (error) {
+    return { state: 'off', folder, parts: 0, reason: error?.code === 'ENOENT' ? reasons.noFolder : reasons.unreadableFolder };
+  }
+  const parts = entries.filter(entry => entry.isFile() && partFile.test(entry.name)).length;
+  return parts ? { state: 'ok', folder, parts } : { state: 'off', folder, parts, reason: reasons.noParts };
+}
+
+/**
+ * Everything but the ledger line, probed at once. `fetchImpl` and `platform` are for tests.
+ */
+export async function collectStatus({ env = process.env, fetchImpl = fetch, platform = process.platform } = {}) {
+  const home = homeFolder(env, platform);
+  const [claude, codex, latent, modelServer, hub] = await Promise.all([
+    agentStatus('claude', claudeConfigPath(env, home)),
+    agentStatus('codex', codexConfigPath(env, home)),
+    latentStatus(env, fetchImpl),
+    modelServerStatus(env, fetchImpl),
+    hubStatus(hubFolder(env, home)),
+  ]);
+  const swarm = modelServer.state === 'ok' ? { state: 'ok', mode: 'live' } : { state: 'off', mode: 'simulated' };
+  return { agents: { claude, codex }, latent, modelServer, swarm, hub };
+}
+
+// The shape a ledger's answer must have before `doctor` prints anything from it.
+const states = new Set(['ok', 'failed', 'off']);
+const optional = new Set(['ok', 'off']);
+const reasonSet = new Set(Object.values(reasons));
+const isText = (value, max = 4096) => typeof value === 'string' && value.length <= max;
+const reasonOk = (section, ok) => (section.state === 'ok' ? section.reason === undefined : ok.has(section.state) && reasonSet.has(section.reason));
+const count = value => Number.isSafeInteger(value) && value >= 0;
+
+/** The status as a ledger sent it, checked field by field; undefined when anything is off. */
+export function checkedStatus(data) {
+  const { version, server, agents, latent, modelServer, swarm, hub } = data ?? {};
+  if (version !== statusVersion || server?.state !== 'ok' || !['token', 'browser'].includes(server.via) || !count(server.port)) return undefined;
+  for (const key of ['claude', 'codex']) {
+    const agent = agents?.[key];
+    if (!agent || !states.has(agent.state) || !(agent.config === null || isText(agent.config)) || !reasonOk(agent, states)) return undefined;
+  }
+  if (!latent || !optional.has(latent.state) || !isText(latent.url) || !reasonOk(latent, optional)) return undefined;
+  if (latent.state === 'ok' && !count(latent.mappers)) return undefined;
+  if (!modelServer || !optional.has(modelServer.state) || !['default', 'set', 'off'].includes(modelServer.source)
+    || !Array.isArray(modelServer.servers) || modelServer.servers.length > 64 || !reasonOk(modelServer, optional)) return undefined;
+  for (const entry of modelServer.servers) {
+    if (!entry || !optional.has(entry.state) || !isText(entry.url) || !reasonOk(entry, optional) || !Array.isArray(entry.models)
+      || entry.models.length > maxModelIds || !entry.models.every(id => isText(id, maxModelIdLength))) return undefined;
+  }
+  if (!swarm || !(swarm.state === 'ok' ? swarm.mode === 'live' : swarm.state === 'off' && swarm.mode === 'simulated')) return undefined;
+  if (!hub || !optional.has(hub.state) || !(hub.folder === null || isText(hub.folder)) || !count(hub.parts) || !reasonOk(hub, optional)) return undefined;
+  return data;
+}

@@ -6,6 +6,7 @@ import { GraphInputError } from './graph.mjs';
 import { LatentError, latentFiles, latentRead, latentTeam, latentTransfer } from './latent.mjs';
 import { contextParameters } from './scope.mjs';
 import { createSwarm } from './swarm.mjs';
+import { statusRoutes } from './server/routes/status.mjs';
 import { staticFiles, staticFileUrl } from './static-files.mjs';
 import { ConflictError, InputError, isProjectSlug, isProvider, openStore, projectSlugRule } from './store.mjs';
 import { codeLifetimeMs, createAuth, newToken, sessionHeader, sessionLifetimeMs, removeTokenFile, tokenFileFor, writeTokenFile } from './token.mjs';
@@ -297,6 +298,7 @@ const routes = [
     const input = await readJson(request, origin, 'A latent team run');
     return latentTeam(input, { latentUrl: latentUrl() });
   } },
+  ...statusRoutes({ auth: () => auth }), // Card E3: GET /api/status
   { method: 'GET', path: '/api/swarm', handler: () => swarm.config() },
   { method: 'GET', path: '/api/swarm/task', handler: () => swarm.task() },
   { method: 'POST', path: '/api/swarm/runs', handler: async ({ request, origin }) => {
