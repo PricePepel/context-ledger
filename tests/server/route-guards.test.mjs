@@ -19,6 +19,7 @@ const writes = [
   { method: 'POST', path: '/api/rooms', operation: 'Opening a room' },
   { method: 'POST', path: '/api/latent/read', operation: 'A latent read' },
   { method: 'POST', path: '/api/swarm/runs', operation: 'Starting a swarm run' },
+  { method: 'POST', path: '/api/code-reviews/rounds', operation: 'A review round' },
 ];
 
 function raw(port, { method, path, headers }) {
