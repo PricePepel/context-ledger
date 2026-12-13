@@ -1,7 +1,9 @@
 // X1: a stand-in for the claude and codex CLIs in tests. It reads the message on stdin,
 // answers every question id with the latest log line that shares the most words with the
 // question (or "unknown"), and reports usage proportional to the input, in the same shape
-// as the real CLI. It never calls a model. Usage: node fake-cli.mjs claude|codex [args...]
+// as the real CLI. It never calls a model. Usage: node fake-cli.mjs claude|codex [--limit-file <path>] [args...]
+import { existsSync } from 'node:fs';
+
 const kind = process.argv[2];
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -25,7 +27,11 @@ process.stdin.on('end', () => {
     ? [...input.matchAll(/^L(\d+) (.*)$/gm)].map(([, n, text]) => JSON.stringify({ entity: 'log', attribute: `L${n}`,
       value: text, scope: 'none', status: 'current', history: [], source: [`L${n}`] })).join('\n')
     : null;
-  const reply = memory ?? JSON.stringify(answers);
+  // `--limit-file <path>`: while that file exists, answer with a usage-limit notice instead (with usage
+  // reported, as the real CLI does), so tests can reach the limit and resume paths.
+  const flag = process.argv.indexOf('--limit-file');
+  const limited = flag > 0 && existsSync(process.argv[flag + 1]);
+  const reply = limited ? 'You’ve hit your usage limit. Try again later.' : memory ?? JSON.stringify(answers);
   const tokens = Math.ceil(input.length / 4);
   if (kind === 'claude') {
     const overhead = 1000;

@@ -140,13 +140,13 @@ test('P5c: the package is publishable, and the tarball holds only the allowlist'
   const brandFiles = ['docs/brand/tokens.css', 'docs/brand/ctm-logo.svg',
     ...['inter-tight.woff2', 'jersey-15.woff2', 'silkscreen.woff2', 'OFL-intertight.txt', 'OFL-jersey15.txt', 'OFL-silkscreen.txt'].map(name => `docs/brand/fonts/${name}`)];
   const brand = path => brandFiles.includes(path);
-  const allowed = path => ['LICENSE', 'README.md', 'package.json', 'rules/latent-rules.json'].includes(path)
+  const allowed = path => ['LICENSE', 'README.md', 'package.json', 'rules/latent-rules.json', 'rules/correction-kinds.json', 'rules/correction-routes.json'].includes(path)
     || ['bin/', 'src/', 'public/', 'schemas/'].some(prefix => path.startsWith(prefix)) || brand(path);
   assert.deepEqual(files.filter(path => !allowed(path)), []);
   for (const path of files.filter(path => !brand(path))) {
     assert.doesNotMatch(path, /(?:^|\/)(?:tests?|fixtures|docs|demo|runtime)\/|\.(?:sqlite|env|pem|key|token)$|(?:^|\/)\.env/u, path);
   }
-  for (const needed of ['bin/context-ledger.mjs', 'src/server.mjs', 'src/mcp.mjs', 'src/cli.mjs', 'public/index.html', 'schemas/semantic-graph-v2.schema.json']) {
+  for (const needed of ['bin/context-ledger.mjs', 'src/server.mjs', 'src/mcp.mjs', 'src/cli.mjs', 'public/index.html', 'schemas/semantic-graph-v2.schema.json', 'rules/correction-kinds.json', 'rules/correction-routes.json']) {
     assert.ok(files.includes(needed), needed);
   }
 });
