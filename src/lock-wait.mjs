@@ -11,7 +11,7 @@ export const busyTimeoutMs = 30_000;
 
 // What the server uses. It answers every request on one synchronous connection, so while
 // it waits for a lock no other request is answered, and its clients (the console, the
-// MCP server, the CLI) give up after 5 to 8 s. It keeps the wait it had: a request that
-// meets another process's long write fails with an error the person can retry, and the
-// server stays responsive.
+// MCP server, the CLI) give up after 5 to 8 s. It keeps the 5 s it had, so no request
+// blocks it longer than before H27. A request that meets a longer write still fails, and
+// a client with a 5 s deadline may give up before the server answers.
 export const serverBusyTimeoutMs = 5_000;
