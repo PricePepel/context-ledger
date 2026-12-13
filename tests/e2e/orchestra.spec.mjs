@@ -62,7 +62,8 @@ test('U13: a new task takes the suggested worker and waits in the queue', async 
   await expect(added).toContainText('codex/doctor-reports-the-task-cap');
   await expect(added).toContainText('GPT-6.1 Sol');
   await expect(added).toContainText('Claude Opus 5.5');
-  await expect(page.locator('#orchestra-capacity')).toContainText('3 of 3');
+  await expect(page.locator('#orchestra-capacity')).toContainText('3 of 3 slots in use, 0 free');
+  await expect(page.locator('#orchestra-slots')).toContainText('waits in the queue');
 });
 
 test('U13: tests decide readiness, and the review lane shows the AI verdict as advice', async ({ page }) => {
@@ -78,6 +79,10 @@ test('U13: tests decide readiness, and the review lane shows the AI verdict as a
   await expect(row.locator('.lane-tests')).toContainText('0 failed');
   await expect(row.locator('.lane-verdict')).toContainText('changes requested');
   await expect(row.locator('.lane-ready')).toContainText('Ready for a human merge');
+  // The board and the lane agree, and the card says what it needs from a person.
+  await expect(card(page, 'supersession-fields').locator('.task-needs')).toContainText('merge or close');
+  await expect(page.locator('#orchestra-needs')).toHaveText('1 task needs you');
+  await expect(column(page, 'green')).toContainText('Nothing is held');
 
   // The importer's tests failed once, so it went back to its worker.
   await expect(column(page, 'working').locator('.task-card[data-task="codex-importer-backfill"]')).toHaveCount(1);
@@ -87,11 +92,48 @@ test('U13: tests decide readiness, and the review lane shows the AI verdict as a
   await step.click();
   await step.click();
   await expect(column(page, 'green').locator('.task-card[data-task="worker-prompt-template"]')).toHaveCount(1);
-  await expect(card(page, 'worker-prompt-template').locator('.task-flag')).toContainText('test file');
+  await expect(card(page, 'worker-prompt-template').locator('.task-needs')).toContainText('test file');
+  // The importer passed on its second run: straight to ready, so the lane never says
+  // "ready" for a card the board still holds.
+  await expect(column(page, 'ready').locator('.task-card[data-task="codex-importer-backfill"]')).toHaveCount(1);
+  for (const row of await lane.locator('.lane-row').all()) {
+    const id = await row.getAttribute('data-task');
+    const ready = await row.locator('.lane-ready').getAttribute('data-ready');
+    await expect(card(page, id)).toHaveAttribute('data-stage', ready === 'true' ? 'ready' : /review|green/u);
+  }
   await expect(lane.locator('.lane-row[data-task="worker-prompt-template"] .lane-ready')).toContainText('Not ready');
   // For the PR and the docs: the panel after four steps (CONSOLE_SHOTS_DIR, like console.spec).
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator('#orchestra').screenshot({ path: `${process.env.CONSOLE_SHOTS_DIR ?? 'test-results/console'}/10-orchestration.png` });
+  const shots = process.env.CONSOLE_SHOTS_DIR ?? 'test-results/console';
+  await page.locator('#orchestra').screenshot({ path: `${shots}/10-orchestration.png` });
+  await page.locator('#orchestra-theme').click();
+  await page.locator('#orchestra').screenshot({ path: `${shots}/10-orchestration-light.png` });
+});
+
+test('U13: the panel is dark by default, and the Light/Dark switch is kept per browser', async ({ page }) => {
+  await page.goto(demoUrl);
+  const panel = page.locator('#orchestra');
+  const theme = page.locator('#orchestra-theme');
+  await expect(panel).toHaveAttribute('data-theme', 'dark');
+  await expect(theme).toHaveAttribute('aria-pressed', 'true');
+  const look = () => panel.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { background: style.backgroundColor, scheme: style.colorScheme };
+  });
+  expect(await look()).toEqual({ background: 'rgb(19, 19, 22)', scheme: 'dark' });
+  // Native controls follow the panel: the select is drawn dark, not white.
+  const select = await page.locator('#task-worker').evaluate(node => getComputedStyle(node).backgroundColor);
+  expect(select).toBe('rgb(28, 28, 33)');
+
+  await theme.click();
+  await expect(panel).toHaveAttribute('data-theme', 'light');
+  await expect(theme).toHaveAttribute('aria-pressed', 'false');
+  expect((await look()).scheme).not.toBe('dark');
+  await page.reload();
+  await expect(page.locator('#orchestra')).toHaveAttribute('data-theme', 'light');
+  await page.locator('#orchestra-theme').click();
+  await page.reload();
+  await expect(page.locator('#orchestra')).toHaveAttribute('data-theme', 'dark');
 });
 
 test('U13: merging a ready task frees a slot for the queue', async ({ page }) => {

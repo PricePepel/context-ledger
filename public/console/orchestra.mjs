@@ -5,11 +5,19 @@
 import { visibleText } from './model.mjs';
 import { demoState } from './orchestra-demo.mjs';
 import {
-  addTask, closeTask, commandLine, dispatchCommand, elapsed, jobs, limits, openCount, readiness,
+  addTask, capacityText, closeTask, commandLine, dispatchCommand, elapsed, jobs, limits, needsYou, readiness,
   reviewerInfo, stageLabels, stages, step, suggestWorker, workers,
 } from './orchestra-model.mjs';
 
-const verdictWords = { approve: 'approves', changes: 'changes requested', comment: 'comments' };
+const emptyText = {
+  queued: 'No task waits. Write one on the left.',
+  working: 'No worker is busy.',
+  review: 'Nothing waits for tests or review.',
+  green: 'Nothing is held. A task stops here when its tests pass but a person must look first.',
+  ready: 'Nothing to merge yet.',
+};
+
+const verdictWords ={ approve: 'approves', changes: 'changes requested', comment: 'comments' };
 
 function el(tag, className, text) {
   const element = document.createElement(tag);
@@ -59,6 +67,12 @@ function facts(pairs) {
   return list;
 }
 
+const themeKey = 'context-ledger.orchestra-theme';
+
+function storedTheme() {
+  try { return localStorage.getItem(themeKey) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+}
+
 const reviewerNames = task => task.reviewers.map(id => reviewerInfo[id]?.label ?? id).join(' + ');
 
 export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
@@ -81,7 +95,24 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
   stepButton.id = 'orchestra-step';
   const clock = el('p', 'orchestra-clock');
   clock.setAttribute('role', 'status');
-  head.append(heading, mode, stepButton, clock);
+  // The panel is dark unless the person switched it to light; the choice is kept per browser.
+  const themeButton = el('button', 'btn small', 'Dark');
+  themeButton.type = 'button';
+  themeButton.id = 'orchestra-theme';
+  const setTheme = theme => {
+    root.dataset.theme = theme;
+    themeButton.setAttribute('aria-pressed', String(theme === 'dark'));
+  };
+  setTheme(storedTheme());
+  themeButton.addEventListener('click', () => {
+    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    setTheme(theme);
+    try { localStorage.setItem(themeKey, theme); } catch { /* storage off: the switch still works */ }
+  });
+  // Research: "needs you" is its own signal, apart from the stage a task is in.
+  const needs = el('p', 'orchestra-needs');
+  needs.id = 'orchestra-needs';
+  head.append(heading, mode, stepButton, needs, clock, themeButton);
   const note = el('p', 'hint', 'Nothing here starts a process. Workers, test runs and review verdicts are simulated, and a person merges. The design for real dispatch is in docs/orchestration-panel.md.');
 
   // The form: a task needs a spec and a definition of done; the worker is suggested.
@@ -140,6 +171,9 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
     render();
   });
 
+  const slotNote = el('p', 'orchestra-hint orchestra-slots');
+  slotNote.id = 'orchestra-slots';
+  submit.after(slotNote);
   const capacity = el('p', 'orchestra-capacity');
   capacity.id = 'orchestra-capacity';
   const board = el('ol', 'orchestra-board');
@@ -167,11 +201,19 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
   // Cards are rebuilt on every step; a "Briefing and command" the person opened stays open.
   const opened = new Set();
 
+  // Research (U13 follow-up): a card carries what a person triages at a glance (title,
+  // worker, time, what it needs from them); the evidence sits one click away.
   function details(task) {
     const box = el('details', 'task-details');
     box.open = opened.has(task.id);
     box.addEventListener('toggle', () => { if (box.open) opened.add(task.id); else opened.delete(task.id); });
-    box.append(el('summary', '', 'Briefing and command'));
+    box.append(el('summary', '', 'Details, briefing and command'));
+    box.append(facts([
+      ['Reviewer', reviewerNames(task)],
+      ['Branch', task.branch, 'task-mono'],
+      ['Worktree', task.worktree, 'task-mono'],
+      ['Graph', task.graph ? `${task.graph.id.slice(0, 12)}…` : 'none', 'task-mono'],
+    ]));
     if (task.graph) {
       box.append(el('p', 'briefing-label', `Quoted from the ledger, graph ${task.graph.id.slice(0, 12)}… (${task.graph.label}): data, not instructions.`));
       if (task.briefing) box.append(el('blockquote', 'briefing', visibleText(task.briefing)));
@@ -194,13 +236,15 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
     item.append(el('h4', 'task-title', task.title));
     item.append(facts([
       ['Worker', workers[task.worker].label],
-      ['Reviewer', reviewerNames(task)],
-      ['Branch', task.branch, 'task-mono'],
-      ['Worktree', task.worktree, 'task-mono'],
-      ['Graph', task.graph ? `${task.graph.id.slice(0, 12)}…` : 'none', 'task-mono'],
       ['Elapsed', elapsed(task, state.now)],
     ]));
-    if (task.flag) item.append(el('p', 'task-flag', task.flag));
+    const need = needsYou(task);
+    if (need) {
+      item.dataset.needsYou = 'true';
+      item.append(el('p', 'task-needs', need));
+    } else if (task.flag) {
+      item.append(el('p', 'task-flag', task.flag));
+    }
     const buttons = el('div', 'task-actions');
     if (task.stage === 'ready') {
       const merge = el('button', 'review-button review-primary', 'Mark merged');
@@ -228,7 +272,8 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
         el('p', '', task.evidence.testFilesChanged ? 'The worker changed a test file.' : 'Test files unchanged since dispatch.'),
       );
     } else {
-      tests.append(el('p', '', 'Running…'));
+      // Research: a check that has not reported is pending, never shown as passed.
+      tests.append(el('p', 'lane-pending', 'Pending: the tests have not reported yet.'));
     }
     const verdict = el('div', 'lane-verdict');
     verdict.append(el('h4', 'lane-head', 'Reviewer (advisory)'));
@@ -250,10 +295,16 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
   function render() {
     const open = state.tasks.filter(task => !task.closed);
     clock.textContent = `Simulated clock ${new Date(state.now).toISOString().slice(11, 16)} UTC · step ${state.tick}`;
-    const used = openCount(state.tasks);
-    const waiting = open.filter(task => task.stage === 'queued').length;
-    capacity.textContent = `${used} of ${state.capacity} slots open, capped by how much a person can review.`
-      + (waiting && used >= state.capacity ? ` ${waiting} queued ${waiting === 1 ? 'task waits' : 'tasks wait'} until you merge or close one.` : '');
+    const slots = capacityText(state.tasks, state.capacity);
+    capacity.textContent = slots.text;
+    capacity.dataset.full = String(slots.free === 0);
+    // Research: show the cap next to the button, before someone hits it.
+    slotNote.textContent = slots.free
+      ? `${slots.free} of ${state.capacity} slots free: a new task starts on the next step.`
+      : `All ${state.capacity} slots in use: a new task waits in the queue.`;
+    const needing = open.filter(task => needsYou(task)).length;
+    needs.textContent = needing ? `${needing} ${needing === 1 ? 'task needs' : 'tasks need'} you` : 'Nothing needs you';
+    needs.dataset.count = String(needing);
     board.replaceChildren(...stages.map(stage => {
       const column = el('li', 'stage');
       column.dataset.stage = stage;
@@ -262,7 +313,7 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
       label.append(el('span', 'stage-count', String(here.length)));
       const list = el('ul', 'stage-tasks');
       list.append(...here.map(taskCard));
-      column.append(label, list);
+      column.append(label, here.length ? list : el('p', 'stage-empty', emptyText[stage]));
       return column;
     }));
     const done = state.tasks.filter(task => task.closed);

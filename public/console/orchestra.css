@@ -1,5 +1,46 @@
 /* Card U13: the orchestration preview. The console's tokens, frames and fonts. */
 .orchestra { border-top: 3px dotted var(--line); }
+
+/* Dark panel (the default; the head has a Light/Dark switch). Values are the brand's dark
+   set (docs/brand/tokens.css, .ctm-dark) plus two surfaces and a control edge. Every
+   colour is set again here, because the console computes its own names at :root.
+   tests/console/orchestra-theme.test.mjs checks the text and control pairs (WCAG AA). */
+.orchestra[data-theme="dark"] {
+  color-scheme: dark;
+  --o-bg: #131316;
+  --page: #1c1c21;
+  --paper: #26262d;
+  --ink: #f4f3f7;
+  --soft: #b7b4c0;
+  --line: #34343c;
+  --o-frame: #5d5b68;
+  --o-control: #74727f;
+  --o-bad: #ff8a8a;
+  --violet: #9e7bff;
+  --violet-deep: #723bfa;
+  --press: #34343c;
+  --peach: #3d2c12;
+  --ctm-pixel-lilac: #2b2342;
+  --ctm-link: #b9a2ff;
+  --ctm-button-fill: #9e7bff;
+  --ctm-button-fill-hover: #b9a2ff;
+  --ctm-button-text: #18181c;
+  --ctm-quoted: #7ccf8f;
+  --ctm-quoted-fill: #1d3a2a;
+  --ctm-inferred: #f2b049;
+  --ctm-inferred-fill: #3d2c12;
+  --frame: 0 -3px 0 0 var(--o-frame), 0 3px 0 0 var(--o-frame), -3px 0 0 0 var(--o-frame), 3px 0 0 0 var(--o-frame);
+  --frame-sm: 0 -2px 0 0 var(--o-frame), 0 2px 0 0 var(--o-frame), -2px 0 0 0 var(--o-frame), 2px 0 0 0 var(--o-frame);
+  background: var(--o-bg);
+  color: var(--ink);
+  accent-color: var(--violet);
+  scrollbar-color: var(--o-control) var(--page);
+}
+.orchestra[data-theme="dark"] .btn.solid { color: var(--ctm-button-text); }
+.orchestra[data-theme="dark"] .orchestra-form input, .orchestra[data-theme="dark"] .orchestra-form textarea,
+.orchestra[data-theme="dark"] .orchestra-form select { border-color: var(--o-control); background: var(--page); }
+.orchestra[data-theme="dark"] ::placeholder { color: var(--soft); }
+.orchestra[data-theme="dark"] ::selection { background: var(--violet-deep); color: var(--ink); }
 .orchestra[hidden] { display: none; }
 .orchestra-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 6px; }
 .orchestra-head .lab { margin-bottom: 0; }
@@ -59,3 +100,17 @@
   .orchestra-board { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
   .lane-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Research follow-up: a "needs you" signal apart from the stage, the cap shown before it
+   is hit, empty columns that explain themselves, and pending tests never shown as passed. */
+.orchestra-needs { font: 12px/1.6 var(--tiny); padding: 0 8px; box-shadow: var(--frame-sm); background: var(--ctm-quoted-fill); color: var(--ctm-quoted); }
+.orchestra-needs[data-count="0"] { background: transparent; color: var(--soft); }
+.orchestra-capacity[data-full="true"] { color: var(--ctm-inferred); }
+.orchestra-slots { margin-top: -2px; }
+.task-card[data-needs-you="true"] { box-shadow: var(--frame-sm), inset 4px 0 0 0 var(--ctm-quoted); padding-left: 10px; }
+.stage[data-stage="green"] .task-card[data-needs-you="true"] { box-shadow: var(--frame-sm), inset 4px 0 0 0 var(--ctm-inferred); }
+.task-needs { margin: 4px 0 0; padding: 2px 4px; font-weight: 600; background: var(--ctm-quoted-fill); color: var(--ctm-quoted); }
+.stage[data-stage="green"] .task-needs { background: var(--ctm-inferred-fill); color: var(--ctm-inferred); }
+.task-details .task-facts { margin: 4px 0 6px; }
+.stage-empty { margin: 0; padding: 4px 2px; color: var(--soft); font-size: 12px; }
+.lane-pending { color: var(--soft); font-style: italic; }

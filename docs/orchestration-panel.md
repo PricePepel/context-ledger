@@ -21,9 +21,10 @@ The panel is an **Orchestration** section of `/console/?demo`. Like the P3 revie
 | --- | --- |
 | New task | A title, a short spec and a definition of done, all required, with the same hidden-character rule as review labels. A kind of job (plan or design, implement, lookup or mechanical edit, research, tightly sequential) and a "cost matters" box. |
 | Suggested worker | Taken from section 3 of the orchestration plan, with the reason beside it. The person can pick another one. The reviewer follows from the worker: Claude Opus 5.5 reviews Codex code; Codex plus a fresh Claude session review Claude code. |
-| Task board | Five stages: queued, working, in review, tests green, ready for a human merge. Each card shows the worker, the reviewer, the branch, the worktree, the latest cited graph and the elapsed time on the simulated clock. |
-| Capacity | At most three tasks open at once (working, in review, tests green or ready), the plan's "start with 2-3". A fourth waits and the queue says why. A person frees a slot by marking a ready task merged, or by closing a task. |
-| Review lane | For tasks in review, tests green or ready: the test command and its counts, and whether the worker changed a test file, next to the reviewer's verdict. The lane says the verdict is advice and a person merges. |
+| Task board | Five stages: queued, working, in review, tests green, ready for a human merge. A card shows what a person triages at a glance: the title, the worker, the elapsed time on the simulated clock, and a "Needs you" line when it waits on a person (merge or close a ready task; look at a held one). The reviewer, branch, worktree and latest cited graph sit under **Details, briefing and command**, one click away. An empty column says what would appear in it. |
+| Capacity | At most three tasks open at once (working, in review, tests green or ready), the plan's "start with 2-3". A fourth waits and the queue says why. A person frees a slot by marking a ready task merged, or by closing a task. The board says "3 of 3 slots in use, 0 free", and the line under **Queue task** says before you submit whether a new task starts or waits. The head counts the tasks that need you. |
+| Review lane | For tasks in review, tests green or ready: the test command and its counts, and whether the worker changed a test file, next to the reviewer's verdict. The lane says the verdict is advice and a person merges. Tests that have not reported say "Pending", never anything that reads as passed. |
+| Theme | The panel is dark by default (the brand's dark set, `.ctm-dark` in `docs/brand/tokens.css`, plus two surfaces and a control edge); a **Dark** switch in its head turns it light, and the browser keeps the choice. `color-scheme: dark` draws the native controls dark. A node test checks every text pair at 4.5:1 and control edges at 3:1 (WCAG 2.2 AA). The rest of the console stays light, as card U6 approved it. |
 | Briefing | The `context_for` text a worker would get, shown as a quote labelled with its graph ID and "data, not instructions", with hidden characters escaped. One demo briefing holds an injected instruction, to show it displayed and not followed. |
 | Dispatch preview | The exact command a future server would run for the task, and the prompt it would send on standard input. |
 
@@ -36,7 +37,15 @@ A task becomes ready for a human merge when, and only when:
 1. its tests ran and none failed, and
 2. the worker changed no file under the test paths it was given.
 
-The reviewer's verdict is shown and never consulted. Failing tests send the task back to its worker. A changed test file holds the task at tests green with a flag for a person. This is the plan's "Opus 5.5 at high effort still accepted 41% of plausible-but-wrong patches" turned into code: the gate is the tests and the person, and the reviewer adds coverage.
+The reviewer's verdict is shown and never consulted. Failing tests send the task back to its worker. The check runs as the tests come back: a task that passes goes straight to ready, so the board and the review lane never disagree. A changed test file holds the task at tests green, marked "Needs you" with the reason. This is the plan's "Opus 5.5 at high effort still accepted 41% of plausible-but-wrong patches" turned into code: the gate is the tests and the person, and the reviewer adds coverage.
+
+### What the UI research changed (2026-12-12)
+
+Two research passes looked at shipping multi-agent dashboards (GitHub Copilot agent sessions and mission control, Devin, Claude Code's agent view, VS Code's Agents window, Jules, Vibe Kanban) and at dark-mode guidance (MDN, web.dev, Material, WCAG 2.2). What the panel took, and what it left:
+
+- **Taken:** a "needs you" signal apart from the stage (Devin, Claude Code agent view, VS Code's inbox); a short card with the evidence one click away; the cap shown before you hit it; pending checks never shown as passed (Devin's Checks tab); the AI review labelled advisory and kept beside the tests (Copilot code review leaves a comment that never counts toward approval); empty columns that explain themselves; `color-scheme`, no pure black, lighter surfaces for elevation, desaturated accents, 4.5:1 text and 3:1 control edges.
+- **Left for real dispatch:** live logs and steering on a task, a diff-size pill, line comments that send a task back, and findings sorted by severity. A simulation has none of these to show.
+- **Left out:** keyboard shortcuts such as j/k, and a three-way system/light/dark switch. The panel is dark because Ruslan asked for it; the switch only offers light.
 
 ## 3. Real dispatch (designed, not built)
 

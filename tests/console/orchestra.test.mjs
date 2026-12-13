@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demoState } from '../../public/console/orchestra-demo.mjs';
 import {
-  addTask, checkTask, closeTask, defaultCapacity, dispatchCommand, elapsed, fence, jobs, openCount,
-  readiness, reviewersFor, slugOf, stages, step, suggestWorker, workerEnv, workerPrompt, workers,
+  addTask, capacityText, checkTask, closeTask, defaultCapacity, dispatchCommand, elapsed, fence, jobs, needsYou,
+  openCount, readiness, reviewersFor, slugOf, stages, step, suggestWorker, workerEnv, workerPrompt, workers,
 } from '../../public/console/orchestra-model.mjs';
 
 const rlo = String.fromCodePoint(0x202e);
@@ -106,9 +106,11 @@ test('U13: the simulation sends failing tests back to the worker and holds a cha
   const advisory = find('supersession-fields');
   assert.equal(advisory.stage, 'ready');
   assert.equal(advisory.verdicts[0].verdict, 'changes');
-  // Failing tests once: back to working, then green, then ready.
+  // Failing tests once: back to working, then straight to ready once they pass (the
+  // readiness check runs as the tests come back, so tests green only holds tasks).
   const importer = seen.get('codex-importer-backfill').join(' ');
-  assert.match(importer, /review working .*review green ready/u);
+  assert.match(importer, /review working .*review ready/u);
+  assert.doesNotMatch(importer, /green/u);
   assert.equal(find('codex-importer-backfill').evidence.failed, 0);
   // A worker that changed a test file is held at green with a flag for a person.
   const prompt = find('worker-prompt-template');
@@ -117,6 +119,36 @@ test('U13: the simulation sends failing tests back to the worker and holds a cha
   // Three open tasks fill the slots, so the fourth waits.
   assert.equal(openCount(state.tasks), 3);
   assert.equal(find('summarise-review-findings').stage, 'queued');
+});
+
+test('U13: the board and the review lane never disagree about readiness', () => {
+  let state = demoState();
+  for (let i = 0; i < 8; i += 1) {
+    state = step(state);
+    for (const task of state.tasks.filter(item => !item.closed)) {
+      if (task.stage === 'ready') assert.equal(readiness(task).ready, true, `${task.id} ready at step ${i + 1}`);
+      if (task.stage === 'green') assert.equal(readiness(task).ready, false, `${task.id} held at step ${i + 1}`);
+    }
+  }
+});
+
+test('U13: capacity is said as slots in use and free, and a task says when it needs a person', () => {
+  let state = demoState();
+  const full = capacityText(state.tasks, state.capacity);
+  assert.deepEqual([full.used, full.free, full.waiting], [3, 0, 1]);
+  assert.match(full.text, /^3 of 3 slots in use, 0 free\./u);
+  assert.match(full.text, /1 queued task waits/u);
+  assert.doesNotMatch(full.text, /slots open/u);
+  const roomy = capacityText([], 3);
+  assert.match(roomy.text, /^0 of 3 slots in use, 3 free\./u);
+  assert.doesNotMatch(roomy.text, /waits/u);
+
+  assert.equal(needsYou(state.tasks.find(task => task.stage === 'working')), null);
+  for (let i = 0; i < 4; i += 1) state = step(state);
+  const find = id => state.tasks.find(task => task.id === id);
+  assert.match(needsYou(find('supersession-fields')), /merge or close/u);
+  assert.match(needsYou(find('worker-prompt-template')), /test file/u);
+  assert.equal(needsYou({ ...find('supersession-fields'), closed: 'merged' }), null);
 });
 
 test('U13: a slot frees only when a person merges or closes a task', () => {

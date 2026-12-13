@@ -85,6 +85,25 @@ const openStages = new Set(['working', 'review', 'green', 'ready']);
 /** Tasks that hold a slot: started and not yet merged or closed by a person. */
 export const openCount = tasks => tasks.filter(task => !task.closed && openStages.has(task.stage)).length;
 
+/** Slots in use and free, in words that cannot be read the wrong way round. */
+export function capacityText(tasks, capacity) {
+  const used = openCount(tasks);
+  const free = Math.max(0, capacity - used);
+  const waiting = tasks.filter(task => !task.closed && task.stage === 'queued').length;
+  let text = `${used} of ${capacity} slots in use, ${free} free. The cap is how much one person can review.`;
+  if (waiting && !free) text += ` ${waiting} queued ${waiting === 1 ? 'task waits' : 'tasks wait'} until you merge or close one.`;
+  return { used, free, waiting, text };
+}
+
+/** What a task needs from a person now, or null when it needs nothing. */
+export function needsYou(task) {
+  if (!task || task.closed) return null;
+  if (task.stage === 'ready') return 'Needs you: read the evidence, then merge or close.';
+  // Held at tests green: the readiness check said why (a changed test file, or no test passed).
+  if (task.stage === 'green') return `Needs you: ${readiness(task).reasons[0] ?? 'the readiness check did not pass.'}`;
+  return null;
+}
+
 export const testCommand = 'npm run -s test:unit';
 const passingRun = { passed: 24, failed: 0 };
 
@@ -144,8 +163,11 @@ function advanceTask(task, now) {
     const evidence = { command: task.testCommand, passed: run.passed, failed: run.failed, testFilesChanged: task.sim.touchesTests };
     const reviewed = { ...next, ticks: 0, attempts: task.attempts + 1, evidence, verdicts: task.sim.verdicts };
     if (run.failed > 0) return { ...reviewed, stage: 'working', flag: `${run.failed} ${run.failed === 1 ? 'test failed' : 'tests failed'}: back to the worker.` };
-    const { reasons } = readiness(reviewed);
-    return { ...reviewed, stage: 'green', flag: reasons[0] ?? null };
+    // Readiness is checked as the tests come back, so the board and the review lane never
+    // disagree: a task that passes goes to ready now; one that does not is held at tests
+    // green, flagged for a person.
+    const { ready, reasons } = readiness(reviewed);
+    return ready ? { ...reviewed, stage: 'ready', flag: null } : { ...reviewed, stage: 'green', flag: reasons[0] };
   }
   if (task.stage === 'green') {
     const { ready, reasons } = readiness(task);
