@@ -313,6 +313,9 @@ test('I4: POST /api/import takes a compressed transcript as base64 and answers 4
   const accepted = await post({ source: 'large.jsonl.zst', zstd: large.toString('base64') });
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.session.messageCount, 1);
+  // Review round 4: and the message stored is the one sent, on its line.
+  const stored1 = await (await fetch(`${origin}/api/sessions/${accepted.body.session.id}`, { headers: auth })).json();
+  assert.deepEqual(stored1.session.messages.map(({ role, text, line }) => ({ role, text, line })), [{ role: 'user', text: 'Large compressed request, synthetic.', line: 1 }]);
   // The same body with one bad character gets the base64 sentence, not a server error.
   const spoiled = await post({ source: 'spoiled.jsonl.zst', zstd: '*' + large.toString('base64').slice(1) });
   assert.deepEqual(spoiled, { status: 400, body: { error: 'A compressed transcript must be sent as base64.' } });

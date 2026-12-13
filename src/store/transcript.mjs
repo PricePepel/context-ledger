@@ -219,8 +219,13 @@ async function* transcriptBytes(chunks, inflateLimit) {
     if (isZstd(head)) yield* inflate(whole(), { limit: inflateLimit });
     else yield* whole();
   } finally {
-    // The reader stopped early or failed: end the file's stream too, as for await would.
-    await iterator.return?.();
+    // The reader stopped early or failed: end the file's stream too, as for await would. A
+    // failure to end it must not replace the error already on its way.
+    try {
+      await iterator.return?.();
+    } catch {
+      // Nothing more to do with a stream that cannot be closed.
+    }
   }
 }
 

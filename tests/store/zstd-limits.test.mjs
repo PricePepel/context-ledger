@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { InputError, openStore } from '../../src/store.mjs';
+import { damagedZstd, inflate, inflateSync } from '../../src/store/zstd.mjs';
+import {
+  fileOf, frameOf, inflated, sessionLines, sessionZst, skippable, stored, tooLargeFile, zstdTest as test,
+} from '../helpers/zstd-fixtures.mjs';
+
+// Card I4: the limits of the zstd decompressor (bytes as stored and decompressed, frames),
+// and what happens to the stream of chunks when it stops. Synthetic text only. Frames and
+// damage are tested in zstd-frames.test.mjs.
+const text = bytes => Buffer.from(bytes).toString('utf8');
+
+test('I4: the limit is on the whole file, as stored and once decompressed, at the byte', async () => {
+  // Review round 4. Each of these frames is twenty bytes as stored and expands to eight.
+  const eight = stored('abcdefgh');
+  assert.equal(eight.length, 20);
+  const tooLarge = error => error instanceof InputError && error.message === tooLargeFile;
+  const both = async (file, options) => {
+    const whole = text(inflateSync(file, options));
+    assert.equal(text(await inflated([file], options)), whole);
+    assert.equal(text(await inflated([...file].map(byte => Buffer.from([byte])), options)), whole);
+    return whole;
+  };
+  const neither = async (file, options) => {
+    assert.throws(() => inflateSync(file, options), tooLarge);
+    await assert.rejects(inflated([file], options), tooLarge);
+    await assert.rejects(inflated([...file].map(byte => Buffer.from([byte])), options), tooLarge);
+  };
+  // As stored: at the limit it decompresses, one byte under the file's size it does not.
+  assert.equal(await both(eight, { limit: 20 }), 'abcdefgh');
+  await neither(eight, { limit: 19 });
+  // Skippable frames count as stored bytes, wherever they are: 8 + 20 + 9 = 37 bytes.
+  const padded = Buffer.concat([skippable(''), eight, skippable('x')]);
+  assert.equal(await both(padded, { limit: 37 }), 'abcdefgh');
+  await neither(padded, { limit: 36 });
+  // Decompressed: the room left after the frames before, not the limit again for each
+  // frame. A run-length frame is small as stored: 13 bytes for 5,000.
+  const run = frameOf([0xa0, 0x88, 0x13, 0x00, 0x00], [[1, 5000, [0x63], true]]);
+  assert.equal(text(inflateSync(run)), 'c'.repeat(5000));
+  const three = Buffer.concat([run, run, run]);
+  assert.equal((await both(three, { limit: 15_000 })).length, 15_000);
+  await neither(three, { limit: 14_999 });
+  // Each frame alone fits in 10,000; together they do not.
+  await neither(three, { limit: 10_000 });
+  // Two frames of raw blocks are larger as stored than their text: 636 bytes for 600.
+  const two = Buffer.concat([stored('a'.repeat(300)), stored('b'.repeat(300))]);
+  assert.equal(two.length, 636);
+  assert.equal(await both(two, { limit: 636 }), 'a'.repeat(300) + 'b'.repeat(300));
+  await neither(two, { limit: 635 });
+});
+
+test('I4: a file of more frames than the limit is refused, and empty frames cost no memory', async t => {
+  // Review round 2: every frame is a decoder call, whatever it expands to.
+  const empty = stored('');
+  const many = count => Buffer.concat(Array(count).fill(empty));
+  const tooMany = error => error instanceof InputError && error.message === 'This compressed transcript has more than 1,000,000 zstd frames, more than an import reads.';
+  assert.equal(inflateSync(many(50), { frames: 50 }).length, 0);
+  assert.throws(() => inflateSync(many(51), { frames: 50 }), tooMany);
+  assert.equal((await inflated([many(50)], { frames: 50 })).length, 0);
+  await assert.rejects(inflated([many(51)], { frames: 50 }), tooMany);
+  // Skippable frames count: each is walked. Frames with text among empty ones still give it.
+  assert.throws(() => inflateSync(Buffer.concat([many(25), ...Array(26).fill(skippable(''))]), { frames: 50 }), tooMany);
+  const mixed = Buffer.concat([many(10), stored('a\n'), many(10), stored('b\n')]);
+  assert.equal(text(inflateSync(mixed)), 'a\nb\n');
+  assert.equal(text(await inflated([mixed])), 'a\nb\n');
+  // Through a file, with the importer's own limit left alone: a thousand empty frames and one transcript.
+  const path = await fileOf(t, 'frames.jsonl.zst', Buffer.concat([many(1000), sessionZst]));
+  const store = openStore(':memory:');
+  assert.equal((await store.importTranscriptFile({ provider: 'codex', path })).messageCount, sessionLines.length);
+  store.close();
+});
+
+test('I4: an error while the file is read is passed on as it is, not reported as damage', async () => {
+  const failure = new Error('synthetic read error');
+  const failing = at => (async function* chunks() {
+    yield sessionZst.subarray(0, at);
+    throw failure;
+  })();
+  for (const at of [2, 4, 200]) {
+    const seen = [];
+    const reading = (async () => { for await (const chunk of inflate(failing(at))) seen.push(chunk); })();
+    await assert.rejects(reading, error => error === failure);
+  }
+});
+
+test('I4: a refusal ends the stream of chunks it was given, and pulls no chunk after it', async () => {
+  // Review round 4: the first frame is refused when its last byte arrives (it states more
+  // than the limit), so the chunk after it must never be asked for.
+  let ended = false;
+  let pulledAfter = false;
+  const chunks = (async function* each() {
+    try {
+      for (const byte of sessionZst) yield Buffer.from([byte]);
+      pulledAfter = true;
+      yield stored('never read');
+    } finally {
+      ended = true;
+    }
+  })();
+  await assert.rejects((async () => {
+    for await (const chunk of inflate(chunks, { limit: 1000 })) assert.fail(String(chunk.length));
+  })(), { message: tooLargeFile });
+  assert.equal(ended, true);
+  assert.equal(pulledAfter, false);
+});
+
+test('I4: a stream that cannot be closed does not replace the error already on its way', async () => {
+  // Review round 4: the read error, the damage and the size refusal reach the caller, not "close".
+  const failure = new Error('synthetic read error');
+  const unclosable = (chunks, error) => ({
+    [Symbol.asyncIterator]() {
+      const pending = [...chunks];
+      return {
+        next: async () => {
+          if (pending.length) return { done: false, value: pending.shift() };
+          if (error) throw error;
+          return { done: true, value: undefined };
+        },
+        return: async () => { throw new Error('close'); },
+      };
+    },
+  });
+  const read = async (source, options) => { for await (const chunk of inflate(source, options)) assert.ok(chunk.length >= 0); };
+  await assert.rejects(read(unclosable([sessionZst.subarray(0, 100)], failure)), error => error === failure);
+  await assert.rejects(read(unclosable([sessionZst.subarray(0, 100)])), { message: damagedZstd });
+  await assert.rejects(read(unclosable([sessionZst, stored('x')], failure), { limit: 1000 }), { message: tooLargeFile });
+  // And a file that is read to its end is not failed by it.
+  await read(unclosable([sessionZst]));
+});

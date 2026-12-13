@@ -24,10 +24,10 @@ export const isZstd = bytes => bytes.length >= 4 && (
 export const damagedZstd = 'This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.';
 const damaged = () => new InputError(damagedZstd);
 
-// What a compressed file may be, compressed and once decompressed. A frame is held whole
-// while it is decompressed, and Codex writes one frame a file, so this also bounds the
-// memory an import takes. The I1 limits on a line and on a session's messages apply to the
-// decompressed text as well.
+// What a compressed file may be: this many bytes as stored, every frame counted, and this
+// many once decompressed. A frame is held whole while it is decompressed, and Codex writes
+// one frame a file, so this also bounds the memory an import takes. The I1 limits on a line
+// and on a session's messages apply to the decompressed text as well.
 export const maxInflatedFileBytes = 1024 * 1024 * 1024;
 const fileTooLarge = 'This compressed transcript is over 1 GiB, as stored or once decompressed, more than an import reads.';
 // Each frame is a decoder call, so the number of frames is bounded as well as the bytes
@@ -57,9 +57,9 @@ const pieceBytes = 64 * 1024;
  *
  * Bytes that are not a frame are refused as damage. So is what the format forbids and
  * libzstd's two decoders (one pass, and streamed) do not agree on: a block larger than the
- * frame allows, a compressed block with no content, and a run-length block of no bytes
- * (review rounds 2 and 3). A frame that asks for a window above 128 MiB or names a
- * dictionary is refused with a sentence of its own.
+ * frame allows, and a compressed block with no content (review rounds 2 and 3). A frame
+ * that asks for a window above 128 MiB or names a dictionary is refused with a sentence of
+ * its own.
  */
 function frameWalker() {
   // A small field being collected (magic, header bytes, a block header), or content skipped.
@@ -146,10 +146,10 @@ function frameWalker() {
       lastBlock = (header & 1) === 1;
       const type = (header >> 1) & 3;
       // For a raw or compressed block the size is its content's; for a run-length block
-      // (type 1) it is what its one byte expands to. Type 3 is reserved.
+      // (type 1) it is how often its one byte repeats, which may be never. Type 3 is reserved.
       const size = header >> 3;
-      // A compressed block holds at least its literals and sequences headers.
-      if (type === 3 || size > blockLimit || (type !== 0 && size === 0)) throw damaged();
+      // A compressed block (type 2) holds at least its literals and sequences headers.
+      if (type === 3 || size > blockLimit || (type === 2 && size === 0)) throw damaged();
       skip = type === 1 ? 1 : size;
       stage = 'content';
       if (skip === 0) afterContent();
@@ -211,11 +211,12 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
 
   /**
    * Decompresses a whole file held in memory, of one or more frames. More than limit
-   * bytes, compressed or decompressed, is refused with the tooLarge sentence, and more
-   * than frames frames with the tooManyFrames sentence.
+   * bytes, as stored (skippable frames too) or decompressed, is refused with the tooLarge
+   * sentence, and more than frames frames with the tooManyFrames sentence.
    */
   function inflateSync(bytes, { limit = maxInflatedFileBytes, tooLarge = fileTooLarge, frames = maxFileFrames, tooManyFrames = fileTooManyFrames } = {}) {
     requireSupport();
+    if (bytes.length > limit) throw new InputError(tooLarge);
     const parts = [];
     let total = 0;
     let count = 0;
@@ -247,10 +248,14 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
     let walker = null;
     let held = [];
     let heldBytes = 0;
+    let stored = 0;
     let total = 0;
     let count = 0;
     try {
       for (let next = await input.next(); !next.done; next = await input.next()) {
+        // The same bound as inflateSync's, met as the file is read: skippable frames count.
+        stored += next.value.length;
+        if (stored > limit) throw new InputError(tooLarge);
         for (let bytes = next.value; bytes.length;) {
           if (walker === null) {
             count += 1;
@@ -262,8 +267,6 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
           if (!walker.skippable) {
             held.push(bytes.subarray(0, used));
             heldBytes += used;
-            // No frame within the limit is this large compressed: stop collecting it.
-            if (heldBytes > limit + maxBlockBytes) throw new InputError(tooLarge);
           }
           bytes = bytes.subarray(used);
           if (!walker.ended) continue;
@@ -280,8 +283,13 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
       // The file ended inside a frame.
       if (walker !== null) throw damaged();
     } finally {
-      // The reader stopped early or the file was refused: end the chunks too, as for await would.
-      await input.return?.();
+      // The reader stopped early or the file was refused: end the chunks too, as for await
+      // would. A failure to end them must not replace the error already on its way.
+      try {
+        await input.return?.();
+      } catch {
+        // Nothing more to do with a stream that cannot be closed.
+      }
     }
   }
 

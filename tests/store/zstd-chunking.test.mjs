@@ -55,8 +55,6 @@ test('I4 review: the frames the reviews named decompress, or are refused, the sa
   const rng = random(3);
   const named = {
     'a raw block larger than its window': frameOf([0x00, 0x00], [[0, 1111, Buffer.alloc(1111, 0x20), true]]),
-    'a run-length block of no bytes, stated size zero': frameOf([0x20, 0x00], [[1, 0, [0x41], true]]),
-    'the same after a transcript and a skippable frame': Buffer.concat([skippable('x'.repeat(40)), sessionZst, frameOf([0x20, 0x00], [[1, 0, [0x41], true]])]),
     'an empty compressed block': frameOf([0x00, 0x00], [[2, 0, [], true]]),
     'a stated size with an empty last block': frameOf([0xa0, 0x40, 0x0d, 0x03, 0x00], [[0, 0, [], true]]),
     'a frame followed by bytes that are not a frame': Buffer.concat([sessionZst, Buffer.from('abcd')]),
@@ -69,6 +67,9 @@ test('I4 review: the frames the reviews named decompress, or are refused, the sa
     'the library frame with a checksum': sessionZstChecksum,
     'raw blocks of seven bytes': stored(sessionText, { blockSize: 7 }),
     'three frames and skippable frames': Buffer.concat([skippable('a'), sessionZst, skippable(''), stored('x\n'), sessionZstChecksum]),
+    // Review rounds 3 and 4: a run-length block of no bytes is allowed, and reads the same however it arrives.
+    'a run-length block of no bytes, stated size zero': frameOf([0x20, 0x00], [[1, 0, [0x41], true]]),
+    'the same after a skippable frame and a transcript': Buffer.concat([skippable('x'.repeat(40)), sessionZst, frameOf([0x20, 0x00], [[1, 0, [0x41], true]])]),
   };
   for (const [name, file] of Object.entries(good)) assert.match(await sameHoweverCut(file, rng, name), /^ok /u, name);
 });
@@ -99,7 +100,6 @@ function generated(rng) {
     } else if (kind < 15) {
       blocks.push([1, size, [filler[0] ?? 0x61], last]);
       expected.push(filler);
-      if (size === 0) wellFormed = false;
     } else if (kind < 19) {
       // A compressed block of made-up content: not a block any encoder wrote.
       blocks.push([2, size, filler, last]);
@@ -122,7 +122,7 @@ function generated(rng) {
   const header = single ? [0xa0 | flags, ...size] : rng.chance(0.5) ? [0x80 | flags, (windowLog - 10) << 3, ...size] : [flags, (windowLog - 10) << 3];
   // Without a stated size nothing says the text is short, so only the blocks decide.
   if (header.length === 2 && !checksum && blocks.every(([type, blockSize], index) => type < 2 && blockSize <= Math.min(window, 128 * 1024)
-      && (type === 0 || blockSize > 0) && (index === count - 1) === blocks[index][3])) wellFormed = true;
+      && (index === count - 1) === blocks[index][3])) wellFormed = true;
   const frame = Buffer.concat([frameOf(header, blocks), checksum ? Buffer.from([1, 2, 3, 4]) : Buffer.alloc(0)]);
   return { frame, text: wellFormed ? text : null };
 }

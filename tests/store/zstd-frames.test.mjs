@@ -65,12 +65,11 @@ const damaged = {
   'an empty compressed block, last in its frame': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x05, 0x00, 0x00]),
   'an empty compressed block before the last block': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x04, 0x00, 0x00, 0x09, 0x00, 0x00, 0x78]),
   'an empty compressed block in a later frame': Buffer.concat([sessionZst, skippable('x'), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x05, 0x00, 0x00])]),
-  // Review round 3: a block may not be larger than the frame's window, and a run-length
-  // block expands to at least one byte. libzstd's two decoders did not agree on either.
+  // Review round 3: a block may not be larger than the frame's window. libzstd's two
+  // decoders did not agree on it.
   'a raw block larger than the window of its frame': frameOf([0x00, 0x00], [[0, 1111, Buffer.alloc(1111, 0x20), true]]),
   'a block larger than 128 KiB': frameOf([0x00, 0x60], [[0, 128 * 1024 + 1, Buffer.alloc(128 * 1024 + 1, 0x20), true]]),
-  'a run-length block of no bytes': frameOf([0x20, 0x00], [[1, 0, [0x41], true]]),
-  'a run-length block of no bytes, in a later frame': Buffer.concat([sessionZst, frameOf([0x20, 0x00], [[1, 0, [0x41], true]])]),
+  'a run-length block cut before its one byte': frameOf([0x00, 0x00], [[1, 5, [], true]]),
   // Review round 1: these two went through the decompressor only.
   'a skippable frame cut off, after a frame': Buffer.concat([sessionZst, skippable('four').subarray(0, 10)]),
   'a skippable frame cut off, first in the file': skippable('four').subarray(0, 6),
@@ -185,34 +184,35 @@ nodeTest('I4: the decoder is given one whole frame in one call, and nothing of a
   await assert.rejects(drain([empties], { frames: 7 }), /more than 1,000,000 zstd frames/u);
   assert.equal(given.length, 14);
   given.length = 0;
-  // A frame that states more than the room left is refused before the call. One that states
-  // nothing is no longer collected once it is larger, as stored, than any frame within the
-  // limit could be.
-  await assert.rejects(drain(bytewise(stating(11)), { limit: 10 }), { message: tooLargeFile });
-  assert.throws(() => spied.inflateSync(stating(11), { limit: 10 }), { message: tooLargeFile });
+  // A frame that states more than the room left is refused before the call: sixteen bytes
+  // as stored, well within a limit of 100, stating 1,000.
+  await assert.rejects(drain(bytewise(stating(1000)), { limit: 100 }), { message: tooLargeFile });
+  assert.throws(() => spied.inflateSync(stating(1000), { limit: 100 }), { message: tooLargeFile });
+  // A file over the limit as stored is refused as it is read, before its frame is complete.
   const unsized = frameOf([0x00, 0x38], [[0, 100_000, Buffer.alloc(100_000, 0x20), false], [0, 100_000, Buffer.alloc(100_000, 0x20), true]]);
-  await assert.rejects(drain([unsized.subarray(0, 150_000), unsized.subarray(150_000)], { limit: 10 }), { message: tooLargeFile });
+  await assert.rejects(drain([unsized.subarray(0, 150_000), unsized.subarray(150_000)], { limit: 150_000 }), { message: tooLargeFile });
+  assert.throws(() => spied.inflateSync(unsized, { limit: 150_000 }), { message: tooLargeFile });
   assert.deepEqual(given, []);
 });
 
-test('I4: a file of more frames than the limit is refused, and empty frames cost no memory', async t => {
-  // Review round 2: every frame is a decoder call, whatever it expands to.
-  const empty = stored('');
-  const many = count => Buffer.concat(Array(count).fill(empty));
-  const tooMany = error => error instanceof InputError && error.message === 'This compressed transcript has more than 1,000,000 zstd frames, more than an import reads.';
-  assert.equal(inflateSync(many(50), { frames: 50 }).length, 0);
-  assert.throws(() => inflateSync(many(51), { frames: 50 }), tooMany);
-  assert.equal((await inflated([many(50)], { frames: 50 })).length, 0);
-  await assert.rejects(inflated([many(51)], { frames: 50 }), tooMany);
-  // Skippable frames count: each is walked. Frames with text among empty ones still give it.
-  assert.throws(() => inflateSync(Buffer.concat([many(25), ...Array(26).fill(skippable(''))]), { frames: 50 }), tooMany);
-  const mixed = Buffer.concat([many(10), stored('a\n'), many(10), stored('b\n')]);
-  assert.equal(text(inflateSync(mixed)), 'a\nb\n');
-  assert.equal(text(await inflated([mixed])), 'a\nb\n');
-  // Through a file, with the importer's own limit left alone: a thousand empty frames and one transcript.
-  const path = await fileOf(t, 'frames.jsonl.zst', Buffer.concat([many(1000), sessionZst]));
+test('I4: a run-length block that repeats its byte no times is a block of nothing, not damage', async t => {
+  // Review round 4: the format allows it (RFC 8878, 3.1.1.2.2), and the decoder takes it,
+  // in a frame with a window and in one that states a content size of zero.
+  const windowed = frameOf([0x00, 0x00], [[1, 0, [0x41], true]]);
+  const stated = frameOf([0x20, 0x00], [[1, 0, [0x41], true]]);
+  const among = frameOf([0x00, 0x00], [[0, 2, 'a\n', false], [1, 0, [0x41], false], [1, 3, [0x62], false], [0, 1, '\n', true]]);
+  for (const [frame, expected] of [[windowed, ''], [stated, ''], [among, 'a\nbbb\n']]) {
+    assert.equal(text(inflateSync(frame)), expected);
+    assert.equal(text(await inflated([frame])), expected);
+    assert.equal(text(await inflated([...frame].map(byte => Buffer.from([byte])))), expected);
+  }
+  // After a transcript it changes nothing: the file imports, by file and by request.
+  const file = Buffer.concat([sessionZst, windowed, stated]);
   const store = openStore(':memory:');
-  assert.equal((await store.importTranscriptFile({ provider: 'codex', path })).messageCount, sessionLines.length);
+  const path = await fileOf(t, 'rle.jsonl.zst', file);
+  const fromFile = await store.importTranscriptFile({ provider: 'codex', path });
+  assert.equal(fromFile.messageCount, sessionLines.length);
+  assert.equal(store.importTranscript({ provider: 'codex', source: 'rle.zst', zstd: file.toString('base64') }).id, fromFile.id);
   store.close();
 });
 
@@ -265,34 +265,6 @@ test('I4: a frame that names a dictionary, or sets the reserved header bit, is r
   }
   assert.deepEqual(store.list('', null), []);
   store.close();
-});
-
-test('I4: an error while the file is read is passed on as it is, not reported as damage', async () => {
-  const failure = new Error('synthetic read error');
-  const failing = at => (async function* chunks() {
-    yield sessionZst.subarray(0, at);
-    throw failure;
-  })();
-  for (const at of [2, 4, 200]) {
-    const seen = [];
-    const reading = (async () => { for await (const chunk of inflate(failing(at))) seen.push(chunk); })();
-    await assert.rejects(reading, error => error === failure);
-  }
-});
-
-test('I4: a reader that stops early ends the stream of chunks it was given', async () => {
-  let ended = false;
-  const chunks = (async function* each() {
-    try {
-      for (const byte of sessionZst) yield Buffer.from([byte]);
-    } finally {
-      ended = true;
-    }
-  })();
-  await assert.rejects((async () => {
-    for await (const chunk of inflate(chunks, { limit: 10 })) assert.ok(chunk.length <= 10);
-  })(), { message: tooLargeFile });
-  assert.equal(ended, true);
 });
 
 // These run on every Node: what a Node without zstd answers.
