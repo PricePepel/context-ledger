@@ -22,4 +22,5 @@ export const usage = 'Usage: npm run ledger -- search [--provider claude|codex] 
   '       npm run ledger -- login\n' +
   '       npm run ledger -- import-t3 <copy-of-statev2.sqlite> [--thread <id>] [--list]\n' +
   '       npm run ledger -- install|uninstall [--agent claude|codex] [--dry-run]\n' +
-  '       npm run ledger -- corrections [--project <slug>] [--json] [--effect [--routes <file>] | --draft <kind> --out <new folder>]';
+  '       npm run ledger -- corrections [--project <slug>] [--json] [--effect [--routes <file>]]\n' +
+  '       npm run ledger -- corrections [--project <slug>] --draft <kind> --out <new folder>';

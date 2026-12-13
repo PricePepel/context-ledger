@@ -100,9 +100,11 @@ test('R18 (Low): half-quoted values and trailing comments are refused; a closing
   for (const value of ['"Use when done', '\'Use when done', '"Use" when done']) {
     assert.match(skillProblems('review', skill('review', value))[0], /description: close the quote/u, value);
   }
-  for (const value of ['Use when done # a note', '# a note', 'Use when done\t# a note']) {
+  for (const value of ['Use when done # a note', '# a note']) {
     assert.match(skillProblems('review', skill('review', value))[0], /description: no trailing comments/u, value);
   }
+  // Since Codex round 12 the tab alone refuses this one (R51).
+  assert.match(skillProblems('review', skill('review', 'Use when done\t# a note'))[0], /description: no tabs in the value/u);
   assert.deepEqual(skillProblems('review', skill('review', '"Use when # is typed"')), [], 'a # inside quotes is text');
   assert.deepEqual(skillProblems('review', skill('review', 'Use for C#')), [], 'a # with no space before it is text');
   assert.deepEqual(parseSkill('---\nname: review\ndescription: d\n---  \nbody'), { name: 'review', description: 'd', body: 'body' });
