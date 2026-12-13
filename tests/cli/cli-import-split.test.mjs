@@ -81,6 +81,7 @@ test('H20e: the new modules are within the size budget and cli.mjs within its ba
     assert.ok(lineCount(source(file)) <= sizeBudget, file);
   }
   const baseline = JSON.parse(readFileSync(new URL('../../scripts/file-size-baseline.json', import.meta.url), 'utf8')).files;
-  assert.ok(lineCount(source('cli.mjs')) <= baseline['src/cli.mjs']);
-  assert.ok(baseline['src/cli.mjs'] < 860, 'the cli.mjs entry is lowered after the move');
+  // Card H20f took cli.mjs under the budget, so its entry may be gone; the budget then applies.
+  assert.ok(lineCount(source('cli.mjs')) <= (baseline['src/cli.mjs'] ?? sizeBudget));
+  assert.ok((baseline['src/cli.mjs'] ?? 0) < 860, 'the cli.mjs entry is lowered after the move');
 });
