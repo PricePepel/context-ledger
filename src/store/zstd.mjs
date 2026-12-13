@@ -12,8 +12,14 @@ import { pipeline } from 'node:stream/promises';
 import * as zlib from 'node:zlib';
 import { InputError } from '../errors.mjs';
 
-/** A zstd frame starts with the magic number 0xFD2FB528, little-endian. JSONL text cannot. */
-export const isZstd = bytes => bytes.length >= 4 && bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd;
+/**
+ * True when the bytes start a zstd file: the magic number of a frame (0xFD2FB528,
+ * little-endian), or of a skippable frame (0x184D2A50 to 0x184D2A5F), which may come first.
+ * A JSONL record cannot start with either: both hold a byte that JSON text cannot.
+ */
+export const isZstd = bytes => bytes.length >= 4 && (
+  (bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd)
+  || (bytes[0] >= 0x50 && bytes[0] <= 0x5f && bytes[1] === 0x2a && bytes[2] === 0x4d && bytes[3] === 0x18));
 
 export const damagedZstd = 'This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.';
 const damaged = () => new InputError(damagedZstd);
@@ -36,9 +42,11 @@ export const needsDictionary = 'This compressed transcript was made with a zstd 
  * four-byte size and that many bytes.
  *
  * take(bytes) returns how many of the bytes belong to this frame; ended is true once the
- * frame is complete, and skippable is known once its first four bytes were seen. Bytes
- * that are not a frame are refused as damage; a frame that asks for a window above 128 MiB
- * or names a dictionary is refused with a sentence of its own, before it is decompressed.
+ * frame is complete. skippable is known once its first four bytes were seen, and checked is
+ * true once a frame's header has passed: until then nothing of it goes to a decoder.
+ * contentSize is the decompressed size the header states, when it states one. Bytes that
+ * are not a frame are refused as damage; a frame that asks for a window above 128 MiB or
+ * names a dictionary is refused with a sentence of its own.
  */
 function frameWalker() {
   // A small field being collected (magic, header bytes, a block header), or content skipped.
@@ -50,7 +58,7 @@ function frameWalker() {
   let single = false;
   let dictionaryBytes = 0;
   let lastBlock = false;
-  const walker = { ended: false, skippable: undefined, take };
+  const walker = { ended: false, skippable: undefined, checked: false, contentSize: undefined, take };
   const little = (bytes, from, count) => {
     let value = 0;
     for (let index = count - 1; index >= 0; index -= 1) value = value * 256 + bytes[from + index];
@@ -110,12 +118,14 @@ function frameWalker() {
       // No agent compresses a transcript with a dictionary, and the ledger has none to give.
       if (dictionaryBytes && little(field, at, dictionaryBytes) !== 0) throw new InputError(needsDictionary);
       at += dictionaryBytes;
-      if (single) {
-        // The window of a single-segment frame is its content size.
-        const fcsBytes = field.length - at;
-        windowBytes = little(field, at, fcsBytes) + (fcsBytes === 2 ? 256 : 0);
-      }
+      const sizeBytes = field.length - at;
+      // A two-byte size is stored less 256. Eight bytes can pass 2^53, where the number is
+      // no longer exact; such a frame is far over every limit here.
+      if (sizeBytes) walker.contentSize = little(field, at, sizeBytes) + (sizeBytes === 2 ? 256 : 0);
+      // The window of a single-segment frame is its content size.
+      if (single) windowBytes = walker.contentSize;
       if (windowBytes > maxWindowBytes) throw new InputError(windowTooLarge);
+      walker.checked = true;
       expect('block', 3);
     } else if (stage === 'block') {
       const header = little(field, 0, 3);
@@ -162,6 +172,12 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
   };
 
   /**
+   * True when a frame states its content size and did not decompress to it. The decoder
+   * checks this itself, except for a frame that ends in an empty block (libzstd 1.5.7).
+   */
+  const sizeDiffers = (walker, size) => walker.contentSize !== undefined && walker.contentSize !== size;
+
+  /**
    * Decompresses a whole file held in memory, of one or more frames. More than limit
    * bytes of output is refused with the tooLarge sentence.
    */
@@ -184,6 +200,7 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
       }
       total += part.length;
       if (total > limit) throw new InputError(tooLarge);
+      if (sizeDiffers(walker, part.length)) throw damaged();
       parts.push(part);
     }
     return parts.length === 1 ? parts[0] : Buffer.concat(parts, total);
@@ -245,7 +262,8 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
       for (let piece = await nextPiece(); piece !== null; piece = await nextPiece()) {
         rest = piece;
         const walker = frameWalker();
-        // This frame's bytes, held back until its first four say whether it is skippable.
+        // This frame's bytes, held back until its header has passed the check, so a decoder
+        // is given nothing of a frame that is refused there.
         const frameBytes = (async function* frameBytes() {
           const held = [];
           while (!walker.ended) {
@@ -255,16 +273,19 @@ export function zstdWith(library, nodeVersion = process.versions.node) {
             const used = walker.take(bytes);
             if (used < bytes.length) rest = bytes.subarray(used);
             held.push(bytes.subarray(0, used));
-            if (walker.skippable === false) yield* held.splice(0);
+            if (walker.checked) yield* held.splice(0);
             // A skippable frame is passed over, not kept.
             else if (walker.skippable) held.length = 0;
           }
         })();
+        let frameTotal = 0;
         for await (const chunk of inflateFrame(frameBytes)) {
           total += chunk.length;
+          frameTotal += chunk.length;
           if (total > limit) throw new InputError(tooLarge);
           yield chunk;
         }
+        if (walker.skippable === false && sizeDiffers(walker, frameTotal)) throw damaged();
       }
     } finally {
       // The reader stopped early or the file was refused: end the chunks too, as for await would.

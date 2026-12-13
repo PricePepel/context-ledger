@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import { InputError, openStore } from '../../src/store.mjs';
-import { maxInflatedRequestBytes, transcriptText } from '../../src/store/transcript.mjs';
+import { maxInflatedRequestBytes, transcriptText } from '../../src/store/import-request.mjs';
 import { damagedZstd, inflateSync, unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
 import { bearer, ledgerToken } from '../helpers/ledger-auth.mjs';
 import {
@@ -160,11 +160,15 @@ test('I4: a request may hold at most 8 MiB of decompressed transcript, and says 
 test('I4: a request holds the transcript as text or as zstd bytes, and says what is wrong otherwise', () => {
   const store = openStore(':memory:');
   const zstd = sessionZst.toString('base64');
+  assert.ok(zstd.endsWith('='));
   const cases = [
     [{ transcript: sessionText, zstd }, 'Send the transcript as text or as zstd bytes, not both.'],
     [{ zstd: 7 }, 'A compressed transcript must be sent as base64.'],
     [{ zstd: zstd.slice(0, -1) + '*' }, 'A compressed transcript must be sent as base64.'],
     [{ zstd: ' ' + zstd }, 'A compressed transcript must be sent as base64.'],
+    // The fixture's base64 ends with padding; without it the text is not what a browser sends.
+    [{ zstd: zstd.replace(/=+$/u, '') }, 'A compressed transcript must be sent as base64.'],
+    [{ zstd: zstd.replaceAll('+', '-').replaceAll('/', '_') }, 'A compressed transcript must be sent as base64.'],
     [{ zstd: Buffer.from(sessionText).toString('base64') }, 'The zstd field must hold a zstd-compressed transcript.'],
     [{ zstd: '' }, 'The zstd field must hold a zstd-compressed transcript.'],
     [{ zstd: null }, 'A compressed transcript must be sent as base64.'],
@@ -184,6 +188,17 @@ test('I4: a request holds the transcript as text or as zstd bytes, and says what
 // two-line notice that node:sqlite is experimental.
 const ownLines = stderr => stderr.split(/\r?\n/u)
   .filter(line => line && !/ExperimentalWarning: SQLite is an experimental feature|--trace-warnings/u.test(line));
+
+test('I4: a compressed transcript of several MiB as base64 is read, and a bad character in it is refused, not thrown', () => {
+  // Nearly 6 MiB of raw blocks is nearly 8 MiB of base64, the most a request can carry.
+  const bytes = Buffer.alloc(Math.floor(5.9 * 1024 * 1024), 0x20);
+  const zstd = stored(bytes, { blockSize: 128 * 1024 }).toString('base64');
+  assert.ok(zstd.length > 7.8 * 1024 * 1024 && zstd.length < 8 * 1024 * 1024);
+  assert.equal(transcriptText({ provider: 'codex', zstd }).length, bytes.length);
+  const bad = error => error instanceof InputError && error.message === 'A compressed transcript must be sent as base64.';
+  assert.throws(() => transcriptText({ provider: 'codex', zstd: zstd.slice(0, -1) + '*' }), bad);
+  assert.throws(() => transcriptText({ provider: 'codex', zstd: '*' + zstd.slice(1) }), bad);
+});
 
 function cli(args, env) {
   const child = spawn(process.execPath, ['src/cli.mjs', ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });

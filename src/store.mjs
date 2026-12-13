@@ -17,7 +17,8 @@ import { byLine, checkParcel, compatibleTurns, sameTurn } from './parcel.mjs';
 import { mountRooms, roomsSchema } from './rooms.mjs';
 import { mountRoomSync } from './room-sync.mjs';
 import { sourceName } from './text.mjs';
-import { parseTranscript, parseTranscriptFile, titleFor, transcriptText } from './store/transcript.mjs';
+import { transcriptText } from './store/import-request.mjs';
+import { parseTranscript, parseTranscriptFile, titleFor } from './store/transcript.mjs';
 
 export { ConflictError, InputError };
 

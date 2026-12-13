@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { InputError } from '../errors.mjs';
-import { inflate, inflateSync, isZstd, maxInflatedFileBytes } from './zstd.mjs';
+import { inflate, isZstd, maxInflatedFileBytes } from './zstd.mjs';
 // A record UUID as Claude Code writes it. Anything else gets a line-hash key.
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const codexContextKinds = new Set([
@@ -188,32 +188,6 @@ function transcriptParser(provider) {
       return { messages: keyed, skipped };
     },
   };
-}
-
-// Card I4: what a transcript sent over HTTP may be once decompressed, in UTF-8 bytes: the
-// bound a plain transcript has there (the 8 MiB request limit of src/server.mjs).
-export const maxInflatedRequestBytes = 8 * 1024 * 1024;
-const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
-
-/**
- * Card I4: the transcript text of an import request. It is sent as text (transcript), or,
- * for a zstd-compressed file, as the file's bytes in base64 (zstd). Those are decompressed
- * and decoded as a browser's File.text() decodes a plain file (UTF-8, a leading byte-order
- * mark dropped, bad bytes replaced), so the session ID is the plain file's.
- */
-export function transcriptText(input, { limit = maxInflatedRequestBytes } = {}) {
-  const { provider, transcript, zstd } = input ?? {};
-  if (zstd === undefined) {
-    if (typeof transcript !== 'string') throw new InputError('Transcript must be JSONL text.');
-    return transcript;
-  }
-  if (transcript !== undefined) throw new InputError('Send the transcript as text or as zstd bytes, not both.');
-  if (typeof zstd !== 'string' || !base64Pattern.test(zstd)) throw new InputError('A compressed transcript must be sent as base64.');
-  const bytes = Buffer.from(zstd, 'base64');
-  if (!isZstd(bytes)) throw new InputError('The zstd field must hold a zstd-compressed transcript.');
-  const tooLarge = 'This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. '
-    + `Import the file from the command line: import --provider ${provider} <file>`;
-  return new TextDecoder('utf-8').decode(inflateSync(bytes, { limit, tooLarge }));
 }
 
 /**

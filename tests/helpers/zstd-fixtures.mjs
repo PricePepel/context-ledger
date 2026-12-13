@@ -107,6 +107,23 @@ export function stored(bytes, { blockSize = 100 } = {}) {
   return Buffer.concat(parts);
 }
 
+/** A skippable frame: one of sixteen magic numbers, a four-byte size, and that many bytes. */
+export function skippable(content, magicLow = 0x50) {
+  const frame = Buffer.concat([Buffer.from([magicLow, 0x2a, 0x4d, 0x18, 0, 0, 0, 0]), Buffer.from(content)]);
+  frame.writeUInt32LE(Buffer.byteLength(content), 4);
+  return frame;
+}
+
+/**
+ * A single-segment frame header that states contentSize in eight bytes, then one empty last
+ * block. A single-segment frame's window is its content size.
+ */
+export function stating(contentSize) {
+  const frame = Buffer.from([...magic, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x00]);
+  frame.writeBigUInt64LE(BigInt(contentSize), 5);
+  return frame;
+}
+
 /**
  * A frame header that asks for a window of 2 to the power of windowLog bytes, then one
  * empty last block. Not single-segment, so the window comes from the descriptor byte.

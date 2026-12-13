@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
 import { unsupportedZstd, zstdSupported } from '../../src/store/zstd.mjs';
-import { codexLine, sessionLines, sessionText, sessionZst, stored } from '../helpers/zstd-fixtures.mjs';
+import { codexLine, sessionLines, sessionText, sessionZst, skippable, stored } from '../helpers/zstd-fixtures.mjs';
 
 const asJsonl = (...records) => records.map(record => JSON.stringify(record)).join('\n');
 const claude = asJsonl(
@@ -225,6 +225,13 @@ test('I4: a zstd-compressed Codex transcript imports in the browser like its pla
   // The plain file is the same session: the note names the first import, and no second row appears.
   await file.setInputFiles({ name: 'rollout-synthetic.jsonl', mimeType: 'application/x-ndjson', buffer: Buffer.from(sessionText) });
   await page.getByRole('button', { name: 'Import transcript' }).click();
+  // The page clears the chosen file once an import has succeeded.
+  await expect(file).toHaveValue('');
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  // Review round 1: a compressed file may start with a skippable frame; the page still sends it as zstd.
+  await file.setInputFiles({ name: 'rollout-leading.jsonl.zst', mimeType: 'application/zstd', buffer: Buffer.concat([skippable('note'), sessionZst]) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(file).toHaveValue('');
   await expect(page.getByText(note, { exact: true })).toBeVisible();
   const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Orion latency dashboard'))).json();
   expect(listed.sessions.map(session => session.source)).toEqual(['rollout-synthetic.jsonl.zst']);
