@@ -1,5 +1,5 @@
 {
-  "note": "Card H20g: every non-static route of the request table in src/server.mjs on origin/main at 5b8cf83 (with CR1), before the route split, as method plus path or pattern source, in that table's order. Static files are compared with staticFiles itself.",
+  "note": "Card H20g: every non-static route of the request table in src/server.mjs on origin/main at 5b8cf83 (with CR1), before the route split, as method plus path or pattern source, in that table's order; card E3 added GET /api/status after the swarm routes. Static files are compared with staticFiles itself.",
   "routes": [
     "POST /api/session",
     "POST /api/login",
@@ -26,6 +26,7 @@
     "GET /api/swarm/task",
     "POST /api/swarm/runs",
     "GET ^\\/api\\/swarm\\/runs\\/([a-f0-9]{64})$",
+    "GET /api/status",
     "POST /api/rooms",
     "GET ^\\/api\\/rooms\\/([a-f0-9]{64})$",
     "POST ^\\/api\\/rooms\\/([a-f0-9]{64})\\/decisions$",

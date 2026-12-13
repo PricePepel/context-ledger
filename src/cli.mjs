@@ -151,7 +151,6 @@ function command(argv) {
 }
 
 const readGraphPacket = packetPath => readSmallFile(packetPath, 'Graph packet');
-
 /** Card G8: install or uninstall the MCP server and instruction block for each agent. */
 async function setup(mode, args) {
   const { values, positionals } = parseArgs({
@@ -191,6 +190,7 @@ async function main() {
   if (argv[0] === 'room' && ['push', 'pull', 'status', 'forget', 'renew-origin'].includes(argv[1])) return (await import('./cli/commands/room.mjs')).roomSyncCommand(argv.slice(1));
   if (argv[0] === 'install' || argv[0] === 'uninstall') return setup(argv[0], argv.slice(1)); // Card G8: edits agent config, no server.
   if (argv[0] === 'corrections') return (await import('./cli/commands/corrections.mjs')).correctionsCommand(argv.slice(1)); // Card F1: read-only.
+  if (argv[0] === 'doctor') return (await import('./cli/commands/doctor.mjs')).doctorCommand(argv.slice(1)); // Card E3: what is connected.
   const { action, path, packetPath, body, login, sessionId, provider, filePath, raw, signDir, dir, fingerprint, format, id, head, graphId, out, relay, code, relayHost, relayPort } = command(argv);
   // Card I1: a file import opens the database itself, so it needs no running server or token.
   if (action === 'import') return importFile(provider, filePath);

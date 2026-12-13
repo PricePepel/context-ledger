@@ -19,6 +19,7 @@ import { roomsRoutes } from './routes/rooms.mjs';
 import { sessionRoutes } from './routes/session.mjs';
 import { sessionsRoutes } from './routes/sessions.mjs';
 import { staticRoutes } from './routes/static.mjs';
+import { statusRoutes } from './routes/status.mjs';
 import { swarmRoutes } from './routes/swarm.mjs';
 
 /** Every route, given the store and the swarm made at start-up. */
@@ -31,6 +32,8 @@ export function routeTable({ store, swarm }) {
     ...graphsRoutes({ store }),
     ...latentRoutes(),
     ...swarmRoutes({ swarm }),
+    // Card E3: what is connected, for `context-ledger doctor` and card E4's page.
+    ...statusRoutes(),
     ...roomsRoutes({ store }),
     // Card CR1: code-review threads, read and written by agents with the token.
     ...codeReviewRoutes(store, readJson),

@@ -34,7 +34,7 @@ const ink = { dim: '2', bold: '1', underline: '4' };
 
 // What stands before a line, by its state: a coloured pixel that also says it in two
 // letters, so the state is never told by colour alone. A detail line has no pixel.
-const marks = { ok: ['lime', 'ok'], failed: ['red', '!!'], note: ['violet', '  '] };
+const marks = { ok: ['lime', 'ok'], failed: ['red', '!!'], note: ['violet', '  '], off: ['grey', '--'] };
 
 /** True when the stream is a terminal a person is looking at and colour is welcome. */
 export function fancyTerminal(stream = process.stdout, env = process.env) {
@@ -73,7 +73,7 @@ function lineFrame({ text, state = 'ok' }, depth) {
 /**
  * Every write of the welcome, in order, as { text, waitMs }: the mark row by row, a
  * title, then each of the caller's lines. Pure, so a test can check that only colour
- * codes are used. A line's state is 'ok', 'failed', 'note', 'detail' or 'link'. A line
+ * codes are used. A line's state is 'ok', 'failed', 'note', 'off' (card E3), 'detail' or 'link'. A line
  * marked plainOnly is left out here (card U11): it is the plain form of other lines.
  */
 export function welcomeFrames({ title, lines, depth = 24, footer }) {
