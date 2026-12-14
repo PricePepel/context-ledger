@@ -131,7 +131,8 @@ test('P5c: the package is publishable, and the tarball holds only the allowlist'
   assert.deepEqual(pkg.bin, { 'context-ledger': 'bin/context-ledger.mjs' });
   assert.equal(pkg.repository.url, 'git+https://github.com/PricePepel/context-ledger.git');
   assert.equal(pkg.engines.node, '>=22.14.0');
-  assert.deepEqual(Object.keys(pkg.dependencies), ['ajv'], 'no new runtime dependency');
+  // Each runtime dependency has its decision record: fzstd is ADR-25 (card I4), pinned exactly.
+  assert.deepEqual(pkg.dependencies, { ajv: pkg.dependencies.ajv, fzstd: '0.1.1' }, 'no new runtime dependency');
   assert.match(readFileSync(bin, 'utf8'), /^#!\/usr\/bin\/env node\n/u);
   const { stdout } = await run(process.execPath, [npmScript('npm-cli.js'), 'pack', '--dry-run', '--json'], { cwd: repo, encoding: 'utf8', timeout: 120_000 });
   const files = JSON.parse(stdout)[0].files.map(file => file.path.replaceAll('\\', '/')).sort();

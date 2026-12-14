@@ -3,7 +3,7 @@
 import { expect, test } from './fixtures.mjs';
 import { aliPacket, importParty, leoPacket, publish } from './party-fixtures.mjs';
 
-const emptyArchive = 'The archive is empty. Add a transcript above: Claude Code keeps each session as a .jsonl file under .claude/projects in your home folder, and Codex under .codex/sessions.';
+const emptyArchive = 'The archive is empty. Add a transcript above: Claude Code keeps each session as a .jsonl file under .claude/projects in your home folder, and Codex under .codex/sessions, as .jsonl or .jsonl.zst.';
 
 test('E1.2: the sign-in page without a code names both login commands', async ({ browser, baseURL }) => {
   const context = await browser.newContext();
