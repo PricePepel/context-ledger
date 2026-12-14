@@ -55,8 +55,10 @@ const pieceBytes = 64 * 1024;
 //   its frames as stored, each MiB of text, each GiB moved and each frame that is run
 //   under a deadline), at many times the pace the decoder works at, about 100 MiB of text
 //   a second. Only a file made to stall it is stopped. At the very most, for a file at
-//   every limit at once, that is about two minutes (2 s, 64 s for 256 MiB as stored, 32 s
-//   for 256 MiB of text, 16 s for 32 GiB moved); for a request, about 4 seconds.
+//   every limit at once, that is about six minutes (2 s, 64 s for 256 MiB as stored, 32 s
+//   for 256 MiB of text, 16 s for 32 GiB moved, 250 s for 1,000,000 frames run under a
+//   deadline); for a request, about 4 seconds. The last term is more than the deadlines
+//   cost, and what is left over carries to later frames (card I4b).
 // - What can stall the decoder is a compressed block's sequences: each can make it copy
 //   some 260,000 bytes, about 3 ms. A frame that names more than a few is run under a
 //   deadline, which costs about 0.1 ms to set up; one that names fewer is not, and cannot
