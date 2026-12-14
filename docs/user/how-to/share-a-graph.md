@@ -122,6 +122,7 @@ If the other machine's ledger was restored from a backup, its history no longer 
 
 - **Only one graph made here.** A room syncs between the two machines whose parties made its graphs. On each machine one graph was made there and the other came in a parcel.
 - **A pulled choice speaks only for the other party.** An update cannot confirm for the party whose graph was made on this machine, so a proposal is agreed here only after someone confirms it in this browser. If this machine records a different choice for a party than the other machine sent, the proposal shows as disputed.
+- **After a republish, push and pull again.** The room for the newer graphs is a new room. Each machine carries over the choices recorded in its own browser on links whose nodes did not change (see [Exchange a graph](exchange-a-graph.md)), and never the ones it pulled. So until both have pushed and pulled the new room, each machine shows the other party's choice only where its own browser recorded one.
 - **Pulled review events are listed beside your own** in the room's data (the API and the agents' `room_read`), marked as from another machine; the browser does not show them yet. They never enter this ledger's review chain, so `ledger reviews verify` and signed hand-offs are unchanged.
 - **A review event whose label or reviewer looks like a credential stays home:** only its hash goes, and push says how many.
 - **An update is not signed,** like a parcel. The same advice about codes and relays applies.
