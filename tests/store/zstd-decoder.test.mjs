@@ -107,7 +107,8 @@ test('I4: the zstd library sees such changes about as often', { skip: typeof zli
   const ledger = changedBytes(frame => inflateSync(frame));
   const share = seen => (seen.otherText + seen.otherLength) / (seen.refused + seen.same + seen.otherText + seen.otherLength);
   assert.ok(Math.abs(share(library) - share(ledger)) < 0.05, `library ${share(library)}, ledger ${share(ledger)}`);
-  assert.equal(library.otherLength, 0, 'the library never gives a text of another length than the frame states');
+  // Nothing is asserted of the library's own counts: they differ between Nodes. Node
+  // 24.22.1 gave no text of another length than the frame states; Node 22.23.5, in CI, gave 4.
 });
 
 test('I4: what a compressed block\'s sequences point at is the decoder\'s to read, and fzstd does not check it', () => {
