@@ -12,7 +12,7 @@ The page at `/swarm/` runs up to 200 agents at once on local open models, shows 
 
 - **The grid:** one tile per agent. Grey is waiting, yellow is working, coloured by model when done. Orange means the agent's quote was not found in its report, so its answer is left out.
 - **The numbers:** wall time from start to the last answer, and the sum of every agent's own time ("one after another"), so the speed-up is the sum divided by the wall time. It is not a measured single-agent run. Tokens per second, and from the model server its KV-cache use and prefix-cache hit rate (the shared instructions every agent reuses).
-- **The answer:** which services went down because of a configuration change and their total downtime, from verified answers only, beside the truth from the generator.
+- **The answer:** which services went down because of a configuration change and their total downtime, from verified answers only, beside the truth from the generator. When the two differ, the page says by how many minutes and names each agent whose answer was wrong or missing, for example one left out by the quote check, or one that named a wrong cause behind a real quote, which that check cannot see.
 - **One agent:** click a tile to see its report with the quote marked, its answer, and whether the facts match the truth.
 
 ## Run it live (WSL, vLLM 0.33)
@@ -37,7 +37,7 @@ Since card U11, `SWARM_URLS` can be left unset: the ledger then asks `http://127
 
 ## Without a GPU
 
-When no model server is configured or it does not answer, the page offers only the simulation. Its timings and its few wrong answers are seeded and made up, and the page says **Simulated** in the header and on every timing. Use it to rehearse the flow, never as a result.
+When no model server is configured or it does not answer, the page offers only the simulation. Its timings and its few wrong answers are seeded and made up, and the page says **Simulated** in the header and on every timing. Use it to rehearse the flow, never as a result. The same agents are wrong every time: with 100 agents the combined answer is 298 minutes short, because agents 66 and 86 name the wrong cause. With 10, 25 or 50 agents it matches the truth.
 
 ## Not yet
 

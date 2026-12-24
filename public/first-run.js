@@ -10,7 +10,13 @@ if (location.hostname !== '127.0.0.1') {
   const address = `http://127.0.0.1${location.port ? `:${location.port}` : ''}/`;
   const link = document.createElement('a');
   link.textContent = address;
-  link.href = address;
+  // Card U14: a room link opened here keeps its room.
+  const follow = () => {
+    const room = ledgerSession.roomInAddress();
+    link.href = room ? `${address}#room=${room}` : address;
+  };
+  follow();
+  window.addEventListener('hashchange', follow);
   addressNote.replaceChildren(`This page is open at ${location.hostname}. Sign-in works only at 127.0.0.1: open `, link, ' instead.');
   addressNote.hidden = false;
 }

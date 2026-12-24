@@ -7,6 +7,9 @@
   const key = 'context-ledger-session';
   const header = 'X-Context-Ledger-Session';
   const pattern = /^[A-Za-z0-9_-]{43}$/u;
+  const roomKey = 'context-ledger-room';
+  const roomPattern = /^[a-f0-9]{64}$/u;
+  const roomInAddress = () => location.hash.match(/^#room=([a-f0-9]{64})$/u)?.[1];
   const read = () => {
     try {
       const value = localStorage.getItem(key);
@@ -54,6 +57,31 @@
           // Storage is unavailable, so there is nothing to forget.
         }
       }).catch(() => {});
+    },
+    /** Card U14: the ID of the room this page's address names, or undefined without a whole one. */
+    roomInAddress,
+    /**
+     * Card U14: keeps the room this page's address names, if any, until the next sign-in,
+     * given the headers of the request the ledger refused. It is in this origin's storage
+     * because the sign-in link usually opens in a new tab. A late 401 from before a sign-in
+     * keeps nothing: that sign-in has used the room already. Call it before forget.
+     */
+    keepRoom(sentHeaders) {
+      const id = roomInAddress();
+      if (id === undefined) return Promise.resolve();
+      return locked(() => {
+        if (read() === sentHeaders?.[header]) localStorage.setItem(roomKey, id);
+      }).catch(() => {}); // Without storage nobody can sign in either.
+    },
+    /** The kept room ID, once, or undefined; checked again, since storage can hold anything. */
+    takeRoom() {
+      try {
+        const id = localStorage.getItem(roomKey);
+        localStorage.removeItem(roomKey);
+        return id !== null && roomPattern.test(id) ? id : undefined;
+      } catch {
+        return undefined;
+      }
     },
   });
   Object.defineProperty(globalThis, 'ledgerSession', { value: ledgerSession });

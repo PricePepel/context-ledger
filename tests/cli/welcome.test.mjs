@@ -2,6 +2,8 @@
 // pipe gets exactly the plain lines.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +11,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setupAgents } from '../../src/install.mjs';
 import { isSqliteNotice, sqliteNotice } from '../../src/quiet.mjs';
-import { MARK, colourDepth, fancyTerminal, installedCommand, markLines, printWelcome, startLines, welcomeFrames } from '../../src/welcome.mjs';
+import { MARK, colourDepth, fancyTerminal, installedCommand, listenFailure, markLines, printWelcome, startLines, welcomeFrames } from '../../src/welcome.mjs';
 
 const ESC = String.fromCodePoint(27);
 // Colour codes (SGR) are the only escape sequences the welcome may write.
@@ -263,6 +265,31 @@ test('U11: a plainOnly line is left out at a terminal and a terminalOnly line in
   assert.ok(frames.some(text => text.endsWith('terminal only')));
   assert.ok(!frames.some(text => text.includes('pipe only')));
   assert.ok(frames.includes('  a link'), 'a link line has a two-space indent');
+});
+
+test('U14: a port the server cannot take is one line that says what to do', () => {
+  assert.equal(listenFailure({ code: 'EADDRINUSE', port: 4317, installed: true }),
+    'Port 4317 is already in use. If that is your ledger, it is already running: run context-ledger login for a sign-in link. To start another one, set PORT to a free port.');
+  assert.match(listenFailure({ code: 'EADDRINUSE', port: 4317, installed: false }), /run npm run ledger -- login for a sign-in link/u);
+  assert.equal(listenFailure({ code: 'EACCES', port: 80, installed: true }), 'The system does not allow port 80. Set PORT to another port.');
+  assert.equal(listenFailure({ code: 'EADDRNOTAVAIL', port: 4317, installed: true }), 'Cannot listen on 127.0.0.1:4317 (EADDRNOTAVAIL).');
+  assert.equal(listenFailure({ port: 4317 }), 'Cannot listen on 127.0.0.1:4317 (unknown error).');
+});
+
+test('U14: a PORT that is no port stops the start with one line, before the database is opened', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'context-ledger-port-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await Promise.all(['99999', '-1', '80.5', 'abc'].map(async PORT => {
+    const database = join(folder, `${PORT}.sqlite`);
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/server.mjs'], { env: { ...process.env, PORT, CONTEXT_LEDGER_DB: database }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    let errors = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
+    const [code] = await once(child, 'close');
+    assert.deepEqual({ code, output, errors }, { code: 1, output: '', errors: 'PORT must be a whole number from 0 to 65535.\n' }, PORT);
+    assert.equal(existsSync(database), false, PORT);
+  }));
 });
 
 test('U11: the installed command is told apart from a checkout by the script node runs', () => {

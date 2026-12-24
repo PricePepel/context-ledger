@@ -8,9 +8,15 @@ import { createSwarm } from './swarm.mjs';
 import { staticFiles } from './static-files.mjs';
 import { ConflictError, InputError, openStore, serverBusyTimeoutMs } from './store.mjs';
 import { codeLifetimeMs, createAuth, newToken, sessionHeader, removeTokenFile, tokenFileFor, writeTokenFile } from './token.mjs';
-import { installedCommand, loginCommand, printWelcome, startLines } from './welcome.mjs';
+import { installedCommand, listenFailure, loginCommand, printWelcome, startLines } from './welcome.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
+// Card U14: a port that is not one, or is taken or refused, is one line, not a stack trace.
+const refused = error => {
+  console.error(listenFailure({ code: error.code, port, installed: installedCommand(process.argv[1]) }));
+  process.exit(1);
+};
+if (!Number.isInteger(port) || port < 0 || port > 65535) refused({ code: 'ERR_SOCKET_BAD_PORT' });
 const database = process.env.CONTEXT_LEDGER_DB ?? '.context-ledger/ledger.sqlite';
 const store = openStore(database, { waitMs: serverBusyTimeoutMs });
 // Card S1: SWARM_URLS names local model servers; a bad value stops the start, like a bad database.
@@ -101,7 +107,10 @@ const server = createServer(async (request, response) => {
   }
 });
 
+// Only until the server listens: a later error of the server is a fault and still stops it loudly.
+server.once('error', refused);
 server.listen({ port, host: '127.0.0.1' }, async () => {
+  server.off('error', refused);
   const localPort = server.address().port;
   // The plain token lives only in this callback and in the file; auth keeps its digest.
   // Card H15: on Windows the write waits for PowerShell; until it and its ACL check are

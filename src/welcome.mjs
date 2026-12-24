@@ -122,6 +122,16 @@ export const installedCommand = script => /[\\/]\.?bin[\\/]context-ledger(?:\.mj
 /** Card E1: the command that prints a new sign-in link, as the running copy spells it. */
 export const loginCommand = installed => (installed ? 'context-ledger login' : 'npm run ledger -- login');
 
+/** Card U14: one line for a port the server could not take: what is wrong and what to do about it. */
+export function listenFailure({ code = 'unknown error', port, installed }) {
+  if (code === 'EADDRINUSE') {
+    return `Port ${port} is already in use. If that is your ledger, it is already running: run ${loginCommand(installed)} for a sign-in link. To start another one, set PORT to a free port.`;
+  }
+  if (code === 'ERR_SOCKET_BAD_PORT') return 'PORT must be a whole number from 0 to 65535.';
+  if (code === 'EACCES') return `The system does not allow port ${port}. Set PORT to another port.`;
+  return `Cannot listen on 127.0.0.1:${port} (${code}).`;
+}
+
 /**
  * Card U11: what `start` prints once it listens. Piped, the same two plain lines as before
  * (scripts and tests read them); at a terminal, the steps to sign in, with the link on a
