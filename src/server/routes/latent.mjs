@@ -1,5 +1,6 @@
 // Card H20g: routes to the local latent runtime (moved from src/server.mjs).
 import { latentFiles, latentRead, latentTeam, latentTransfer } from '../../latent.mjs';
+import { latentStatus } from '../../latent-status.mjs';
 import { readJson } from '../http.mjs';
 import { refuseFiles } from '../state.mjs';
 
@@ -26,5 +27,7 @@ export function latentRoutes() {
       const input = await readJson(request, origin, 'A latent team run');
       return latentTeam(input, { latentUrl: latentUrl() });
     } },
+    // Card A5: the MCP adapter lists the latent tools only while this says running.
+    { method: 'GET', path: '/api/latent/status', handler: () => latentStatus({ latentUrl: latentUrl() }) },
   ];
 }

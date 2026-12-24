@@ -22,6 +22,7 @@
     "POST /api/latent/transfer",
     "POST /api/latent/files",
     "POST /api/latent/team",
+    "GET /api/latent/status",
     "GET /api/swarm",
     "GET /api/swarm/task",
     "POST /api/swarm/runs",
