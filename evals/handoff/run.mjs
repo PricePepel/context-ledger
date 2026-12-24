@@ -23,7 +23,7 @@ import { beatLines, facts, handoffQuestion, party, referenceGraph, transcript } 
 import { keywordGrader } from './grade-keyword.mjs';
 import { valueGrader } from './grade-values.mjs';
 import { gradeReply } from './reply.mjs';
-import { appendSpend, completePairs, defaultSpendLog, formatSummary, readSpend, spendRow, summarize } from './spend.mjs';
+import { appendSpend, completePairs, defaultSpendLog, readSpend, reportRows, spendRow, summarize } from './spend.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const mcpPath = join(root, 'src', 'mcp.mjs');
@@ -157,8 +157,8 @@ const money = value => (value === null ? 'cost not reported' : `$${value.toFixed
 export async function main(argv = process.argv.slice(2)) {
   const options = parseOptions(argv);
   if (options.summary) {
-    const summary = summarize(completePairs(await readSpend(options.spendLog)));
-    console.log(options.json ? JSON.stringify(summary, null, 2) : formatSummary(summary));
+    const logged = await readSpend(options.spendLog);
+    console.log(options.json ? JSON.stringify(summarize(completePairs(logged)), null, 2) : reportRows(logged));
     return;
   }
   if (options.dryRun) {
@@ -227,7 +227,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (stopped) break;
     }
     if (stopped) console.log(`\n${stopped}`);
-    console.log('\n' + formatSummary(summarize(completePairs(rows))));
+    console.log('\n' + reportRows(rows));
     console.log(`\nSpend log: ${options.spendLog}${options.keepReplies ? `\nReplies: ${replies}` : ''}`);
   } finally {
     await ledger?.stop();

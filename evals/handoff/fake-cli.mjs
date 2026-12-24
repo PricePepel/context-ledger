@@ -6,14 +6,14 @@
 //   node fake-cli.mjs <claude|codex> <the CLI's arguments...>
 // FAKE_HANDOFF_MODE: unset (normal), cross (also calls the other arm's tool),
 // fail (exits 1), hang (never answers, for the timeout), limit (the graph arm gets a
-// subscription limit notice instead of an answer).
+// subscription limit notice instead of an answer), hang-graph (only the graph arm hangs).
 import { writeFileSync } from 'node:fs';
 
 const [agent, ...args] = process.argv.slice(2);
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 const mode = process.env.FAKE_HANDOFF_MODE ?? '';
-if (mode === 'hang') await new Promise(() => setInterval(() => {}, 1000));
+if (mode === 'hang' || (mode === 'hang-graph' && !/Call session_read/u.test(prompt))) await new Promise(() => setInterval(() => {}, 1000));
 if (mode === 'fail') {
   process.stderr.write('fake failure\n');
   process.exit(1);

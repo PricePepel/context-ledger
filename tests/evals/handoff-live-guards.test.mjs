@@ -1,7 +1,7 @@
 // Card G10b: what makes a live Claude run of the handoff benchmark fair and bounded. Every
 // run here uses the stand-in CLI: no model and no cost.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,7 +54,7 @@ test('G10b.3: a limit notice stops the run; its pair is logged but not counted',
   const { stdout } = await bench([...fake, '--runs', '3', '--spend-log', spend.path], { FAKE_HANDOFF_MODE: 'limit' });
   assert.match(stdout, /Stopped after 0 run\(s\) per arm: the claude subscription limit is reached/u);
   assert.deepEqual((await spend.rows()).map(row => [row.arm, row.limited]), [['transcript', false], ['graph', true]]);
-  assert.match(stdout, /No benchmark runs logged yet\./u);
+  assert.match(stdout, /No complete pair to summarize\.\nLeft out: 2 call\(s\) of unfinished pairs, \$0\.0534\./u);
   assert.ok(limitNotice.test(`You${String.fromCodePoint(0x2019)}ve hit your 5-hour limit`));
   assert.ok(limitNotice.test("You've hit your org's monthly spend limit"));
   assert.ok(!limitNotice.test('{"note":"the rate limit is 5"}'));
@@ -67,14 +67,33 @@ test('G10b review 1: a call that reports no cost counts as its full cap', async 
   assert.equal((await spend.rows()).length, 2);
 });
 
-test('G10b review 1: an unfinished pair keeps the paid call in the log and out of the summary', () => {
+test('G10b review 1: only complete pairs are summarized', () => {
   const row = (index, arm, limited = false) => ({ runId: 'r', index, arm, limited });
   const rows = [row(1, 'transcript'), row(1, 'graph'), row(2, 'graph'), row(3, 'transcript'), row(3, 'graph', true), { ...row(2, 'transcript'), runId: 'other' }];
   assert.deepEqual(completePairs(rows), rows.slice(0, 2));
 });
 
-test('G10b review 1: a live Codex run is refused; its plan still prints', async () => {
-  const codex = args => run(process.execPath, ['evals/handoff/run.mjs', '--agent', 'codex', '--model', 'm', ...args]);
+test('G10b review 2: a call is logged as it ends, while the other call of its pair still runs', async t => {
+  const spend = await log(t);
+  const child = spawn(process.execPath, ['evals/handoff/run.mjs', '--agent', 'claude', ...fake, '--timeout-s', '3', '--spend-log', spend.path],
+    { env: { ...process.env, FAKE_HANDOFF_MODE: 'hang-graph' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let output = '';
+  let during;
+  // The transcript call has ended here and the graph call hangs until its timeout.
+  for await (const chunk of child.stdout) {
+    output += chunk;
+    if (during === undefined && /run 1 transcript/u.test(output)) during = { rows: await spend.rows(), graphDone: /run 1 graph/u.test(output) };
+  }
+  assert.equal(during.graphDone, false);
+  assert.deepEqual(during.rows.map(row => [row.arm, row.costUsd]), [['transcript', 0.0421]]);
+  assert.equal((await spend.rows()).length, 2);
+});
+
+test('G10b review 1: a live Codex run is refused; its plan still prints', async t => {
+  const spend = await log(t);
+  // No PATH, so a broken refusal finds no codex to start.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+  const codex = args => run(process.execPath, ['evals/handoff/run.mjs', '--agent', 'codex', '--model', 'm', '--spend-log', spend.path, ...args], { env });
   await assert.rejects(codex([]), /Live Codex runs are off/u);
   assert.equal(JSON.parse((await codex(['--dry-run'])).stdout).agent, 'codex');
 });

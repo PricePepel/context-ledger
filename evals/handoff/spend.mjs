@@ -139,3 +139,17 @@ export function formatSummary(summary) {
     `  per fact: ${Object.entries(group.factPassRate).map(([key, rate]) => `${key} ${rate}`).join(', ')}`,
   ].join('\n')).join('\n');
 }
+
+/** The summary of the complete pairs, and what the calls left out of it cost (card G10b). */
+export function reportRows(rows) {
+  const complete = completePairs(rows);
+  const left = rows.filter(row => !complete.includes(row));
+  if (!left.length) return formatSummary(summarize(complete));
+  const known = left.map(row => row.costUsd).filter(value => value !== null);
+  const unknown = left.length - known.length;
+  return [
+    complete.length ? formatSummary(summarize(complete)) : 'No complete pair to summarize.',
+    `Left out: ${left.length} call(s) of unfinished pairs, $${known.reduce((sum, value) => sum + value, 0).toFixed(4)}` +
+      `${unknown ? ` and ${unknown} call(s) that reported no cost` : ''}.`,
+  ].join('\n');
+}

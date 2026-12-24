@@ -48,7 +48,7 @@ Both arms answer the same question: one JSON object with 14 keys. Each key is on
 ### Before quoting a number
 
 - Quote a mean only with at least 10 valid runs per arm, for one agent and one model.
-- Give the lowest and highest value next to a mean; `--summary` prints both.
+- Give the lowest and highest score, time and input tokens next to their means; `--summary` prints them.
 - Always give the number of runs, the number of valid runs and the failures next to the mean.
 - Report per-fact pass rates, not only the total. The late facts are the point of the benchmark.
 
@@ -79,10 +79,10 @@ node evals/handoff/run.mjs --summary
 - `--keep-replies` also saves the replies next to the log, for checking the graders on live answers.
 - `--fake-cli evals/handoff/fake-cli.mjs` runs everything with a stand-in CLI: no model and no cost. The tests use it.
 
-The `claude` and `codex` CLIs must be installed and signed in for a live run.
+The `claude` CLI must be installed and signed in for a live run.
 
 ### The spend log
 
-Every run (one agent call in one arm) appends one JSON line to `.context-ledger/benchmarks/handoff-spend.jsonl`. Git ignores that folder. A line holds the date, run, arm and order, agent, model, timeout, validity flags, tokens (in, cached, out), cost, time, both scores and a pass flag per fact. It never holds transcript or answer text. A pair that did not finish (a subscription limit, Ctrl-C) stays in the log, so its cost is on record, and `--summary` leaves it out.
+Every run (one agent call in one arm) appends one JSON line to `.context-ledger/benchmarks/handoff-spend.jsonl`. Git ignores that folder. A line holds the date, run, arm and order, agent, model, timeout, validity flags, tokens (in, cached, out), cost, time, both scores and a pass flag per fact. It never holds transcript or answer text. A line is written when its call ends. A pair that did not finish (a subscription limit, Ctrl-C) keeps the lines of the calls that ended, and `--summary` leaves the pair out and says what those calls cost. A call that Ctrl-C stops midway writes no line, although it may have been billed.
 
 `--summary` prints only aggregates per agent, model and arm: counts, means and rates.
