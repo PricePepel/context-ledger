@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
+import { codexLine, repeated, sessionLines, sessionText, sessionZst, skippable, stored } from '../helpers/zstd-fixtures.mjs';
 
 const asJsonl = (...records) => records.map(record => JSON.stringify(record)).join('\n');
 const claude = asJsonl(
@@ -201,4 +202,85 @@ test('U8: the library loads the console fonts, sits in the framed sheet and link
   // On a phone the framed sheet still has no sideways scroll.
   await page.setViewportSize({ width: 390, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+// Card I4: zstd-compressed transcripts in the browser.
+test('I4: a zstd-compressed Codex transcript imports in the browser like its plain text, and only once', async ({ page, request }) => {
+  await page.goto('/');
+  const file = page.getByLabel('Transcript file');
+  await expect(file).toHaveAttribute('accept', /(^|,)\.zst(,|$)/u);
+  await page.getByLabel('Source agent').selectOption('codex');
+  await file.setInputFiles({ name: 'rollout-synthetic.jsonl.zst', mimeType: 'application/zstd', buffer: sessionZst });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  const note = 'Partially imported rollout-synthetic.jsonl.zst: kept 12 messages, skipped 1 unreadable line (7). Messages on those lines are missing.';
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  // Lines are those of the decompressed text: the last message is on line 15.
+  await expect(page.getByText(`Line ${sessionLines.at(-1)}`, { exact: true })).toBeVisible();
+  await expect(page.getByText('Watch the Atlas error-rate dashboard and the Orion latency dashboard.')).toBeVisible();
+
+  // The plain file is the same session: the note names the first import, and no second row appears.
+  await file.setInputFiles({ name: 'rollout-synthetic.jsonl', mimeType: 'application/x-ndjson', buffer: Buffer.from(sessionText) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  // The page clears the chosen file once an import has succeeded.
+  await expect(file).toHaveValue('');
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  // Review round 1: a compressed file may start with a skippable frame; the page still sends it as zstd.
+  await file.setInputFiles({ name: 'rollout-leading.jsonl.zst', mimeType: 'application/zstd', buffer: Buffer.concat([skippable('note'), sessionZst]) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(file).toHaveValue('');
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  // Review round 7: the page goes by the file's first bytes, not its name or type. The
+  // compressed bytes named .jsonl, and the plain text named .jsonl.zst, are the same session.
+  await file.setInputFiles({ name: 'named-plain.jsonl', mimeType: 'application/x-ndjson', buffer: sessionZst });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(file).toHaveValue('');
+  await file.setInputFiles({ name: 'named-packed.jsonl.zst', mimeType: 'application/zstd', buffer: Buffer.from(sessionText) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(file).toHaveValue('');
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Orion latency dashboard'))).json();
+  expect(listed.sessions.map(session => session.source)).toEqual(['rollout-synthetic.jsonl.zst']);
+});
+
+test('I4: a compressed file made to stall the decoder is refused in the browser, and the next import works', async ({ page }) => {
+  // Review round 8. Nine bytes of block naming 98,047 sequences (tests/store/zstd-decoder.test.mjs).
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  const file = page.getByLabel('Transcript file');
+  const stalling = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38, 0x4d, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x54, 35, 31, 52, 0x01]);
+  await file.setInputFiles({ name: 'stalling.jsonl.zst', mimeType: 'application/zstd', buffer: stalling });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Import failed. This compressed transcript takes longer to decompress than an import allows. Decompress it first and import the .jsonl file.', { exact: true })).toBeVisible();
+  // The form is usable again: a plain transcript of its own imports.
+  await expect(page.getByRole('button', { name: 'Import transcript' })).toBeEnabled();
+  await file.setInputFiles({ name: 'after-stall.jsonl', mimeType: 'application/x-ndjson', buffer: Buffer.from(codexLine('user', 'Lyra after the stall, synthetic.') + '\n') });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Imported after-stall.jsonl.', { exact: true })).toBeVisible();
+});
+
+test('I4: a cut-off compressed transcript is refused in the browser with a fixed sentence', async ({ page, request }) => {
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  // Raw blocks of its own text, so no other test's session matches. Review round 3: the cut
+  // is after eight blocks, which hold two whole records and part of a third, so a failed
+  // import that kept the records before the cut would be found by the search below.
+  const record = codexLine('user', 'Vela cut-off synthetic transcript.') + '\n';
+  expect(record.length * 2).toBeLessThan(8 * 50);
+  const cut = stored(record.repeat(4), { blockSize: 50 }).subarray(0, 9 + 53 * 8);
+  await page.getByLabel('Transcript file').setInputFiles({ name: 'cut.jsonl.zst', mimeType: 'application/zstd', buffer: cut });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Import failed. This transcript is zstd-compressed and cannot be decompressed: the file is damaged or cut off. Nothing was imported.', { exact: true })).toBeVisible();
+  const listed = await (await request.get('/api/sessions?q=' + encodeURIComponent('Vela cut-off'))).json();
+  expect(listed.sessions).toEqual([]);
+});
+
+test('I4: a small compressed file that expands past 8 MiB is refused in the browser with the command-line hint', async ({ page }) => {
+  // Review round 2: the page must show the ledger's sentence, which names the way to import it.
+  await page.goto('/');
+  await page.getByLabel('Source agent').selectOption('codex');
+  // A few hundred bytes of run-length blocks that expand to 8 MiB and one byte.
+  await page.getByLabel('Transcript file').setInputFiles({ name: 'expands.jsonl.zst', mimeType: 'application/zstd', buffer: repeated(0x20, 8 * 1024 * 1024 + 1) });
+  await page.getByRole('button', { name: 'Import transcript' }).click();
+  await expect(page.getByText('Import failed. This compressed transcript is over 8 MiB once decompressed, the limit for an import through the browser. '
+    + 'Import the file from the command line: import --provider codex <file>', { exact: true })).toBeVisible();
 });
