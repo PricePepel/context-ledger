@@ -71,7 +71,7 @@ Do not start coding until you know which card you are working on.
 ## 8. Commits
 
 - Write commit messages that say what changed and why.
-- Credit agents with a trailer, for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or the equivalent for your agent.
+- Credit agents with a trailer, naming the model that did the work: `Co-Authored-By: <agent and model> <noreply@anthropic.com>` for Claude, or the equivalent for your agent.
 
 ## 9. Answering the person
 
