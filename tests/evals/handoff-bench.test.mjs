@@ -261,7 +261,7 @@ test('fake-CLI runs append one aggregate-only spend line per run, and the summar
   assert.deepEqual(rows.map(row => `${row.agent} ${row.index} ${row.arm}`), [
     'codex 1 transcript', 'codex 1 graph', 'codex 2 graph', 'codex 2 transcript', 'claude 1 transcript', 'claude 1 graph',
   ]);
-  const fields = ['v', 'date', 'runId', 'index', 'position', 'arm', 'agent', 'model', 'timeoutS', 'ok', 'timedOut', 'offToolCalls',
+  const fields = ['v', 'date', 'runId', 'index', 'position', 'arm', 'agent', 'model', 'timeoutS', 'ok', 'timedOut', 'limited', 'offToolCalls',
     'crossToolCalls', 'valid', 'tokens', 'costUsd', 'ms', 'score', 'facts', 'graderDisagreements'];
   for (const row of rows) {
     assert.deepEqual(Object.keys(row), fields);

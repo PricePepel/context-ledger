@@ -5,16 +5,24 @@
 // real without a model or any cost. It never contacts the ledger.
 //   node fake-cli.mjs <claude|codex> <the CLI's arguments...>
 // FAKE_HANDOFF_MODE: unset (normal), cross (also calls the other arm's tool),
-// fail (exits 1), hang (never answers, for the timeout).
+// fail (exits 1), hang (never answers, for the timeout), limit (the graph arm gets a
+// subscription limit notice instead of an answer), hang-graph (only the graph arm hangs).
 import { writeFileSync } from 'node:fs';
 
 const [agent, ...args] = process.argv.slice(2);
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 const mode = process.env.FAKE_HANDOFF_MODE ?? '';
-if (mode === 'hang') await new Promise(() => setInterval(() => {}, 1000));
+if (mode === 'hang' || (mode === 'hang-graph' && !/Call session_read/u.test(prompt))) await new Promise(() => setInterval(() => {}, 1000));
 if (mode === 'fail') {
   process.stderr.write('fake failure\n');
+  process.exit(1);
+}
+
+// The real CLI refuses a cap that is not an amount; so does this one, so a runner that
+// forgets the cap fails its tests.
+if (agent === 'claude' && !(Number(args[args.indexOf('--max-budget-usd') + 1]) > 0 && args.includes('--max-budget-usd'))) {
+  process.stderr.write('fake: --max-budget-usd must be an amount\n');
   process.exit(1);
 }
 
@@ -28,7 +36,7 @@ const right = {
 const answer = transcriptArm
   ? { ...right, port: 5100, reviewer: 'Jonas', backup: 'once a day', flag: null, timeoutSeconds: null, onCall: null, questionForTomas: null }
   : right;
-const reply = JSON.stringify(answer);
+const reply = mode === 'limit' && !transcriptArm ? "You've hit your 5-hour limit" : JSON.stringify(answer);
 const tools = transcriptArm ? ['session_read'] : ['context_for'];
 if (mode === 'cross') tools.push(transcriptArm ? 'context_for' : 'session_read');
 
