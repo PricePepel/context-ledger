@@ -1,0 +1,122 @@
+/* Card U13: the orchestration preview. The console's tokens, frames and fonts. */
+.orchestra { border-top: 3px dotted var(--line); }
+
+/* Dark panel (the default; the head has a Light/Dark switch). Values are the brand's dark
+   set (docs/brand/tokens.css, .ctm-dark) plus two surfaces and a control edge. Every
+   colour is set again here, because the console computes its own names at :root.
+   tests/console/orchestra-theme.test.mjs checks the text and control pairs (WCAG AA). */
+.orchestra[data-theme="dark"] {
+  color-scheme: dark;
+  --o-bg: #131316;
+  --page: #1c1c21;
+  --paper: #26262d;
+  --ink: #f4f3f7;
+  --soft: #b7b4c0;
+  --line: #34343c;
+  --o-frame: #5d5b68;
+  --o-control: #74727f;
+  --o-bad: #ff8a8a;
+  --violet: #9e7bff;
+  --violet-deep: #723bfa;
+  --press: #34343c;
+  --peach: #3d2c12;
+  --ctm-pixel-lilac: #2b2342;
+  --ctm-link: #b9a2ff;
+  --ctm-button-fill: #9e7bff;
+  --ctm-button-fill-hover: #b9a2ff;
+  --ctm-button-text: #18181c;
+  --ctm-quoted: #7ccf8f;
+  --ctm-quoted-fill: #1d3a2a;
+  --ctm-inferred: #f2b049;
+  --ctm-inferred-fill: #3d2c12;
+  --frame: 0 -3px 0 0 var(--o-frame), 0 3px 0 0 var(--o-frame), -3px 0 0 0 var(--o-frame), 3px 0 0 0 var(--o-frame);
+  --frame-sm: 0 -2px 0 0 var(--o-frame), 0 2px 0 0 var(--o-frame), -2px 0 0 0 var(--o-frame), 2px 0 0 0 var(--o-frame);
+  background: var(--o-bg);
+  color: var(--ink);
+  accent-color: var(--violet);
+  scrollbar-color: var(--o-control) var(--page);
+}
+.orchestra[data-theme="dark"] .btn.solid { color: var(--ctm-button-text); }
+.orchestra[data-theme="dark"] .orchestra-form input, .orchestra[data-theme="dark"] .orchestra-form textarea,
+.orchestra[data-theme="dark"] .orchestra-form select { border-color: var(--o-control); background: var(--page); }
+.orchestra[data-theme="dark"] ::placeholder { color: var(--soft); }
+.orchestra[data-theme="dark"] ::selection { background: var(--violet-deep); color: var(--ink); }
+.orchestra[hidden] { display: none; }
+.orchestra-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 6px; }
+.orchestra-head .lab { margin-bottom: 0; }
+.orchestra-mode { font: 12px/1.6 var(--tiny); padding: 0 8px; box-shadow: var(--frame-sm); background: var(--peach); }
+.orchestra-clock { margin-left: auto; color: var(--soft); font-size: 13px; }
+.orchestra-layout { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr); gap: 16px; margin-top: 10px; }
+.orchestra-sub { font: 400 21px/1.1 var(--ui); margin: 0 0 8px; }
+.orchestra-form { display: grid; gap: 8px; align-content: start; }
+.orchestra-field { display: grid; gap: 2px; }
+.orchestra-label { font-size: 13px; font-weight: 600; }
+.orchestra-form input[type="text"], .orchestra-form input:not([type]), .orchestra-form textarea, .orchestra-form select {
+  font: 14px/1.4 var(--text); padding: 5px 7px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-width: 0; width: 100%;
+}
+.orchestra-form textarea { resize: vertical; }
+.orchestra-form :focus-visible { outline: 3px solid var(--violet); outline-offset: 1px; }
+.orchestra-row { display: grid; gap: 8px; }
+.orchestra-check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.orchestra-hint, .orchestra-note { color: var(--soft); font-size: 12px; margin: 0; }
+.orchestra-note:empty { display: none; }
+.orchestra-capacity { font-size: 13px; margin: 0 0 8px; }
+.orchestra-merged { font-size: 12px; color: var(--soft); margin: 8px 0 0; }
+.orchestra-merged:empty { display: none; }
+.orchestra-board { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.stage { background: var(--page); box-shadow: var(--frame-sm); padding: 6px; min-width: 0; }
+.stage-name { font: 400 16px/1.1 var(--ui); display: flex; justify-content: space-between; gap: 4px; margin: 0 0 6px; }
+.stage-count { font: 11px/1.6 var(--tiny); }
+.stage-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.task-card { background: var(--paper); box-shadow: var(--frame-sm); padding: 6px; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.stage[data-stage="ready"] .task-card { background: var(--ctm-quoted-fill); }
+.task-title { font-size: 13px; line-height: 1.25; margin: 0 0 4px; }
+.task-facts { margin: 0; display: grid; gap: 3px; }
+.task-facts dt { color: var(--soft); font: 10px/1.4 var(--tiny); text-transform: uppercase; }
+.task-facts dd { margin: 0; }
+.task-mono dd, .dispatch-command { font-family: var(--ctm-font-mono); font-size: 11px; }
+.task-flag { margin: 4px 0 0; padding: 2px 4px; background: var(--ctm-inferred-fill); color: var(--ctm-inferred); }
+.task-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.task-actions .review-button { font-size: 12px; padding: 2px 8px; }
+.task-details { margin-top: 6px; }
+.task-details summary { cursor: pointer; font-weight: 600; }
+.briefing-label { margin: 4px 0 2px; color: var(--soft); }
+.briefing, .verdict-summary { margin: 2px 0 6px; padding: 4px 8px; border-left: 3px solid var(--violet); background: var(--page); white-space: pre-wrap; font-size: 12px; }
+.dispatch-command { display: block; white-space: pre-wrap; word-break: break-all; background: var(--page); padding: 4px 6px; margin: 2px 0; }
+.dispatch-stdin { margin: 2px 0 0; color: var(--soft); }
+.review-lane { margin-top: 14px; }
+.lane-note { font-size: 13px; margin: 0 0 8px; padding: 4px 8px; background: var(--ctm-pixel-lilac); box-shadow: var(--frame-sm); }
+.lane-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lane-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; align-items: start; background: var(--paper); box-shadow: var(--frame-sm); padding: 8px; font-size: 13px; }
+.lane-row p { margin: 0 0 2px; }
+.lane-head { font-size: 12px; color: var(--soft); margin: 0 0 2px; }
+.verdict { font-weight: 600; }
+.verdict-changes { color: var(--ctm-inferred); }
+.verdict-approve { color: var(--ctm-quoted); }
+.lane-ready { font-weight: 600; color: var(--ctm-inferred); }
+.lane-ready[data-ready="true"] { color: var(--ctm-quoted); }
+@media (max-width: 1100px) {
+  .orchestra-layout { grid-template-columns: minmax(0, 1fr); }
+  .orchestra-board { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+  .lane-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Research follow-up: a "needs you" signal apart from the stage, the cap shown before it
+   is hit, empty columns that explain themselves, and pending tests never shown as passed. */
+.orchestra-needs { font: 12px/1.6 var(--tiny); padding: 0 8px; box-shadow: var(--frame-sm); background: var(--ctm-quoted-fill); color: var(--ctm-quoted); }
+.orchestra-needs[data-count="0"] { background: transparent; color: var(--soft); }
+.orchestra-capacity[data-full="true"] { color: var(--ctm-inferred); }
+.orchestra-slots { margin-top: -2px; }
+.task-card[data-needs-you="true"] { box-shadow: var(--frame-sm), inset 4px 0 0 0 var(--ctm-quoted); padding-left: 10px; }
+.stage[data-stage="green"] .task-card[data-needs-you="true"] { box-shadow: var(--frame-sm), inset 4px 0 0 0 var(--ctm-inferred); }
+.task-needs { margin: 4px 0 0; padding: 2px 4px; font-weight: 600; background: var(--ctm-quoted-fill); color: var(--ctm-quoted); }
+.stage[data-stage="green"] .task-needs { background: var(--ctm-inferred-fill); color: var(--ctm-inferred); }
+.task-details .task-facts { margin: 4px 0 6px; }
+.stage-empty { margin: 0; padding: 4px 2px; color: var(--soft); font-size: 12px; }
+.lane-pending { color: var(--soft); font-style: italic; }
+
+/* The simulated-data label on every part, card and lane row. */
+.sim-tag { display: inline-block; font: 10px/1.6 var(--tiny); padding: 0 6px; margin-bottom: 4px; background: var(--peach); color: var(--ink); }
+.orchestra-part { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; }
+.orchestra-part .orchestra-sub, .orchestra-part .sim-tag { margin: 0; }
+.lane-row > .sim-tag { grid-column: 1 / -1; justify-self: start; margin: 0; }

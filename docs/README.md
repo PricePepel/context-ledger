@@ -61,6 +61,7 @@ Since card H17 each card has three files: its board row in `cards/<ID>.md`, its 
 - [Latent read contract](latent-read.md) (M2a), [cross-family latent transfer](m2b-transfer.md) (M2b) and [the latent agent team](m2c-latent-team.md) (M2c).
 - [Mapper hub](mapper-hub.md) (T1a).
 - [Watchdogs for the latent team](watchdog-security.md).
+- [Orchestration panel](orchestration-panel.md) (U13): the console preview on simulated data, and an unbuilt design for dispatching Claude Code and Codex workers.
 - [Runtime](../runtime/README.md): the Python side of the latent features.
 
 ### Research and direction
