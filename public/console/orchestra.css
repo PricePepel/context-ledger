@@ -114,3 +114,9 @@
 .task-details .task-facts { margin: 4px 0 6px; }
 .stage-empty { margin: 0; padding: 4px 2px; color: var(--soft); font-size: 12px; }
 .lane-pending { color: var(--soft); font-style: italic; }
+
+/* The simulated-data label on every part, card and lane row. */
+.sim-tag { display: inline-block; font: 10px/1.6 var(--tiny); padding: 0 6px; margin-bottom: 4px; background: var(--peach); color: var(--ink); }
+.orchestra-part { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; }
+.orchestra-part .orchestra-sub, .orchestra-part .sim-tag { margin: 0; }
+.lane-row > .sim-tag { grid-column: 1 / -1; justify-self: start; margin: 0; }

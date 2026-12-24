@@ -37,6 +37,34 @@ test('U13: the demo shows the orchestration preview; the live console neither sh
   expect(seen.filter(entry => !entry.startsWith('GET '))).toEqual([]);
 });
 
+test('U13: every part of the preview says it is simulated, at every step', async ({ page }) => {
+  await page.goto(demoUrl);
+  const panel = page.locator('#orchestra');
+  await expect(panel.locator('.orchestra-mode')).toHaveText('Preview · simulated data');
+  // A screen reader hears it with the section's name.
+  await expect(page.getByRole('region', { name: 'Orchestration Preview · simulated data' })).toBeVisible();
+  // The parts a person can scroll to, or crop a screenshot to, without the head in view.
+  for (const part of ['#orchestra-form', '.orchestra-tasks', '#review-lane']) {
+    await expect(panel.locator(`${part} > .orchestra-part .sim-tag`)).toHaveText('Simulated');
+  }
+  for (let move = 0; move <= 6; move += 1) {
+    for (const kind of ['.task-card', '.lane-row']) {
+      const rows = panel.locator(kind);
+      const count = await rows.count();
+      await expect(panel.locator(`${kind} > .sim-tag`)).toHaveCount(count);
+    }
+    await page.locator('#orchestra-step').click();
+  }
+  // Acting on a task does not claim that anything was merged or started.
+  await page.getByRole('button', { name: 'Mark merged' }).first().click();
+  await expect(page.locator('#orchestra-merged')).toContainText('Simulated, no branch was merged');
+  await page.locator('#task-title').fill('A labelled task');
+  await page.locator('#task-spec').fill('Anything.');
+  await page.locator('#task-done').fill('Anything a test can check.');
+  await page.getByRole('button', { name: 'Queue task' }).click();
+  await expect(page.locator('#task-note')).toContainText('Simulated: no worker will start.');
+});
+
 test('U13: a new task takes the suggested worker and waits in the queue', async ({ page }) => {
   await page.goto(demoUrl);
   const form = page.locator('#orchestra-form');

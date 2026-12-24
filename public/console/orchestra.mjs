@@ -26,6 +26,15 @@ function el(tag, className, text) {
   return element;
 }
 
+// The head's badge scrolls away and a screenshot can crop it, so each part, card and lane
+// row says it too.
+const simTag = () => el('span', 'sim-tag', 'Simulated');
+function partHead(text) {
+  const head = el('div', 'orchestra-part');
+  head.append(el('h3', 'orchestra-sub', text), simTag());
+  return head;
+}
+
 function field(label, control, hint) {
   const wrap = el('div', 'orchestra-field');
   const name = el('label', 'orchestra-label', label);
@@ -89,7 +98,8 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
   const head = el('div', 'orchestra-head');
   const heading = el('h2', 'lab', 'Orchestration');
   heading.id = 'orchestra-heading';
-  const mode = el('span', 'orchestra-mode', 'Preview · simulated');
+  const mode = el('span', 'orchestra-mode', 'Preview · simulated data');
+  mode.id = 'orchestra-mode';
   const stepButton = el('button', 'btn solid', 'Step');
   stepButton.type = 'button';
   stepButton.id = 'orchestra-step';
@@ -140,7 +150,7 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
   const row = el('div', 'orchestra-row');
   row.append(field('Kind of job', kind), costLabel, field('Worker', worker));
   form.append(
-    el('h3', 'orchestra-sub', 'New task'),
+    partHead('New task'),
     field('Title', title), field('Spec', spec, 'What to build, in a few lines.'),
     field('Definition of done', done, 'What a test or a person can check.'),
     row, suggestion, submit, formNote,
@@ -164,7 +174,7 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
       return;
     }
     state = result.state;
-    formNote.textContent = `Queued "${result.task.title}" for ${workers[result.task.worker].label}.`;
+    formNote.textContent = `Queued "${result.task.title}" for ${workers[result.task.worker].label}. Simulated: no worker will start.`;
     title.value = '';
     spec.value = '';
     done.value = '';
@@ -187,7 +197,7 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
 
   const layout = el('div', 'orchestra-layout');
   const boardBox = el('div', 'orchestra-tasks');
-  boardBox.append(capacity, board, merged);
+  boardBox.append(partHead('Tasks'), capacity, board, merged);
   layout.append(form, boardBox);
   root.replaceChildren(head, note, layout, lane);
 
@@ -233,7 +243,7 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
     const item = el('li', 'task-card');
     item.dataset.task = task.id;
     item.dataset.stage = task.stage;
-    item.append(el('h4', 'task-title', task.title));
+    item.append(simTag(), el('h4', 'task-title', task.title));
     item.append(facts([
       ['Worker', workers[task.worker].label],
       ['Elapsed', elapsed(task, state.now)],
@@ -288,7 +298,7 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
     const gate = readiness(task);
     const ready = el('p', 'lane-ready', gate.ready ? 'Ready for a human merge.' : `Not ready: ${gate.reasons.join(' ')}`);
     ready.dataset.ready = String(gate.ready);
-    item.append(el('h4', 'task-title', task.title), tests, verdict, ready);
+    item.append(simTag(), el('h4', 'task-title', task.title), tests, verdict, ready);
     return item;
   }
 
@@ -318,13 +328,13 @@ export function createOrchestra(root, { speed = 1, autoplay = true } = {}) {
     }));
     const done = state.tasks.filter(task => task.closed);
     merged.textContent = done.length
-      ? `Merged or closed by a person: ${done.map(task => `${task.title} (${task.closed})`).join('; ')}.`
+      ? `Merged or closed by a person: ${done.map(task => `${task.title} (${task.closed})`).join('; ')}. Simulated, no branch was merged.`
       : '';
     const inLane = open.filter(task => ['review', 'green', 'ready'].includes(task.stage));
     const rows = el('ol', 'lane-rows');
     rows.append(...inLane.map(laneRow));
     lane.replaceChildren(
-      el('h3', 'orchestra-sub', 'Review lane'),
+      partHead('Review lane'),
       el('p', 'lane-note', 'An AI review is advice, not a gate. Readiness comes from the tests and unchanged test files; a person reads both and merges.'),
       inLane.length ? rows : el('p', 'orchestra-hint', 'No task is in review yet.'),
     );

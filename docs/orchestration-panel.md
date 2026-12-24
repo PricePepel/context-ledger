@@ -1,6 +1,6 @@
 # Orchestration panel: design (card U13)
 
-*Written 2026-12-12 for Ruslan. U13 ships the panel as a preview on simulated data. Real dispatch, where the ledger server starts Claude Code and Codex workers, is designed here and not built. It waits for the decisions listed at the end.*
+*Written 2026-12-12 for Ruslan. U13 ships the panel as a preview on simulated data. Real dispatch, where the ledger server starts Claude Code and Codex workers, is designed here and not built. It waits for the decisions listed at the end, and the first one matters most: real dispatch from the ledger goes against the direction Ruslan set on 2026-12-01.*
 
 ## 1. Why a panel, and why in the console
 
@@ -15,7 +15,7 @@ The console already shows which agents work and what they put in the ledger, so 
 
 ## 2. What U13 ships
 
-The panel is an **Orchestration** section of `/console/?demo`. Like the P3 review prototype it is demo only: the live console neither shows it nor loads its code. Everything in it is simulated, and it says so. It starts no process, calls no new route and saves nothing; a reload clears it.
+The panel is an **Orchestration** section of `/console/?demo`. Like the P3 review prototype it is demo only: the live console neither shows it nor loads its code. Everything in it is simulated, and it says so: in the head, on the form, the task list and the review lane, and on every card and lane row. It starts no process, calls no new route and saves nothing; a reload clears it.
 
 | Part | What it does |
 | --- | --- |
@@ -114,7 +114,7 @@ The lethal trifecta (private data, untrusted content, a way out) is present once
 
 ## 4. Open decisions for Ruslan
 
-1. **Should the ledger hand tasks to agents at all?** This is the question card E0 holds. A yes turns U13's preview into a later card for real dispatch. A no leaves the panel as a planning view.
+1. **Should the ledger hand tasks to agents at all?** The direction Ruslan set on 2026-12-01 says no: the ledger "equips and observes" and "does not start or run Claude Code or Codex sessions" ([experience-analysis.md](experience-analysis.md)). The plan of 2026-12-12 is a research report. It says "Keep your current pattern and automate it", but it does not say the ledger should be what starts the workers, and dispatch is not in its list of what Context Ledger should build next. Putting dispatch in the ledger was this note's proposal. Section 3 stays unbuilt unless Ruslan changes the direction. If the direction stands, U13b is dropped, and the ledger's part is what it already does: give graph IDs and briefings to whatever starts the workers, and show what they did.
 2. **Which agents may be started:** Claude Code and Codex only, or Antigravity (`agy`) too.
 3. **Permission level for workers:** `acceptEdits` and `workspace-write` (proposed), or something stricter, and whether unattended runs must happen in a VM.
 4. **Cost caps:** a dollar cap per Claude worker, a wall-clock cap per worker, and the open-task cap (proposed: 3).
