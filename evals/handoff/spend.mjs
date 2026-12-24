@@ -150,6 +150,6 @@ export function reportRows(rows) {
   return [
     complete.length ? formatSummary(summarize(complete)) : 'No complete pair to summarize.',
     `Left out: ${left.length} call(s) of unfinished pairs, $${known.reduce((sum, value) => sum + value, 0).toFixed(4)}` +
-      `${unknown ? ` and ${unknown} call(s) that reported no cost` : ''}.`,
+      `${unknown ? `, of which ${unknown} reported no cost` : ''}.`,
   ].join('\n');
 }

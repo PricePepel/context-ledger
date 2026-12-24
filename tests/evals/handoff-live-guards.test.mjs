@@ -55,6 +55,10 @@ test('G10b.3: a limit notice stops the run; its pair is logged but not counted',
   assert.match(stdout, /Stopped after 0 run\(s\) per arm: the claude subscription limit is reached/u);
   assert.deepEqual((await spend.rows()).map(row => [row.arm, row.limited]), [['transcript', false], ['graph', true]]);
   assert.match(stdout, /No complete pair to summarize\.\nLeft out: 2 call\(s\) of unfinished pairs, \$0\.0534\./u);
+  // Review round 3: a later --summary of the same log leaves the pair out too.
+  const later = args => run(process.execPath, ['evals/handoff/run.mjs', '--summary', '--spend-log', spend.path, ...args]);
+  assert.match((await later([])).stdout, /^No complete pair to summarize\.\nLeft out: 2 call\(s\)/u);
+  assert.deepEqual(JSON.parse((await later(['--json'])).stdout), []);
   assert.ok(limitNotice.test(`You${String.fromCodePoint(0x2019)}ve hit your 5-hour limit`));
   assert.ok(limitNotice.test("You've hit your org's monthly spend limit"));
   assert.ok(!limitNotice.test('{"note":"the rate limit is 5"}'));
@@ -91,8 +95,11 @@ test('G10b review 2: a call is logged as it ends, while the other call of its pa
 
 test('G10b review 1: a live Codex run is refused; its plan still prints', async t => {
   const spend = await log(t);
-  // No PATH, so a broken refusal finds no codex to start.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+  // An empty PATH, so a broken refusal finds no codex to start. Leaving PATH out is not
+  // enough: on Windows a child without one gets its parent's (review round 3).
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH')), PATH: '' };
+  const seen = await run(process.execPath, ['-p', 'JSON.stringify(process.env.PATH ?? "")'], { env });
+  assert.equal(JSON.parse(seen.stdout), '');
   const codex = args => run(process.execPath, ['evals/handoff/run.mjs', '--agent', 'codex', '--model', 'm', '--spend-log', spend.path, ...args], { env });
   await assert.rejects(codex([]), /Live Codex runs are off/u);
   assert.equal(JSON.parse((await codex(['--dry-run'])).stdout).agent, 'codex');

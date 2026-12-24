@@ -83,6 +83,6 @@ The `claude` CLI must be installed and signed in for a live run.
 
 ### The spend log
 
-Every run (one agent call in one arm) appends one JSON line to `.context-ledger/benchmarks/handoff-spend.jsonl`. Git ignores that folder. A line holds the date, run, arm and order, agent, model, timeout, validity flags, tokens (in, cached, out), cost, time, both scores and a pass flag per fact. It never holds transcript or answer text. A line is written when its call ends. A pair that did not finish (a subscription limit, Ctrl-C) keeps the lines of the calls that ended, and `--summary` leaves the pair out and says what those calls cost. A call that Ctrl-C stops midway writes no line, although it may have been billed.
+Every run (one agent call in one arm) appends one JSON line to `.context-ledger/benchmarks/handoff-spend.jsonl`. Git ignores that folder. A line holds the date, run, arm and order, agent, model, timeout, validity flags, tokens (in, cached, out), cost, time, both scores and a pass flag per fact. It never holds transcript or answer text. A line is written when its call ends. A pair that did not finish (a subscription limit, Ctrl-C) keeps the lines of the calls that ended, and `--summary` leaves the pair out and says what those calls cost (not with `--json`). A call that Ctrl-C stops midway writes no line, although it may have been billed.
 
 `--summary` prints only aggregates per agent, model and arm: counts, means and rates.
