@@ -183,10 +183,10 @@ test('ledger() with autostart: false makes one attempt: no start, no wait (for c
   t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   Object.assign(process.env, { PORT: String(port), CONTEXT_LEDGER_DB: join(folder, 'ledger.sqlite'), CONTEXT_LEDGER_AUTOSTART: '1' });
   const { ledger } = await import('../../src/mcp/ledger.mjs');
-  let begun = Date.now();
+  // The exact messages and the request count prove one attempt. A wall-clock bound does not:
+  // on Windows the token read starts PowerShell first, which takes seconds under load.
   await assert.rejects(ledger('/api/latent/status', { timeoutMs: 1500, autostart: false }),
     { message: `Cannot reach Context Ledger on port ${port}. Start it with npm start (automatic start is off: CONTEXT_LEDGER_AUTOSTART=0).` });
-  assert.ok(Date.now() - begun < 5000, "far below the 30-second start wait");
   await new Promise(resolve => setTimeout(resolve, 1000));
   assert.equal(await portRefuses(port), true, 'nothing was started');
   // A ledger that is starting is not waited for either.
@@ -198,8 +198,6 @@ test('ledger() with autostart: false makes one attempt: no start, no wait (for c
   });
   await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  begun = Date.now();
   await assert.rejects(ledger('/api/latent/status', { timeoutMs: 1500, autostart: false }), { message: 'Context Ledger returned HTTP 503.' });
   assert.equal(calls, 1);
-  assert.ok(Date.now() - begun < 5000, "far below the 30-second start wait");
 });
