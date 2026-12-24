@@ -210,6 +210,10 @@ footer { padding: 1rem 20px 1.4rem; color: var(--soft); }
 .node-kind { color: var(--violet-deep); }
 /* Labels are untrusted one-line text: never honor embedded line breaks. */
 .node-label, .proposal-text { overflow-wrap: anywhere; white-space: normal; }
+/* U14: a room link moves focus to this heading. It is no control, so it draws no focus ring. */
+#room-heading:focus-visible { outline: none; }
+/* U14: a decision its own party replaced; the line above it also says "superseded". */
+.party-nodes li[data-superseded] .node-label { text-decoration: line-through; color: var(--soft); }
 .room-note { color: var(--soft); font-size: .9rem; }
 .proposals li { padding-block: .85rem; border-top: 3px dotted var(--line); }
 .proposals li[data-state="agreed"] { padding-left: .75rem; border-left: 5px solid var(--good); }

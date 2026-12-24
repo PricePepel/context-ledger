@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setupAgents } from '../../src/install.mjs';
 import { isSqliteNotice, sqliteNotice } from '../../src/quiet.mjs';
-import { MARK, colourDepth, fancyTerminal, installedCommand, markLines, printWelcome, startLines, welcomeFrames } from '../../src/welcome.mjs';
+import { MARK, colourDepth, fancyTerminal, installedCommand, listenFailure, markLines, printWelcome, startLines, welcomeFrames } from '../../src/welcome.mjs';
 
 const ESC = String.fromCodePoint(27);
 // Colour codes (SGR) are the only escape sequences the welcome may write.
@@ -263,6 +263,15 @@ test('U11: a plainOnly line is left out at a terminal and a terminalOnly line in
   assert.ok(frames.some(text => text.endsWith('terminal only')));
   assert.ok(!frames.some(text => text.includes('pipe only')));
   assert.ok(frames.includes('  a link'), 'a link line has a two-space indent');
+});
+
+test('U14: a port the server cannot take is one line that says what to do', () => {
+  assert.equal(listenFailure({ code: 'EADDRINUSE', port: 4317, installed: true }),
+    'Port 4317 is already in use. If that is your ledger, it is already running: run context-ledger login for a sign-in link. To start another one, set PORT to a free port.');
+  assert.match(listenFailure({ code: 'EADDRINUSE', port: 4317, installed: false }), /run npm run ledger -- login for a sign-in link/u);
+  assert.equal(listenFailure({ code: 'EACCES', port: 80, installed: true }), 'The system does not allow port 80. Set PORT to another port.');
+  assert.equal(listenFailure({ code: 'EADDRNOTAVAIL', port: 4317, installed: true }), 'Cannot listen on 127.0.0.1:4317 (EADDRNOTAVAIL).');
+  assert.equal(listenFailure({ port: 4317 }), 'Cannot listen on 127.0.0.1:4317 (unknown error).');
 });
 
 test('U11: the installed command is told apart from a checkout by the script node runs', () => {

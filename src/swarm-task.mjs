@@ -125,7 +125,21 @@ export function combine(agents, reports) {
       totalDowntimeMinutes: hits.reduce((sum, fact) => sum + fact.downtimeMinutes, 0), incidents: hits.length };
   };
   const used = agents.filter(agent => agent.verified);
+  // Card U14: the agents whose answer made the combined answer differ from the truth, why,
+  // and how many minutes each added or removed. The minutes add up to the two totals' gap.
+  const differences = reports.flatMap(({ id, truth }, index) => {
+    const { answer, verified } = agents[index];
+    const inTruth = truth.cause === target;
+    const inAnswer = Boolean(verified) && answer.cause === target;
+    if (!inTruth && !inAnswer) return [];
+    const minutes = (inAnswer ? answer.downtimeMinutes : 0) - (inTruth ? truth.downtimeMinutes : 0);
+    if (inTruth && inAnswer && minutes === 0 && answer.service.toLowerCase() === truth.service) return [];
+    const reason = !answer ? 'no answer' : !verified ? 'left out' : answer.cause !== truth.cause ? 'wrong cause'
+      : minutes !== 0 ? 'wrong minutes' : 'wrong service';
+    return [{ agent: id, reason, minutes }];
+  });
   return {
+    differences,
     question: 'Which services went down because of a configuration change, and for how many minutes in total?',
     fromAgents: { ...summarize(used.map(agent => agent.answer)), answersUsed: used.length },
     truth: summarize(reports.map(report => report.truth)),

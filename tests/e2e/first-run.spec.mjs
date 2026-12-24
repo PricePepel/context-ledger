@@ -22,6 +22,12 @@ test('E1.3: at localhost the library says which address works, and at 127.0.0.1 
   const note = page.locator('#address-note');
   await expect(note).toHaveText(`This page is open at localhost. Sign-in works only at 127.0.0.1: open http://127.0.0.1:${port}/ instead.`);
   await expect(note.getByRole('link')).toHaveAttribute('href', `http://127.0.0.1:${port}/`);
+  // Card U14: a room link opened at localhost keeps its room in that link, and only a room.
+  const room = 'a'.repeat(64);
+  await page.evaluate(hash => { location.hash = hash; }, `#room=${room}`);
+  await expect(note.getByRole('link')).toHaveAttribute('href', `http://127.0.0.1:${port}/#room=${room}`);
+  await page.evaluate(() => { location.hash = '#library'; });
+  await expect(note.getByRole('link')).toHaveAttribute('href', `http://127.0.0.1:${port}/`);
   // The session of 127.0.0.1 does not reach this origin, so the archive is signed out here.
   await expect(page.locator('#search-status')).toContainText('Sign in first');
 });

@@ -38,6 +38,12 @@ test('a simulated 100-agent run finishes, shows the answer and one agent’s pro
   await expect(page.locator('#stats .stat', { hasText: 'Speed-up' })).toContainText('not measured');
   await expect(page.locator('#stats .stat', { hasText: 'KV cache peak' })).toContainText('not measured');
   await expect(page.locator('#answer')).toContainText('Truth from the generator');
+  // Card U14: the planted errors make this run differ, and the page says which agents did it.
+  const match = page.locator('#answer .match');
+  await expect(match).toHaveText('No, 298 minutes short');
+  await expect(match).toHaveAttribute('data-match', 'false');
+  await expect(page.locator('#answer .answer-row', { hasText: 'Why it differs' }).locator('li')).toHaveText([
+    'Agent 66 named the wrong cause (134 minutes missing)', 'Agent 86 named the wrong cause (164 minutes missing)']);
 
   // An unverified agent: its quote is not in its report, and the page says so.
   const unverified = page.locator('.tile[data-verified="false"]').first();
@@ -51,6 +57,48 @@ test('a simulated 100-agent run finishes, shows the answer and one agent’s pro
   await expect(page.locator('#detail .detail-meta')).toContainText('out (simulated)');
   const marked = await page.locator('#detail mark').textContent();
   expect(await page.locator('#detail .report').textContent()).toContain(marked);
+});
+
+test('U14: the combined answer says how far off it is and why, for every kind of difference', async ({ page }) => {
+  const id = 'd'.repeat(64);
+  const run = (fromAgents, truth, differences) => ({ id, mode: 'simulated', simulated: true, state: 'done', error: null, models: ['simulated'],
+    elapsedMs: 1000, tokensIn: 0, tokensOut: 0, metrics: null, baseline: null, oneAfterAnotherMs: null, speedup: null,
+    counts: { total: 1, finished: 1, running: 0, failed: 0, verified: 1, correct: 1 },
+    agents: [{ id: 1, model: 'simulated', state: 'done', ms: 1, tokensIn: 1, tokensOut: 1, answer: null, verified: false, correct: false, error: null, report: 'Incident 1.' }],
+    answer: { question: 'Which?', fromAgents: { services: ['media'], totalDowntimeMinutes: 10, incidents: 1, answersUsed: 1, ...fromAgents },
+      truth: { services: ['media'], totalDowntimeMinutes: 10, incidents: 1, ...truth }, differences } });
+  let answer;
+  await page.route(`**/api/swarm/runs/${id}`, route => route.fulfill({ json: { run: answer } }));
+  const show = async next => {
+    answer = next;
+    await page.goto('about:blank');
+    await page.goto('/swarm/#run=' + id);
+    await expect(page.locator('body')).toHaveAttribute('data-run-state', 'done');
+  };
+  const match = page.locator('#answer .match');
+  const why = page.locator('#answer .answer-row', { hasText: 'Why it differs' });
+
+  await show(run({}, {}, []));
+  await expect(match).toHaveText('Yes');
+  await expect(page.locator('#answer li')).toHaveCount(0);
+
+  await show(run({ totalDowntimeMinutes: 52, incidents: 3 }, {}, [
+    { agent: 2, reason: 'wrong cause', minutes: 41 }, { agent: 3, reason: 'wrong minutes', minutes: 1 },
+    { agent: 4, reason: 'wrong service', minutes: 0 }, { agent: 5, reason: 'left out', minutes: -1 }, { agent: 6, reason: 'no answer', minutes: -9 }]));
+  await expect(match).toHaveText('No, 42 minutes over');
+  await expect(why.locator('li')).toHaveText(['Agent 2 named the wrong cause (41 minutes added)', 'Agent 3 gave the wrong minutes (1 minute added)',
+    'Agent 4 named the wrong service', 'Agent 5 was left out: its quote did not pass the check (1 minute missing)', 'Agent 6 gave no answer (9 minutes missing)']);
+
+  // The same total from other services is still a "No", and a long list is cut with its remainder counted.
+  await show(run({ services: ['search'] }, {}, Array.from({ length: 13 }, (_, index) => ({ agent: index + 1, reason: 'left out', minutes: -(index + 1) }))));
+  await expect(match).toHaveText('No');
+  await expect(why.locator('li')).toHaveCount(11);
+  await expect(why.locator('li').last()).toHaveText('3 more agents (36 minutes missing)');
+
+  // Errors that cancel out: the answer matches, and the page still does not hide them.
+  await show(run({}, {}, [{ agent: 2, reason: 'wrong minutes', minutes: 5 }, { agent: 3, reason: 'wrong minutes', minutes: -5 }]));
+  await expect(match).toHaveText('Yes');
+  await expect(page.locator('#answer .answer-row', { hasText: 'Wrong answers that cancel out' }).locator('li')).toHaveCount(2);
 });
 
 test('a run the ledger no longer keeps stops the page polling and frees the Run button', async ({ page }) => {

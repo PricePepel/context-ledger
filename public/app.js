@@ -38,7 +38,10 @@ function renderRows(container, entries, createRow) {
 async function request(path, options = {}) {
   const headers = ledgerSession.headers(options.headers);
   const response = await fetch(path, { ...options, headers });
-  if (response.status === 401) await ledgerSession.forget(headers);
+  if (response.status === 401) {
+    ledgerSession.keepRoom(); // Card U14: signing in then leads back to the room this address names.
+    await ledgerSession.forget(headers);
+  }
   const body = await response.json();
   if (!response.ok) throw Object.assign(new Error(body.error || `Request failed (${response.status}).`), { status: response.status });
   return body;
@@ -225,7 +228,7 @@ searchForm.addEventListener('submit', (event) => {
   void search();
 });
 filterAgent.addEventListener('change', search);
-void search();
+const firstList = search();
 
 const roomForm = document.querySelector('#room-form');
 const roomGraphA = document.querySelector('#room-graph-a');
@@ -259,25 +262,6 @@ function proposalSentence(proposal, tag = 'p') {
   const side = endpoint => [`${endpoint.party} · ${endpoint.kind} “`, labelElement(endpoint.label), '”'];
   sentence.append(...side(proposal.from), ` ${linkVerbs[proposal.type]} `, ...side(proposal.to));
   return sentence;
-}
-
-function partyColumn(party) {
-  const column = document.createElement('section');
-  column.className = 'party';
-  column.setAttribute('aria-label', `Party ${party.party}`);
-  column.append(textElement('h3', party.party), textElement('p', `Graph ${party.graphId.slice(0, 12)}…`, 'result-meta'));
-  const list = document.createElement('ul');
-  list.className = 'party-nodes';
-  renderRows(list, party.nodes, node => {
-    const item = document.createElement('li');
-    // Card G7: quoted or inferred, from the cited lines; nothing for a graph stored before G7.
-    const detail = [node.kind, node.grounding, node.status, node.to && `to ${node.to}`].filter(Boolean).join(' · ');
-    if (node.grounding) item.dataset.grounding = node.grounding;
-    item.append(textElement('span', detail, 'node-kind'), labelElement(node.label));
-    return item;
-  });
-  column.append(list);
-  return column;
 }
 
 function proposalRow(proposal, parties, takesChoices = true) {
@@ -392,10 +376,10 @@ function renderRoom(room) {
   roomStatus.textContent = `Room ${room.id.slice(0, 12)}… · ${room.proposals.length} ${room.proposals.length === 1 ? 'proposal' : 'proposals'}${room.carry ? ` · ${room.carry.carried} carried over, ${room.carry.reset} undecided again` : ''}`;
 }
 
-function closeRoom(message) {
+function closeRoom(message, { keepAddress = false } = {}) {
   currentRoomId = undefined;
   roomView.hidden = true;
-  if (location.hash.startsWith('#room=')) history.replaceState(null, '', location.pathname + location.search);
+  if (!keepAddress && location.hash.startsWith('#room=')) history.replaceState(null, '', location.pathname + location.search);
   roomStatus.textContent = message;
 }
 
@@ -406,7 +390,8 @@ async function loadRoom(id) {
     const { room } = await request(`/api/rooms/${encodeURIComponent(id)}`);
     if (generation === roomGeneration) renderRoom(room);
   } catch (error) {
-    if (generation === roomGeneration) closeRoom(`Unable to open room. ${error.message}`);
+    // Card U14: a signed-out person keeps the link, so a reload after signing in opens the room.
+    if (generation === roomGeneration) closeRoom(`Unable to open room. ${error.message}`, { keepAddress: error.status === 401 });
   }
 }
 
@@ -470,9 +455,6 @@ roomForm.addEventListener('submit', async (event) => {
     roomSubmit.disabled = false;
   }
 });
-
-const hashRoom = location.hash.match(/^#room=([a-f0-9]{64})$/u)?.[1];
-if (hashRoom) void loadRoom(hashRoom);
 
 // Card P2c (ADR-7c, 7d): a person approves or rejects the nodes of a version 3 graph by
 // their hash. Card P3: or edits one, giving the corrected label; each decision is a review

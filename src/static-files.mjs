@@ -9,6 +9,8 @@
 export const staticFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  // Card U14: the room's columns and the room the library page's address names.
+  ['/room.js', ['room.js', 'text/javascript']],
   // Card E1: first-run help on the library page (the localhost note, graph suggestions).
   ['/first-run.js', ['first-run.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],

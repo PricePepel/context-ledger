@@ -157,6 +157,7 @@
 .answer-row .label { font: 10px/1.6 var(--tiny); letter-spacing: .04em; text-transform: uppercase; color: var(--soft); }
 .answer-row .value { font-size: 15px; overflow-wrap: anywhere; }
 .match { font: 400 24px/1 var(--ui); }
+.reasons { margin: 0; padding-left: 1.2em; }
 .match[data-match="true"] { color: var(--good); }
 .match[data-match="false"] { color: var(--warn); }
 

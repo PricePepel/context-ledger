@@ -185,22 +185,46 @@ function row(label, value, extra = {}) {
   return el('div', { class: 'answer-row' }, el('span', { class: 'label', text: label }), el('span', { class: 'value', text: value, ...extra }));
 }
 
+// Card U14: why the combined answer differs from the truth, one line per agent.
+const reasons = {
+  'no answer': 'gave no answer',
+  'left out': 'was left out: its quote did not pass the check',
+  'wrong cause': 'named the wrong cause',
+  'wrong minutes': 'gave the wrong minutes',
+  'wrong service': 'named the wrong service',
+};
+const maxReasons = 10;
+const minuteCount = value => `${Math.abs(value)} ${Math.abs(value) === 1 ? 'minute' : 'minutes'}`;
+const effect = value => (value === 0 ? '' : ` (${minuteCount(value)} ${value < 0 ? 'missing' : 'added'})`);
+
+function differenceLines(differences) {
+  const lines = differences.slice(0, maxReasons).map(({ agent, reason, minutes }) => `Agent ${agent} ${reasons[reason] ?? 'differs'}${effect(minutes)}`);
+  const rest = differences.slice(maxReasons);
+  if (rest.length) lines.push(`${rest.length} more ${rest.length === 1 ? 'agent' : 'agents'}${effect(rest.reduce((sum, entry) => sum + entry.minutes, 0))}`);
+  return lines;
+}
+
 function renderAnswer(run) {
   if (!run.answer) {
     $('answer').replaceChildren(el('p', { class: 'hint', text: run.state === 'failed' ? (run.error ?? 'The run failed.') : 'Waiting for every agent…' }));
     return;
   }
-  const { question, fromAgents, truth } = run.answer;
+  const { question, fromAgents, truth, differences } = run.answer;
   // A match needs answers behind it: zero answers never "match" an empty truth.
   const match = fromAgents.answersUsed > 0 && fromAgents.incidents === truth.incidents
     && fromAgents.totalDowntimeMinutes === truth.totalDowntimeMinutes && fromAgents.services.join() === truth.services.join();
+  const gap = fromAgents.totalDowntimeMinutes - truth.totalDowntimeMinutes;
+  const verdict = match ? 'Yes' : gap === 0 ? 'No' : `No, ${minuteCount(gap)} ${gap < 0 ? 'short' : 'over'}`;
   $('answer').replaceChildren(el('div', { class: 'answer-rows' },
     el('p', { text: question }),
     row('Services (from verified answers)', fromAgents.services.join(', ') || 'none'),
     row('Total downtime', `${fromAgents.totalDowntimeMinutes} minutes over ${fromAgents.incidents} incidents`),
     row('Answers used', `${fromAgents.answersUsed} of ${run.counts.total} (unverified answers are left out)`),
     row('Truth from the generator', `${truth.totalDowntimeMinutes} minutes over ${truth.incidents} incidents: ${truth.services.join(', ') || 'none'}`),
-    row('Combined answer matches the truth', match ? 'Yes' : 'No', { class: 'value match', 'data-match': String(match) }),
+    row('Combined answer matches the truth', verdict, { class: 'value match', 'data-match': String(match) }),
+    ...(differences.length ? [el('div', { class: 'answer-row' },
+      el('span', { class: 'label', text: match ? 'Wrong answers that cancel out' : 'Why it differs' }),
+      el('ul', { class: 'value reasons' }, ...differenceLines(differences).map(text => el('li', { text }))))] : []),
   ));
 }
 

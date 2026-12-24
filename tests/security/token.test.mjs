@@ -584,8 +584,8 @@ test('a second server on the same port fails to start and leaves the first one\'
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => { errors += chunk; });
   const [code] = await once(child, 'exit');
-  assert.notEqual(code, 0);
-  assert.match(errors, /EADDRINUSE/u, 'the second start got as far as listening');
+  // Card U14: from the listen error, one line that says what to do (its words: welcome.test.mjs) and no stack trace.
+  assert.deepEqual({ code, said: /^Port \d+ is already in use\./mu.test(errors), stack: /EADDRINUSE|^\s+at /mu.test(errors) }, { code: 1, said: true, stack: false });
   assert.deepEqual(await readTokenFile(tokenFileFor(place.database, first.port)), { port: first.port, token: first.token });
   const searched = await cli(['search', 'vela'], { PORT: String(first.port), CONTEXT_LEDGER_DB: place.database });
   assert.deepEqual({ code: searched.code, stdout: searched.stdout }, { code: 0, stdout: '[]\n' });

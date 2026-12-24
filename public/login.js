@@ -27,7 +27,9 @@ async function signIn() {
     status.textContent = 'This browser would not keep the sign-in. Allow site data for this address and open a new link.';
     return;
   }
-  location.replace('/');
+  // Card U14: a room link opened while signed out leads to its room, not to the library.
+  const room = globalThis.ledgerSession.takeRoom();
+  location.replace(room === undefined ? '/' : `/#room=${room}`);
 }
 
 signIn().catch(() => {
