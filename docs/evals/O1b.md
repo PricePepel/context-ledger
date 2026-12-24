@@ -35,15 +35,34 @@ A lookup with nothing else in the way: synthetic records in the memory's format,
 
 - **Data:** made from a seed, no downloads. Entities and names are invented syllables. Three kinds of value: a 4-digit number, a code such as `KTR-48213`, an invented name. Values are unique within a memory.
 - **Size:** 1, 2, 4, 8 and 16 chunks; 12 memories per size, 6 questions each (2 per kind), so 72 questions per size. The asked records are spread over the whole memory.
-- **Arms:** `text15`, `chunk15`, `bridge`, and `bridge_zero` at 1 and 16 chunks.
+- **Arms:** `text15`, `chunk15`, `chunk15_one`, `bridge`, `pick15`, and `bridge_zero` at 1 and 16 chunks.
 - **Score:** exact match after trimming and case folding. Beside it, for the wrong answers: the share that is a value of another record (wrong place) and the share that is close to the right value but not equal, edit similarity of at least 0.5 (damaged copy).
 - **Intervals:** paired over the 12 memories of a size, 95% t interval.
 - **Reading:** if `bridge` already trails `chunk15` at 1 chunk, the mapper cannot copy this text even inside the length it was trained on. If it matches at 1 chunk and falls with more, joining is the limit.
 - **Validity:** `text15` must reach 0.90 at 1 chunk. If it does not, the questions are too hard for the reader and the probe says nothing.
 
-### Part C — one improvement
+### Part C1 — pick the records, send words (added 2026-12-24 after the literature check below, before any run)
 
-Chosen after A and B by the table above. Its definition, training data, budget and pass rule are added here before it runs.
+| Arm | What happens |
+| --- | --- |
+| `pick15` | Qwen2.5-3B holds the whole memory in its cache. The attention its question tokens pay to each record (mean over layers, heads and the record's tokens) ranks the records, and Qwen2.5-1.5B reads the best ones as text, at most one document of 384 tokens. No training, and no cache crosses between the models |
+| `lex15` | The same budget, the records ranked by shared words (BM25). No sender. If this ties with `pick15`, the sender adds nothing |
+| `bridge_pick` | `pick15` with the whole memory's mapped cache in front. If this ties with `pick15`, the mapped cache adds nothing over a few chosen records |
+
+- **Pass:** `pick15` beats `lex15` and beats `bridge`, and does not lose to `text15`.
+- **Worth using:** it passes, and it also beats `text3`, or matches it in less time per answer. If the 3B answers as well by itself in the same time, there is no reason to involve the 1.5B.
+- The ranking rule is fixed as written. No layer, head or budget is chosen on the test contexts.
+
+### Part C2 — train the mapper on this text (only if A and B blame the mapper or both)
+
+Its training data, budget and pass rule are added here before it runs. Fixed now: training records come from other seeds and other name lists than any test, several chunks are joined during training as they are in use, and the SQuAD score of the registered mapper may drop by at most 0.05 F1.
+
+### What others measured (read 2026-12-24, before any run)
+
+- **Encoding chunks alone costs a small model a lot without any mapper.** Llama-3.2-1B falls from 44.6 to 18.6 on NQ and from 49.3 to 20.5 on HotpotQA ([KVLink, arXiv 2502.16002](https://arxiv.org/html/2502.16002)). So `chunk15` is expected to lose to `text15`.
+- **One shared header, one copy kept, is the free repair.** Without any recomputation it took Llama-3.2-3B from 23.5 to 51.3 on RULER at 8k tokens, against 83.1 for reading the text whole, and Qwen2.5-14B from 47.6 to 55.0 against 89.2 ([arXiv 2612.32638](https://arxiv.org/html/2612.32638), tables 1 and 20). That is `chunk15_one`.
+- **Exact copying through a mapped cache is possible, in an easier setting.** With one tokenizer on both sides, whole prefixes and no joining, a mapped pair recalled every needle at 2k to 8k tokens ([arXiv 2611.12062](https://arxiv.org/html/2611.12062v1), part 1). The same paper's other pair recalled 9 of 100 until token identities were added, but its authors tie that gap to recurrent state, which our models do not have. Our mapper already takes the receiver's token embeddings (`latent_transfer.pair.predict`).
+- **Words picked by one model and read by another are a strong rival.** Speculative prefill across model families needs no training and largely keeps 90 to 100% of the full-prompt score ([arXiv 2603.02631](https://arxiv.org/html/2603.02631v3)). In another study a mapped cache added significantly to 16 copied words on one routing task, and nothing significant on HotpotQA, code or maths ([arXiv 2612.08683](https://arxiv.org/pdf/2612.08683)). That is why C1 comes before any training.
 
 ### Costs measured
 
