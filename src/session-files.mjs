@@ -24,7 +24,8 @@ export function sessionFolders(env = process.env, home = homedir()) {
  * Every session file in those folders, last changed first: { provider, id, project, path,
  * size, modified, compressed }. project is null for Codex, whose names do not hold it.
  * unreadable counts the folders and files that exist but could not be read; a missing
- * folder is an agent that is not used here. Symbolic links are not followed.
+ * folder is an agent that is not used here. Symbolic links are not followed. A compressed
+ * file beside its own decompressed one is left out: they are one session.
  */
 export async function findSessionFiles({ provider, env, home } = {}) {
   const folders = sessionFolders(env, home);
@@ -66,7 +67,9 @@ export async function findSessionFiles({ provider, env, home } = {}) {
     const days = await within(await within(await within([live], /^\d{4}$/u), /^\d{2}$/u), /^\d{2}$/u);
     await Promise.all([...days, archived].map(folder => collect('codex', folder, codexName, null)));
   }
+  const paths = new Set(sessions.map(session => session.path));
+  const kept = sessions.filter(session => !(session.compressed && paths.has(session.path.replace(/\.zst$/iu, ''))));
   // The path settles a tie, so the same files always get the same numbers.
-  sessions.sort((a, b) => b.modified - a.modified || (a.path < b.path ? -1 : 1));
-  return { sessions, unreadable };
+  kept.sort((a, b) => b.modified - a.modified || (a.path < b.path ? -1 : 1));
+  return { sessions: kept, unreadable };
 }

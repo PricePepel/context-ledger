@@ -122,6 +122,61 @@ test('E2.9: a missing folder is no session and no error; one that cannot be read
   assert.match(stdout, /1 folder or file could not be read, so sessions may be missing/u);
 });
 
+test('E2 review 1: with a folder that cannot be read, only an ID imports', async t => {
+  const box = await machine(t);
+  await rm(join(box.home, 'codex', 'sessions'), { recursive: true });
+  await writeFile(join(box.home, 'codex', 'sessions'), 'a file');
+  const [latest, number, id] = await Promise.all([
+    cli(['--latest', '--provider', 'codex'], box),
+    cli(['--pick', '1'], box),
+    cli(['--pick', 'eeee0005'], { ...box, database: join(box.home, 'id.sqlite') }),
+  ]);
+  for (const refused of [latest, number]) {
+    assert.equal(refused.code, 1);
+    assert.equal(refused.stdout, '');
+    assert.match(refused.stderr, /could not be read, .* Nothing was imported\. Run import --list and pick by ID\./u);
+  }
+  assert.equal(existsSync(box.database), false);
+  assert.equal(id.code, 0, id.stderr);
+});
+
+test('E2 review 1: a session the import refuses says what to do next', async t => {
+  const box = await machine(t);
+  await put(join(box.projects, 'C--new', `${ids.old}.jsonl`), '', 59);
+  const [text, empty] = await Promise.all([
+    cli(['--pick', 'bbbb0002'], box),
+    cli(['--latest'], { ...box, database: join(box.home, 'empty.sqlite') }),
+  ]);
+  for (const { code, stderr } of [text, empty]) {
+    assert.equal(code, 1);
+    assert.match(stderr, /\. Nothing was imported\. Run import --list to pick another session\.$/mu);
+  }
+  // A file where the database folder should be: the ledger is at fault, not the session.
+  const closed = await cli(['--pick', 'aaaa0001'], { ...box, database: join(box.paths.atlas, 'ledger.sqlite') });
+  assert.equal(closed.code, 1);
+  assert.match(closed.stderr, /Cannot open the ledger database\.$/mu);
+});
+
+test('E2 review 1: a compressed session is one session with its decompressed file, and then imports', async t => {
+  const box = await machine(t);
+  await put(box.paths.packed.slice(0, -'.zst'.length), codexText('Unpacked.'), 20);
+  const { sessions } = await findSessionFiles({ env: box.env });
+  assert.deepEqual(sessions.filter(session => session.id === ids.packed).map(session => session.compressed), [false]);
+  const { code, stderr } = await cli(['--pick', 'dddd0004'], box);
+  assert.equal(code, 0, stderr);
+});
+
+test('E2 review 1: the list shows 20, and a number past them still picks its session', async t => {
+  const box = await machine(t);
+  await Promise.all(Array.from({ length: 20 }, (_, index) => put(
+    join(box.projects, 'C--many', `33333333-3333-4333-8333-33333333${String(index).padStart(4, '0')}.jsonl`), claudeText(`Many ${index}.`), 51)));
+  const [list, pick] = await Promise.all([cli(['--list'], box), cli(['--pick', '21'], box)]);
+  assert.match(list.stdout, /20 of 25 sessions/u);
+  assert.doesNotMatch(list.stdout, /aaaa0001/u);
+  assert.match(pick.stderr, /session aaaa0001/u);
+  assert.equal(pick.code, 0, pick.stderr);
+});
+
 test('E2.2, E2.3, E2.8: --list prints the table and touches no database', async t => {
   const box = await machine(t);
   const { code, stdout, stderr } = await cli(['--list'], box);
@@ -197,7 +252,7 @@ test('E2.7, E2.8: a pick that names no importable session imports nothing and sa
     [['--pick', 'ffff9999'], box, /No session has that number or ID/u],
     [['--pick', ''], box, /No session has that number or ID/u],
     [['--pick', 'aaaa0001'], box, /2 session files share that ID/u],
-    [['--pick', 'dddd0004'], box, /Codex session dddd0004 .* is compressed .*zstd -d/u],
+    [['--pick', 'dddd0004'], box, /Codex session dddd0004 .* is compressed .* in sessions\/2026\/01\/02 of your Codex folder .*zstd -d/u],
     // The newest is the compressed one: --latest refuses, it does not take the next.
     [['--latest'], box, /Codex session dddd0004 .* is compressed/u],
     [['--latest'], empty, /No Claude Code or Codex sessions were found/u],
