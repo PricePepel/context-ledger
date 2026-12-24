@@ -8,7 +8,6 @@
 // file whatever folder each starts in (a package folder under npx is a throwaway cache).
 // A checkout's `npm start` and `npm run ledger` keep their own defaults.
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { homeOf } from '../src/install.mjs';
 import { hideSqliteNotice } from '../src/quiet.mjs';
 
@@ -24,7 +23,8 @@ if (command === 'start' && rest.length === 0) {
 } else if (command === 'mcp' && rest.length === 0) {
   await import('../src/mcp.mjs');
 } else {
-  // The CLI reads its arguments from process.argv, after the script path.
-  process.argv = [process.argv[0], fileURLToPath(new URL('../src/cli.mjs', import.meta.url)), ...process.argv.slice(2)];
+  // The CLI reads its arguments from process.argv, after the script path. The script path
+  // stays this file's, so commands that name a fix (card E3, doctor) know this is the
+  // installed command (installedCommand in src/welcome.mjs), as the server does.
   await import('../src/cli.mjs');
 }
