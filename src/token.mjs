@@ -23,7 +23,7 @@ const maxCodes = 32;
 const maxSessions = 64;
 const maxTokenFileBytes = 256;
 
-const defaultDatabase = fileURLToPath(new URL('../.context-ledger/ledger.sqlite', import.meta.url));
+export const defaultDatabase = fileURLToPath(new URL('../.context-ledger/ledger.sqlite', import.meta.url));
 
 const validPort = port => Number.isInteger(port) && port >= 1 && port <= 65535;
 

@@ -164,7 +164,7 @@ test('install on an empty home registers both servers at user scope and writes o
   assert.deepEqual(box.servers('codex').global['context-ledger'], ours());
   assert.match(result.stdout, /Claude Code\n {2}MCP server: ran /u);
   assert.match(result.stdout, /Instructions: created /u);
-  assert.deepEqual(readdirSync(dirname(box.files.claude)), ['CLAUDE.md'], 'no temporary file is left');
+  assert.deepEqual(readdirSync(dirname(box.files.claude)), ['CLAUDE.md'], 'no temporary file is left, and no hook without --hook (A10)');
 });
 
 test('install twice changes nothing the second time', t => {
