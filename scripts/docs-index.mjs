@@ -99,6 +99,15 @@ const firstHeading = text => text.split('\n').find(line => /^#{1,2} /u.test(line
 const newestDate = text => (text.match(/\b20\d\d-\d\d-\d\d\b/gu) ?? []).sort().at(-1) ?? '';
 const linkText = text => text.replace(/[[\]|]/gu, ' ').replace(/\s+/gu, ' ').trim();
 
+// Card E2: a reviewed card has a hand-off note (AGENTS.md section 4, step 6). It was missed
+// in H20g and again in E2. These cards were closed without one before the check.
+const closedWithoutHandoff = new Set(['H20a', 'H20b', 'H20c', 'H24']);
+export function handoffProblems(evals, handoffs) {
+  const noted = new Set(handoffs.map(file => file.id));
+  return evals.filter(({ id, text }) => id !== 'history' && !closedWithoutHandoff.has(id) && !noted.has(id) && /^#{2,4} Review\b/mu.test(text))
+    .map(({ id }) => `docs/evals/${id}.md: a reviewed card needs a hand-off note; write docs/handoff/${id}.md (AGENTS.md section 4)`);
+}
+
 export function build(root) {
   const { cards, problems } = readCards(root);
   const ids = new Set(cards.map(card => card.id));
@@ -109,6 +118,7 @@ export function build(root) {
   const evals = sideFiles(root, 'docs/evals', ids, problems);
   problems.push(...usersViewCheck(root, evals)); // Card F5: a browser feature's eval shows the user's view.
   const handoffs = sideFiles(root, 'docs/handoff', ids, problems);
+  problems.push(...handoffProblems(evals, handoffs));
   const evalsList = evals
     .sort((a, b) => (a.id === 'history') - (b.id === 'history') || naturalKey(a.id).localeCompare(naturalKey(b.id)))
     .map(file => `- [${file.id}](evals/${file.name}): ${linkText(firstHeading(file.text))}`);

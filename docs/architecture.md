@@ -284,6 +284,10 @@ Locally, blobs are files in the data directory. The hosted implementation maps t
 | Signing | Local key with passphrase | Lead's key, or per-reviewer co-signatures | KMS/HSM where Ed25519 is available, otherwise a local signer |
 | Ops | npx | Docker image for the relay | Region pinning; self-host on the same images suits data-residency rules such as Uzbekistan's personal-data localization law |
 
+The rule on ingest is explicit import: a transcript enters the ledger only when a person names it.
+
+- **ADR-26, finding a session is not importing it (E2, recommended default under the user's standing instruction).** `import --list` reads the names, sizes and dates of the files in Claude Code's and Codex's own session folders, prints them, and keeps nothing. No session file is opened until the person names one with `--pick` or `--latest`, and then only that file is read. It runs only when typed: not at start-up, on a timer, from the server or through MCP. Rejected: showing a title or the project path from inside each file, which is friendlier but reads every conversation on the machine to help import one; and marking sessions already imported, which needs the hash of every file.
+
 **Merging without a CRDT library.** Messages and packet versions are immutable and content-addressed, so their union is conflict-free. Review decisions are events with a ULID, device ID and hybrid logical clock. Every replica folds the same events in `(hlc, id)` order and reaches the same state. Concurrent edits to one node are never auto-merged: the node becomes `conflicted` until a human resolves it. Yjs or Automerge would merge silently and break "a named human approved exactly this".
 
 **Stays the same at every stage:** the graph v2 contract, event types and fold, adapters, manifest format, `ledger verify`, the MCP tools and the storage port. **Changes:** the storage implementation, identity, key custody and the sync layer.

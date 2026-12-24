@@ -7,6 +7,7 @@ import { terminalJson, terminalLine } from './text.mjs';
 import { clientToken } from './token.mjs';
 import { readSmallFile } from './cli/common.mjs';
 import { receiveCommand, receiveFromCommand, shareCommand } from './cli/commands/share.mjs';
+import { findCommand, findOptions } from './cli/commands/find-sessions.mjs';
 import { importFile, importT3 } from './cli/commands/import.mjs';
 import { redactionOutput, reviewsVerifyCommand, sessionShape, signCommand, verifyCommand } from './cli/commands/sign.mjs';
 import { exposedToken, ledgerPort, noToken, refusedToken, serverProblem, tokenForOtherPort } from './cli/ledger.mjs';
@@ -65,12 +66,18 @@ function command(argv) {
   if (action === 'import') {
     let parsed;
     try {
-      parsed = parseArgs({ args, options: { provider: { type: 'string' } }, allowPositionals: true });
+      parsed = parseArgs({
+        args,
+        options: { provider: { type: 'string' }, list: { type: 'boolean' }, pick: { type: 'string' }, latest: { type: 'boolean' }, limit: { type: 'string' } },
+        allowPositionals: true,
+      });
     } catch {
       // parseArgs quotes the bad option in its message, so print the usage instead.
       throw new Error(usage);
     }
     const { values, positionals } = parsed;
+    const find = findOptions(values, positionals); // Card E2: --list, --pick or --latest.
+    if (find) return { action, find };
     if (!['claude', 'codex'].includes(values.provider)) throw new Error('Provider must be claude or codex.');
     if (positionals.length !== 1) throw new Error(usage);
     return { action, provider: values.provider, filePath: positionals[0] };
@@ -191,9 +198,9 @@ async function main() {
   if (argv[0] === 'room' && ['push', 'pull', 'status', 'forget', 'renew-origin'].includes(argv[1])) return (await import('./cli/commands/room.mjs')).roomSyncCommand(argv.slice(1));
   if (argv[0] === 'install' || argv[0] === 'uninstall') return setup(argv[0], argv.slice(1)); // Card G8: edits agent config, no server.
   if (argv[0] === 'corrections') return (await import('./cli/commands/corrections.mjs')).correctionsCommand(argv.slice(1)); // Card F1: read-only.
-  const { action, path, packetPath, body, login, sessionId, provider, filePath, raw, signDir, dir, fingerprint, format, id, head, graphId, out, relay, code, relayHost, relayPort } = command(argv);
+  const { action, path, packetPath, body, login, sessionId, provider, filePath, raw, signDir, dir, fingerprint, format, id, head, graphId, out, relay, code, relayHost, relayPort, find } = command(argv);
   // Card I1: a file import opens the database itself, so it needs no running server or token.
-  if (action === 'import') return importFile(provider, filePath);
+  if (action === 'import') return find ? findCommand(find) : importFile(provider, filePath);
   // Card R1: parcels are read from and stored into the database in this process too.
   if (action === 'share') return shareCommand(graphId, out, relay);
   if (action === 'receive') return code === undefined ? receiveCommand(filePath) : receiveFromCommand(code);
