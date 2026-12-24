@@ -1,6 +1,6 @@
 # M2b: cross-family latent transfer
 
-M2a shares one warm KV cache between calls of **one** model. M2b moves meaning between **two different model families** through their KV caches. The receiver decodes from a cache it never computed, without prefilling the text. This is the technique of SwaT ("Swarm Telepathy", arXiv 2610.15095), reimplemented from the paper. SwaT's code has no license, so none of it is used or read here.
+M2a shares one warm KV cache between calls of **one** model. M2b moves meaning between **two different model families** through their KV caches. The receiver decodes from a cache it never computed, without prefilling the text. This is the technique of SwaT ("Swarm Telepathy", arXiv 2610.15095), reimplemented from the paper. SwaT's code had no license when this was written, so none of it was used or read here. Its repository has carried an MIT license since 2026-11-15 (checked 2026-12-24).
 
 ## How it works
 
