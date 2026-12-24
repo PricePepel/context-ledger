@@ -18,7 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readTokenFile, tokenFileFor } from '../../src/token.mjs';
-import { ask, claudeArgs, codexArgs, interruptAll, toolName } from './agents.mjs';
+import { ask, claudeArgs, codexArgs, interruptAll, limitNotice, toolName } from './agents.mjs';
 import { beatLines, facts, handoffQuestion, party, referenceGraph, transcript } from './fixtures.mjs';
 import { keywordGrader } from './grade-keyword.mjs';
 import { valueGrader } from './grade-values.mjs';
@@ -53,6 +53,8 @@ function parseOptions(argv) {
       model: { type: 'string' },
       runs: { type: 'string', default: '1' },
       'timeout-s': { type: 'string', default: '300' },
+      'max-usd': { type: 'string', default: '5' },
+      'max-call-usd': { type: 'string', default: '0.5' },
       'dry-run': { type: 'boolean', default: false },
       'fake-cli': { type: 'string' },
       'spend-log': { type: 'string' },
@@ -63,6 +65,7 @@ function parseOptions(argv) {
   });
   const options = {
     agent: values.agent, model: values.model, runs: Number(values.runs), timeoutS: Number(values['timeout-s']),
+    maxUsd: Number(values['max-usd']), maxCallUsd: Number(values['max-call-usd']),
     dryRun: values['dry-run'], fakeCli: values['fake-cli'] && resolve(values['fake-cli']),
     spendLog: values['spend-log'] ? resolve(values['spend-log']) : defaultSpendLog,
     keepReplies: values['keep-replies'], summary: values.summary, json: values.json,
@@ -71,6 +74,9 @@ function parseOptions(argv) {
   if (!['claude', 'codex'].includes(options.agent)) throw new Error('--agent must be claude or codex.');
   if (!Number.isInteger(options.runs) || options.runs < 1 || options.runs > 50) throw new Error('--runs must be 1-50.');
   if (!Number.isInteger(options.timeoutS) || options.timeoutS < 1 || options.timeoutS > 3600) throw new Error('--timeout-s must be 1-3600.');
+  for (const [name, value] of [['--max-usd', options.maxUsd], ['--max-call-usd', options.maxCallUsd]]) {
+    if (!(value > 0 && value <= 100)) throw new Error(`${name} must be more than 0 and at most 100.`);
+  }
   // A live run must name its model, so both arms and every logged line use the same one.
   if (!options.model) {
     if (!options.fakeCli && !options.dryRun) throw new Error('--model is required for a live run.');
@@ -122,7 +128,7 @@ function cliFor(agent, fakeCli) {
 function plan(options) {
   const work = '<temporary folder>';
   const args = options.agent === 'claude'
-    ? claudeArgs({ model: options.model, config: join(work, 'claude-mcp.json'), tools: benchmarkTools })
+    ? claudeArgs({ model: options.model, config: join(work, 'claude-mcp.json'), tools: benchmarkTools, maxCallUsd: options.maxCallUsd })
     : codexArgs({ model: options.model, work, last: join(work, 'codex-last.txt'), mcpPath, port: '<ledger port>', database: '<ledger database>', tools: benchmarkTools });
   return {
     agent: options.agent,
@@ -131,6 +137,8 @@ function plan(options) {
     args,
     tools: benchmarkTools.map(toolName),
     timeoutS: options.timeoutS,
+    maxUsd: options.maxUsd,
+    maxCallUsd: options.maxCallUsd,
     runs: Array.from({ length: options.runs }, (_, index) => ({ index: index + 1, order: armOrder(index) })),
     transcript: { lines: transcript.split('\n').length, characters: transcript.length, factLines: Object.keys(beatLines).length * 2 },
     facts: facts.length,
@@ -164,12 +172,26 @@ export async function main(argv = process.argv.slice(2)) {
     const { graph } = await api(ledger, '/api/graphs', referenceGraph(session.id));
     const ids = { session: session.id, graph: graph.id };
     console.log(`ledger ${ledger.origin}, ${options.agent} ${options.model}, ${options.runs} run(s) per arm, timeout ${options.timeoutS} s`);
+    let spent = 0;
+    let stopped = '';
     for (let index = 0; index < options.runs; index += 1) {
+      // Card G10b: stop between pairs only, so both arms have the same number of calls.
+      if (spent >= options.maxUsd) {
+        stopped = `Stopped after ${index} run(s) per arm: $${spent.toFixed(2)} spent, and the cap is $${options.maxUsd}.`;
+        break;
+      }
+      const pair = [];
       for (const [position, arm] of armOrder(index).entries()) {
         const result = await ask({
           agent: options.agent, cli: cliFor(options.agent, options.fakeCli), model: options.model,
           prompt: handoffPrompt(arm, ids), tools: benchmarkTools, work, mcpPath, port: ledger.port, database: ledger.database, timeoutMs: options.timeoutS * 1000,
+          maxCallUsd: options.maxCallUsd,
         });
+        // A limit notice says nothing about either arm, so the whole pair is dropped.
+        if (limitNotice.test(result.reply)) {
+          stopped = `Stopped after ${index} run(s) per arm: the ${options.agent} subscription limit is reached. The unfinished pair is not counted.`;
+          break;
+        }
         const allowed = toolName(armTool[arm]);
         const other = toolName(armTool[arm === 'transcript' ? 'graph' : 'transcript']);
         result.crossToolCalls = result.toolCalls[other] ?? 0;
@@ -180,12 +202,8 @@ export async function main(argv = process.argv.slice(2)) {
           model: options.model, timeoutS: options.timeoutS, result,
           gradeA: gradeReply(result.reply, keywordGrader), gradeB: gradeReply(result.reply, valueGrader),
         });
-        await appendSpend(options.spendLog, row);
-        rows.push(row);
-        if (options.keepReplies) {
-          await mkdir(dirname(replies), { recursive: true });
-          await appendFile(replies, JSON.stringify({ runId, index: index + 1, arm, reply: result.reply }) + '\n');
-        }
+        spent += row.costUsd ?? 0;
+        pair.push({ row, reply: result.reply });
         const problems = [
           ...(result.ok ? [] : [result.timedOut ? 'TIMED OUT' : `FAILED (${result.error ?? 'no reply'})`]),
           ...(row.crossToolCalls ? [`INVALID: ${row.crossToolCalls} call(s) to the other arm's tool`] : []),
@@ -195,7 +213,17 @@ export async function main(argv = process.argv.slice(2)) {
           `${row.ms} ms, ${row.tokens.input} in (${row.tokens.cached} cached), ${row.tokens.output} out, ${money(row.costUsd)}` +
           (problems.length ? ' ' + problems.join(' ') : ''));
       }
+      if (stopped) break;
+      for (const { row, reply } of pair) {
+        await appendSpend(options.spendLog, row);
+        rows.push(row);
+        if (options.keepReplies) {
+          await mkdir(dirname(replies), { recursive: true });
+          await appendFile(replies, JSON.stringify({ runId, index: row.index, arm: row.arm, reply }) + '\n');
+        }
+      }
     }
+    if (stopped) console.log(`\n${stopped}`);
     console.log('\n' + formatSummary(summarize(rows)));
     console.log(`\nSpend log: ${options.spendLog}${options.keepReplies ? `\nReplies: ${replies}` : ''}`);
   } finally {

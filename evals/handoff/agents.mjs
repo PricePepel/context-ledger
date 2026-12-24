@@ -150,11 +150,20 @@ export function parseCodexEvents(stdout) {
 
 export const toolName = name => `mcp__context-ledger__${name}`;
 
+/** Card G10b: a subscription limit notice in place of an answer, as in evals/bridge/cli.mjs. */
+export const limitNotice = /^\s*You[\u2019']ve hit your [\w -]*limit/iu;
+
+const claudeSystem = 'You are a software agent. Use the tools you are given to answer the request.';
+
 /** The argument lists, without the prompt (sent on stdin). */
-export function claudeArgs({ model, config, tools }) {
+export function claudeArgs({ model, config, tools, maxCallUsd }) {
   return [
     '-p', '--output-format', 'stream-json', '--verbose', '--model', model,
     '--mcp-config', config, '--strict-mcp-config', '--no-session-persistence',
+    // Card G10b: none of the person's own settings, instructions, skills or browser. They
+    // cost tokens in every call, and may tell the agent how to use the ledger.
+    '--setting-sources', '', '--disable-slash-commands', '--no-chrome', '--system-prompt', claudeSystem,
+    '--max-budget-usd', String(maxCallUsd),
     // No built-in tools (Read, Grep, Bash...), so the agent sees only the ledger tools.
     '--tools', '',
     '--allowedTools', tools.map(toolName).join(','),
@@ -198,13 +207,13 @@ export async function ask(options) {
   }
 }
 
-async function askOnce({ agent, cli, model, prompt, tools, work, mcpPath, port, database, timeoutMs }) {
+async function askOnce({ agent, cli, model, prompt, tools, work, mcpPath, port, database, timeoutMs, maxCallUsd }) {
   if (agent === 'claude') {
     const config = join(work, 'claude-mcp.json');
     await writeFile(config, JSON.stringify({
       mcpServers: { 'context-ledger': { command: process.execPath, args: [mcpPath], env: { PORT: String(port), CONTEXT_LEDGER_DB: database } } },
     }));
-    const result = await run(cli, claudeArgs({ model, config, tools }), { cwd: work, input: prompt, timeoutMs });
+    const result = await run(cli, claudeArgs({ model, config, tools, maxCallUsd }), { cwd: work, input: prompt, timeoutMs });
     const parsed = parseClaudeStream(result.stdout);
     return {
       ok: result.code === 0 && !parsed.isError && !result.timedOut, timedOut: result.timedOut, ms: result.ms,

@@ -5,7 +5,8 @@
 // real without a model or any cost. It never contacts the ledger.
 //   node fake-cli.mjs <claude|codex> <the CLI's arguments...>
 // FAKE_HANDOFF_MODE: unset (normal), cross (also calls the other arm's tool),
-// fail (exits 1), hang (never answers, for the timeout).
+// fail (exits 1), hang (never answers, for the timeout), limit (the graph arm gets a
+// subscription limit notice instead of an answer).
 import { writeFileSync } from 'node:fs';
 
 const [agent, ...args] = process.argv.slice(2);
@@ -28,7 +29,7 @@ const right = {
 const answer = transcriptArm
   ? { ...right, port: 5100, reviewer: 'Jonas', backup: 'once a day', flag: null, timeoutSeconds: null, onCall: null, questionForTomas: null }
   : right;
-const reply = JSON.stringify(answer);
+const reply = mode === 'limit' && !transcriptArm ? "You've hit your 5-hour limit" : JSON.stringify(answer);
 const tools = transcriptArm ? ['session_read'] : ['context_for'];
 if (mode === 'cross') tools.push(transcriptArm ? 'context_for' : 'session_read');
 

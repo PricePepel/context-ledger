@@ -30,7 +30,8 @@ Both arms answer the same question: one JSON object with 14 keys. Each key is on
 3. **Same tools.** Both arms get the same two ledger tools, `session_read` and `context_for`, through the same MCP server. Claude Code gets no built-in tools (`--tools ''`). Codex runs in a read-only sandbox. A run that calls the other arm's tool, or any tool outside the ledger (a Codex shell command, for example), is invalid.
 4. **Alternating order.** Run 1 reads the transcript first, run 2 the graph first, and so on. This spreads cache warm-up and time-of-day effects over both arms.
 5. **One timeout.** Every agent call has the same timeout (`--timeout-s`, default 300 seconds). A call that hits it is killed and counted as timed out.
-6. **Fresh state.** Each invocation starts its own ledger on a free port with a temporary database, and each agent call is a fresh, non-persistent session.
+6. **Nothing of the person's own.** The Claude command loads no settings, instructions or skills from the machine it runs on, so neither arm is told how to use the ledger (card G10b). Codex still loads its own; isolate it before a Codex run.
+7. **Fresh state.** Each invocation starts its own ledger on a free port with a temporary database, and each agent call is a fresh, non-persistent session.
 
 ### What is counted
 
@@ -73,6 +74,7 @@ node evals/handoff/run.mjs --summary
 
 - `--runs N` runs both arms N times each, in alternating order.
 - `--timeout-s S` sets the one timeout for every call.
+- `--max-usd D` (default 5) stops the run before the next pair of calls once it has spent that much, and `--max-call-usd D` (default 0.5) caps one Claude call. Codex reports no cost, so neither cap holds for it. A run also stops when the CLI answers with a subscription limit notice, and does not count that pair.
 - `--spend-log PATH` writes the log somewhere else.
 - `--keep-replies` also saves the replies next to the log, for checking the graders on live answers.
 - `--fake-cli evals/handoff/fake-cli.mjs` runs everything with a stand-in CLI: no model and no cost. The tests use it.
