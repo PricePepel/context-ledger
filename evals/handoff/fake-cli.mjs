@@ -19,6 +19,13 @@ if (mode === 'fail') {
   process.exit(1);
 }
 
+// The real CLI refuses a cap that is not an amount; so does this one, so a runner that
+// forgets the cap fails its tests.
+if (agent === 'claude' && !(Number(args[args.indexOf('--max-budget-usd') + 1]) > 0 && args.includes('--max-budget-usd'))) {
+  process.stderr.write('fake: --max-budget-usd must be an amount\n');
+  process.exit(1);
+}
+
 const transcriptArm = /Call session_read/u.test(prompt);
 const right = {
   port: 5210, launchDay: 'Thursday', database: 'Postgres', reviewer: 'Priya', budgetEur: 1800, region: 'eu-central-1',

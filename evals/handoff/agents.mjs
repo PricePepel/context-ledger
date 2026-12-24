@@ -150,8 +150,12 @@ export function parseCodexEvents(stdout) {
 
 export const toolName = name => `mcp__context-ledger__${name}`;
 
-/** Card G10b: a subscription limit notice in place of an answer, as in evals/bridge/cli.mjs. */
-export const limitNotice = /^\s*You[\u2019']ve hit your [\w -]*limit/iu;
+/**
+ * Card G10b: a subscription limit notice in place of an answer, such as "You've hit your
+ * 5-hour limit" or "... your org's monthly spend limit". An answer is a JSON object, so it
+ * never starts this way.
+ */
+export const limitNotice = /^\s*You[\u2019']ve hit your [^\n]{0,80}\blimit\b/iu;
 
 const claudeSystem = 'You are a software agent. Use the tools you are given to answer the request.';
 

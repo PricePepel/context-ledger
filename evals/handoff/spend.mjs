@@ -26,6 +26,7 @@ export function spendRow({ date, runId, index, position, arm, agent, model, time
     timeoutS,
     ok: Boolean(result.ok),
     timedOut: Boolean(result.timedOut),
+    limited: Boolean(result.limited),
     offToolCalls,
     crossToolCalls,
     valid,
@@ -55,6 +56,21 @@ export async function readSpend(path) {
   });
 }
 
+/**
+ * Card G10b: the rows of pairs that finished: both arms of the same run, neither stopped by a
+ * subscription limit. A pair cut short says nothing about either arm. It stays in the log.
+ */
+export function completePairs(rows) {
+  const key = row => JSON.stringify([row.runId, row.index]);
+  const arms = new Map();
+  for (const row of rows) {
+    if (!arms.has(key(row))) arms.set(key(row), new Set());
+    if (!row.limited) arms.get(key(row)).add(row.arm);
+  }
+  return rows.filter(row => arms.get(key(row)).size === 2);
+}
+
+const range = values => (values.length ? [Math.min(...values), Math.max(...values)] : null);
 const mean = values => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
 const round = (value, digits = 0) => (value === null ? null : Number(value.toFixed(digits)));
 
@@ -88,6 +104,8 @@ export function summarize(rows) {
       timedOut: group.filter(row => row.timedOut).length,
       invalid: group.filter(row => row.ok && !row.timedOut && !row.valid).length,
       meanMs: round(mean(valid.map(row => row.ms))),
+      // Lowest and highest: the spread behind each mean, over the same runs.
+      range: { ms: range(valid.map(row => row.ms)), input: range(valid.map(row => row.tokens.input)), score: range(scored) },
       meanTokens: {
         input: round(mean(valid.map(row => row.tokens.input))),
         cached: round(mean(valid.map(row => row.tokens.cached))),
@@ -107,11 +125,14 @@ export function summarize(rows) {
   });
 }
 
+const spread = pair => (pair ? `${pair[0]} to ${pair[1]}` : '-');
+
 export function formatSummary(summary) {
   if (!summary.length) return 'No benchmark runs logged yet.';
   return summary.map(group => [
     `${group.agent} ${group.model} ${group.arm}: ${group.valid}/${group.runs} valid (${group.failed} failed, ${group.timedOut} timed out, ${group.invalid} invalid)`,
     `  score ${group.meanScore}/${group.total} by grader B (A ${group.meanScoreA}), full pass ${group.fullPassRate}, grader disagreements per run ${group.meanGraderDisagreements}`,
+    `  lowest to highest: score ${spread(group.range.score)}, ${spread(group.range.ms)} ms, tokens in ${spread(group.range.input)}`,
     `  mean ${group.meanMs ?? '-'} ms, tokens in ${group.meanTokens.input ?? '-'} (cached ${group.meanTokens.cached ?? '-'}), out ${group.meanTokens.output ?? '-'}, ` +
       `cost ${group.costUsd.total === null ? 'not reported'
         : `$${group.costUsd.total} total over ${group.costUsd.reported} run(s), mean ${group.costUsd.meanValid === null ? '-' : `$${group.costUsd.meanValid}`} per valid run`}`,

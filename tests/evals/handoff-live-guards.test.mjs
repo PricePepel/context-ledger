@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { claudeArgs, limitNotice, winQuote } from '../../evals/handoff/agents.mjs';
+import { completePairs } from '../../evals/handoff/spend.mjs';
 
 const run = promisify(execFile);
 const bench = (args, env = {}) => run(process.execPath, ['evals/handoff/run.mjs', '--agent', 'claude', ...args], { env: { ...process.env, ...env } });
@@ -48,11 +49,38 @@ test('G10b.2: a run stops between pairs once the cap is spent, with both arms le
   assert.deepEqual((await spend.rows()).map(row => row.arm), ['transcript', 'graph', 'graph', 'transcript']);
 });
 
-test('G10b.3: a limit notice stops the run, and its pair is not logged or graded', async t => {
+test('G10b.3: a limit notice stops the run; its pair is logged but not counted', async t => {
   const spend = await log(t);
   const { stdout } = await bench([...fake, '--runs', '3', '--spend-log', spend.path], { FAKE_HANDOFF_MODE: 'limit' });
   assert.match(stdout, /Stopped after 0 run\(s\) per arm: the claude subscription limit is reached/u);
-  assert.deepEqual(await spend.rows(), []);
+  assert.deepEqual((await spend.rows()).map(row => [row.arm, row.limited]), [['transcript', false], ['graph', true]]);
+  assert.match(stdout, /No benchmark runs logged yet\./u);
   assert.ok(limitNotice.test(`You${String.fromCodePoint(0x2019)}ve hit your 5-hour limit`));
+  assert.ok(limitNotice.test("You've hit your org's monthly spend limit"));
   assert.ok(!limitNotice.test('{"note":"the rate limit is 5"}'));
+});
+
+test('G10b review 1: a call that reports no cost counts as its full cap', async t => {
+  const spend = await log(t);
+  const { stdout } = await bench([...fake, '--runs', '3', '--max-usd', '0.6', '--timeout-s', '1', '--spend-log', spend.path], { FAKE_HANDOFF_MODE: 'hang' });
+  assert.match(stdout, /Stopped after 1 run\(s\) per arm: \$1\.00 spent/u);
+  assert.equal((await spend.rows()).length, 2);
+});
+
+test('G10b review 1: an unfinished pair keeps the paid call in the log and out of the summary', () => {
+  const row = (index, arm, limited = false) => ({ runId: 'r', index, arm, limited });
+  const rows = [row(1, 'transcript'), row(1, 'graph'), row(2, 'graph'), row(3, 'transcript'), row(3, 'graph', true), { ...row(2, 'transcript'), runId: 'other' }];
+  assert.deepEqual(completePairs(rows), rows.slice(0, 2));
+});
+
+test('G10b review 1: a live Codex run is refused; its plan still prints', async () => {
+  const codex = args => run(process.execPath, ['evals/handoff/run.mjs', '--agent', 'codex', '--model', 'm', ...args]);
+  await assert.rejects(codex([]), /Live Codex runs are off/u);
+  assert.equal(JSON.parse((await codex(['--dry-run'])).stdout).agent, 'codex');
+});
+
+test('G10b: the summary gives the spread beside the means', async t => {
+  const spend = await log(t);
+  const { stdout } = await bench([...fake, '--spend-log', spend.path]);
+  assert.match(stdout, /lowest to highest: score 14 to 14, \d+ to \d+ ms, tokens in 4620 to 4620/u);
 });

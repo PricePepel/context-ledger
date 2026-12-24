@@ -23,7 +23,7 @@ import { beatLines, facts, handoffQuestion, party, referenceGraph, transcript } 
 import { keywordGrader } from './grade-keyword.mjs';
 import { valueGrader } from './grade-values.mjs';
 import { gradeReply } from './reply.mjs';
-import { appendSpend, defaultSpendLog, formatSummary, readSpend, spendRow, summarize } from './spend.mjs';
+import { appendSpend, completePairs, defaultSpendLog, formatSummary, readSpend, spendRow, summarize } from './spend.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const mcpPath = join(root, 'src', 'mcp.mjs');
@@ -76,6 +76,11 @@ function parseOptions(argv) {
   if (!Number.isInteger(options.timeoutS) || options.timeoutS < 1 || options.timeoutS > 3600) throw new Error('--timeout-s must be 1-3600.');
   for (const [name, value] of [['--max-usd', options.maxUsd], ['--max-call-usd', options.maxCallUsd]]) {
     if (!(value > 0 && value <= 100)) throw new Error(`${name} must be more than 0 and at most 100.`);
+  }
+  // Codex still loads the person's own instructions, reports no cost and tells of a limit in
+  // events the parser does not read, so nothing here would keep a live run fair or bounded.
+  if (options.agent === 'codex' && !options.fakeCli && !options.dryRun) {
+    throw new Error('Live Codex runs are off until the Codex command is isolated and bounded (docs/evals/G10b.md).');
   }
   // A live run must name its model, so both arms and every logged line use the same one.
   if (!options.model) {
@@ -152,7 +157,7 @@ const money = value => (value === null ? 'cost not reported' : `$${value.toFixed
 export async function main(argv = process.argv.slice(2)) {
   const options = parseOptions(argv);
   if (options.summary) {
-    const summary = summarize(await readSpend(options.spendLog));
+    const summary = summarize(completePairs(await readSpend(options.spendLog)));
     console.log(options.json ? JSON.stringify(summary, null, 2) : formatSummary(summary));
     return;
   }
@@ -180,18 +185,13 @@ export async function main(argv = process.argv.slice(2)) {
         stopped = `Stopped after ${index} run(s) per arm: $${spent.toFixed(2)} spent, and the cap is $${options.maxUsd}.`;
         break;
       }
-      const pair = [];
       for (const [position, arm] of armOrder(index).entries()) {
         const result = await ask({
           agent: options.agent, cli: cliFor(options.agent, options.fakeCli), model: options.model,
           prompt: handoffPrompt(arm, ids), tools: benchmarkTools, work, mcpPath, port: ledger.port, database: ledger.database, timeoutMs: options.timeoutS * 1000,
           maxCallUsd: options.maxCallUsd,
         });
-        // A limit notice says nothing about either arm, so the whole pair is dropped.
-        if (limitNotice.test(result.reply)) {
-          stopped = `Stopped after ${index} run(s) per arm: the ${options.agent} subscription limit is reached. The unfinished pair is not counted.`;
-          break;
-        }
+        result.limited = limitNotice.test(result.reply);
         const allowed = toolName(armTool[arm]);
         const other = toolName(armTool[arm === 'transcript' ? 'graph' : 'transcript']);
         result.crossToolCalls = result.toolCalls[other] ?? 0;
@@ -202,8 +202,19 @@ export async function main(argv = process.argv.slice(2)) {
           model: options.model, timeoutS: options.timeoutS, result,
           gradeA: gradeReply(result.reply, keywordGrader), gradeB: gradeReply(result.reply, valueGrader),
         });
-        spent += row.costUsd ?? 0;
-        pair.push({ row, reply: result.reply });
+        // A call that was killed or crashed reports no cost but was billed: count its cap.
+        spent += row.costUsd ?? options.maxCallUsd;
+        // Logged at once, so a paid call is on record whatever happens to the next one.
+        await appendSpend(options.spendLog, row);
+        rows.push(row);
+        if (options.keepReplies) {
+          await mkdir(dirname(replies), { recursive: true });
+          await appendFile(replies, JSON.stringify({ runId, index: index + 1, arm, reply: result.reply }) + '\n');
+        }
+        if (row.limited) {
+          stopped = `Stopped after ${index} run(s) per arm: the ${options.agent} subscription limit is reached. The unfinished pair is logged but not counted.`;
+          break;
+        }
         const problems = [
           ...(result.ok ? [] : [result.timedOut ? 'TIMED OUT' : `FAILED (${result.error ?? 'no reply'})`]),
           ...(row.crossToolCalls ? [`INVALID: ${row.crossToolCalls} call(s) to the other arm's tool`] : []),
@@ -214,17 +225,9 @@ export async function main(argv = process.argv.slice(2)) {
           (problems.length ? ' ' + problems.join(' ') : ''));
       }
       if (stopped) break;
-      for (const { row, reply } of pair) {
-        await appendSpend(options.spendLog, row);
-        rows.push(row);
-        if (options.keepReplies) {
-          await mkdir(dirname(replies), { recursive: true });
-          await appendFile(replies, JSON.stringify({ runId, index: row.index, arm: row.arm, reply }) + '\n');
-        }
-      }
     }
     if (stopped) console.log(`\n${stopped}`);
-    console.log('\n' + formatSummary(summarize(rows)));
+    console.log('\n' + formatSummary(summarize(completePairs(rows))));
     console.log(`\nSpend log: ${options.spendLog}${options.keepReplies ? `\nReplies: ${replies}` : ''}`);
   } finally {
     await ledger?.stop();

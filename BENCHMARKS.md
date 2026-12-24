@@ -30,7 +30,7 @@ Both arms answer the same question: one JSON object with 14 keys. Each key is on
 3. **Same tools.** Both arms get the same two ledger tools, `session_read` and `context_for`, through the same MCP server. Claude Code gets no built-in tools (`--tools ''`). Codex runs in a read-only sandbox. A run that calls the other arm's tool, or any tool outside the ledger (a Codex shell command, for example), is invalid.
 4. **Alternating order.** Run 1 reads the transcript first, run 2 the graph first, and so on. This spreads cache warm-up and time-of-day effects over both arms.
 5. **One timeout.** Every agent call has the same timeout (`--timeout-s`, default 300 seconds). A call that hits it is killed and counted as timed out.
-6. **Nothing of the person's own.** The Claude command loads no settings, instructions or skills from the machine it runs on, so neither arm is told how to use the ledger (card G10b). Codex still loads its own; isolate it before a Codex run.
+6. **Nothing of the person's own.** The Claude command loads no settings, instructions or skills from the machine it runs on, so neither arm is told how to use the ledger (card G10b). Codex still loads its own, so live Codex runs are refused until it is isolated.
 7. **Fresh state.** Each invocation starts its own ledger on a free port with a temporary database, and each agent call is a fresh, non-persistent session.
 
 ### What is counted
@@ -48,6 +48,7 @@ Both arms answer the same question: one JSON object with 14 keys. Each key is on
 ### Before quoting a number
 
 - Quote a mean only with at least 10 valid runs per arm, for one agent and one model.
+- Give the lowest and highest value next to a mean; `--summary` prints both.
 - Always give the number of runs, the number of valid runs and the failures next to the mean.
 - Report per-fact pass rates, not only the total. The late facts are the point of the benchmark.
 
@@ -68,13 +69,12 @@ Each live run costs money. Check the plan first.
 ```sh
 node evals/handoff/run.mjs --agent codex --model <model> --runs 10 --dry-run
 node evals/handoff/run.mjs --agent claude --model <model> --runs 10
-node evals/handoff/run.mjs --agent codex --model <model> --runs 10
 node evals/handoff/run.mjs --summary
 ```
 
 - `--runs N` runs both arms N times each, in alternating order.
 - `--timeout-s S` sets the one timeout for every call.
-- `--max-usd D` (default 5) stops the run before the next pair of calls once it has spent that much, and `--max-call-usd D` (default 0.5) caps one Claude call. Codex reports no cost, so neither cap holds for it. A run also stops when the CLI answers with a subscription limit notice, and does not count that pair.
+- `--max-usd D` (default 5) stops the run before the next pair of calls once it has spent that much, and `--max-call-usd D` (default 0.5) caps one Claude call. A call that reports no cost, because it was killed or crashed, counts as its full cap. A run can pass `--max-usd` by at most the pair it is in. It also stops when Claude answers with a subscription limit notice. Both caps can be at most 100.
 - `--spend-log PATH` writes the log somewhere else.
 - `--keep-replies` also saves the replies next to the log, for checking the graders on live answers.
 - `--fake-cli evals/handoff/fake-cli.mjs` runs everything with a stand-in CLI: no model and no cost. The tests use it.
@@ -83,6 +83,6 @@ The `claude` and `codex` CLIs must be installed and signed in for a live run.
 
 ### The spend log
 
-Every run (one agent call in one arm) appends one JSON line to `.context-ledger/benchmarks/handoff-spend.jsonl`. Git ignores that folder. A line holds the date, run, arm and order, agent, model, timeout, validity flags, tokens (in, cached, out), cost, time, both scores and a pass flag per fact. It never holds transcript or answer text.
+Every run (one agent call in one arm) appends one JSON line to `.context-ledger/benchmarks/handoff-spend.jsonl`. Git ignores that folder. A line holds the date, run, arm and order, agent, model, timeout, validity flags, tokens (in, cached, out), cost, time, both scores and a pass flag per fact. It never holds transcript or answer text. A pair that did not finish (a subscription limit, Ctrl-C) stays in the log, so its cost is on record, and `--summary` leaves it out.
 
 `--summary` prints only aggregates per agent, model and arm: counts, means and rates.
