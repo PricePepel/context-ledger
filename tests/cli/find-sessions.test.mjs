@@ -120,6 +120,8 @@ test('E2.9: a missing folder is no session and no error; one that cannot be read
   const { code, stdout } = await cli(['--list'], { env, home, database: join(home, 'none.sqlite') });
   assert.equal(code, 0);
   assert.match(stdout, /1 folder or file could not be read, so sessions may be missing/u);
+  // Review round 2: a number would be refused now, so the list does not offer one.
+  assert.doesNotMatch(stdout, /A number from the list/u);
 });
 
 test('E2 review 1: with a folder that cannot be read, only an ID imports', async t => {
@@ -154,7 +156,7 @@ test('E2 review 1: a session the import refuses says what to do next', async t =
   // A file where the database folder should be: the ledger is at fault, not the session.
   const closed = await cli(['--pick', 'aaaa0001'], { ...box, database: join(box.paths.atlas, 'ledger.sqlite') });
   assert.equal(closed.code, 1);
-  assert.match(closed.stderr, /Cannot open the ledger database\.$/mu);
+  assert.match(closed.stderr, /Cannot open the ledger database\. The ledger database may be in use or closed to you; try again\.$/mu);
 });
 
 test('E2 review 1: a compressed session is one session with its decompressed file, and then imports', async t => {
@@ -164,6 +166,14 @@ test('E2 review 1: a compressed session is one session with its decompressed fil
   assert.deepEqual(sessions.filter(session => session.id === ids.packed).map(session => session.compressed), [false]);
   const { code, stderr } = await cli(['--pick', 'dddd0004'], box);
   assert.equal(code, 0, stderr);
+});
+
+test('E2 review 2: a compressed session in the archive is said to be there', async t => {
+  const box = await machine(t);
+  await put(join(box.home, 'codex', 'archived_sessions', `rollout-2025-12-02T03-10-00-${ids.borea}.jsonl.zst`), 'zstd bytes', 59);
+  const { code, stderr } = await cli(['--latest'], box);
+  assert.equal(code, 1);
+  assert.match(stderr, /Its file is in archived_sessions of your Codex folder and its name ends in bbbb0002\.jsonl\.zst\./u);
 });
 
 test('E2 review 1: the list shows 20, and a number past them still picks its session', async t => {

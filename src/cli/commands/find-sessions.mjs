@@ -1,6 +1,7 @@
 // Card E2: `import --list`, `--pick` and `--latest`. The list shows names, sizes and dates;
 // a session file is opened only once the person has named it (ADR-26).
 import { basename, dirname } from 'node:path';
+import { InputError } from '../../errors.mjs';
 import { findSessionFiles, shortId } from '../../session-files.mjs';
 import { terminalLabel } from '../../text.mjs';
 import { usage } from '../usage.mjs';
@@ -72,7 +73,8 @@ function printList({ sessions, unreadable }, { provider, limit }) {
     + (shown.length < sessions.length ? ' Show more with --limit <n>.' : ''));
   if (unreadable) console.log(notRead(unreadable));
   if (!readsCompressed && shown.some(session => session.compressed)) console.log('Sessions marked (compressed) cannot be imported yet.');
-  console.log('Import one with: import --pick <ID>. A number from the list works too, but moves when a session changes.');
+  // A number is refused while files are missing from the order (findCommand).
+  console.log('Import one with: import --pick <ID>.' + (unreadable ? '' : ' A number from the list works too, but moves when a session changes.'));
 }
 
 /** Where a compressed Codex file is, inside the Codex folder: its day folder, or the archive. */
@@ -116,9 +118,9 @@ export async function findCommand(options) {
   try {
     return await importFile(session.provider, session.path);
   } catch (error) {
-    // Another session would not help when the ledger itself cannot be opened.
-    if (error.message === 'Cannot open the ledger database.') throw error;
-    // importFile's messages are fixed sentences without a path.
+    // An InputError is about this file. Anything else is about the ledger (locked, full or
+    // not to be opened), where another session would not help.
+    if (!(error instanceof InputError)) throw new Error(`${error.message} The ledger database may be in use or closed to you; try again.`);
     throw new Error(`${error.message} Nothing was imported. Run import --list to pick another session.`);
   }
 }
