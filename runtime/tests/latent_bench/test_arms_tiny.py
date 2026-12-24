@@ -17,9 +17,10 @@ class FakeTokenizer:
     SPECIAL = {"<|im_start|>": 1, "<|im_end|>": 2}
     eos_token, eos_token_id, unk_token_id, unk_token = END, 2, None, None
 
-    def __call__(self, text, add_special_tokens=False):
-        ids, i = [], 0
+    def __call__(self, text, add_special_tokens=False, return_offsets_mapping=False):
+        ids, i, offsets = [], 0, []
         while i < len(text):
+            offsets.append((i, i + 1))
             mark = next((m for m in self.SPECIAL if text.startswith(m, i)), None)
             if mark:
                 ids.append(self.SPECIAL[mark])
@@ -27,7 +28,7 @@ class FakeTokenizer:
             else:
                 ids.append(3 + ord(text[i]) % 120)
                 i += 1
-        return {"input_ids": ids}
+        return {"input_ids": ids, "offset_mapping": offsets}
 
     def decode(self, ids, skip_special_tokens=True):
         return "".join(chr(97 + (int(t) % 26)) for t in ids if int(t) > 2)
@@ -152,6 +153,53 @@ class TinyArmsTest(unittest.TestCase):
         self.pair.seen.clear()
         self.bench.run("bridge_zero", DOCS, QUESTIONS[:1])
         self.assertTrue(all(s["zero"] for s in self.pair.seen))
+
+    def test_o1b_a_chunk_encoded_alone_matches_the_text_for_the_first_chunk_only(self):
+        with torch.inference_mode():
+            keys, _ = self.bench.joined(DOCS, self.bench.alone)
+            from latent_transfer.kv import prefill
+            ids = torch.tensor([FakeTokenizer()("".join(DOCS))["input_ids"]])
+            whole = prefill(self.receiver, ids, torch.ones_like(ids)).keys
+        first = len(FakeTokenizer()(DOCS[0])["input_ids"])
+        self.assertEqual(keys[0].shape, whole[0].shape, "the same tokens as the text arm")
+        self.assertTrue(torch.allclose(keys[1][:, :, :first], whole[1][:, :, :first], atol=1e-4))
+        self.assertFalse(torch.allclose(keys[1][:, :, first:], whole[1][:, :, first:], atol=1e-3),
+                         "a later chunk alone has not read the chunks before it")
+        self.assertEqual(self.bench.run("chunk15", DOCS[:1], QUESTIONS)["replies"],
+                         self.bench.run("text15", DOCS[:1], QUESTIONS)["replies"], "one chunk: the same arm")
+
+    def test_o1b_one_header_cuts_it_from_every_chunk_but_the_first(self):
+        from latent_transfer.data import DOC_PREFIX
+        header = len(FakeTokenizer()(DOC_PREFIX)["input_ids"])
+        full = sum(len(FakeTokenizer()(d)["input_ids"]) for d in DOCS)
+        for arm in ("chunk15", "bridge"):
+            self.assertEqual(self.bench.run(arm, DOCS, QUESTIONS[:1])["memoryTokens"], full)
+            self.assertEqual(self.bench.run(f"{arm}_one", DOCS, QUESTIONS[:1])["memoryTokens"], full - header)
+
+    def test_o1b_attention_computed_from_the_queries_is_the_models_own_attention(self):
+        from latent_bench.pick import attention_to_memory
+        from latent_transfer.kv import prefill
+        ids = torch.tensor([FakeTokenizer()("".join(DOCS))["input_ids"]])
+        asked = torch.tensor([FakeTokenizer()("What port?")["input_ids"]])
+        with torch.inference_mode():
+            read = prefill(self.sender, ids, torch.ones_like(ids))
+            got = torch.tensor(attention_to_memory(self.sender, (read.keys, read.values), asked, 3))
+            self.sender.set_attn_implementation("eager")
+            whole = self.sender(torch.cat([ids, asked], dim=1), output_attentions=True).attentions
+            self.sender.set_attn_implementation("sdpa")
+        n = ids.shape[1]
+        rows = [a[0, :, n + 3:, :n].float() for a in whole]   # renormalised over the memory, as the arm does
+        want = torch.stack([(r / r.sum(-1, keepdim=True)).mean(dim=(0, 1)) for r in rows]).mean(0)
+        self.assertTrue(torch.allclose(got, want, atol=1e-4))
+        self.assertFalse(any(layer.self_attn.q_proj._forward_hooks for layer in self.sender.model.layers), "hooks removed")
+
+    def test_o1b_picked_arms_read_a_small_document_and_only_bridge_pick_uses_the_mapper(self):
+        for arm, mapped in (("pick15", 0), ("lex15", 0), ("bridge_pick", len(DOCS))):
+            self.pair.seen.clear()
+            row = self.bench.run(arm, DOCS, QUESTIONS)
+            self.assertEqual(set(row["replies"]), {"q1", "q2"})
+            self.assertEqual(len(self.pair.seen), mapped, arm)
+            self.assertLessEqual(row["pickedTokens"], 384)
 
     def test_wrong_memory_control_reads_the_other_documents(self):
         row = self.bench.run("bridge_wrong", DOCS, QUESTIONS[:1], wrong_docs=DOCS[:1])

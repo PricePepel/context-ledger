@@ -7,6 +7,11 @@ export const COMPARISONS = [
   ['bridge', 'text15'], ['bridge', 'text3'], ['bridge', 'bridge_zero'], ['bridge', 'bridge_wrong'],
   ['text7', 'text3'],
 ];
+/** O1b's comparisons, fixed in docs/evals/O1b.md before its run; read with the same words. */
+export const CONTROLS = [
+  ['chunk15', 'text15'], ['bridge', 'chunk15'], ['chunk15_one', 'chunk15'], ['bridge_one', 'bridge'],
+  ['pick15', 'text15'], ['pick15', 'lex15'], ['pick15', 'bridge'], ['pick15', 'text3'], ['bridge_pick', 'pick15'],
+];
 /** Shown for context, labelled exploratory: floors, and the zero-thought controls Codex review round 1 added. */
 export const EXPLORATORY = [
   ['text3', 'none3'], ['text15', 'none15'], ['text7', 'none7'],
@@ -15,7 +20,8 @@ export const EXPLORATORY = [
 /** A reading word needs every test context; fewer give "provisional". */
 export const FULL_CONTEXTS = 11;
 export const ARM_ORDER = ['none3', 'text3', 'team', 'team_turns', 'team_think', 'team_sealed', 'team_sealed0', 'none15',
-  'text15', 'bridge', 'bridge_zero', 'bridge_wrong', 'none7', 'text7'];
+  'text15', 'chunk15', 'chunk15_one', 'bridge', 'bridge_one', 'bridge_zero', 'bridge_wrong', 'pick15', 'lex15',
+  'bridge_pick', 'none7', 'text7'];
 
 const NULLS = new Set(['null', 'unknown', 'none', '']);
 

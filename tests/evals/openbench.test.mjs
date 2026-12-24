@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exportCommit, exportContexts } from '../../evals/openbench/export.mjs';
-import { checkX1, current, explore, fingerprint, gradeRows, parseRows, tables } from '../../evals/openbench/grade.mjs';
-import { COMPARISONS, EXPLORATORY, asReply, coerce, compare, pairedInterval, summarize, wellFormed, word } from '../../evals/openbench/score.mjs';
+import { checkX1, current, explore, fingerprint, gradeRows, parseRows, summaryObject, tables } from '../../evals/openbench/grade.mjs';
+import { ARM_ORDER, COMPARISONS, CONTROLS, EXPLORATORY, asReply, coerce, compare, pairedInterval, summarize, wellFormed, word } from '../../evals/openbench/score.mjs';
 
 test('coerce: booleans need a leading true/yes or false/no', () => {
   assert.equal(coerce('boolean', 'True.'), true);
@@ -163,6 +163,21 @@ test('summarize and compare: per arm, per kind and paired over shared contexts',
   assert.match(explored, /\| Comparison \| Contexts \| Mean difference \| 95% interval \|\r?\n/, 'no Reading column');
   assert.doesNotMatch(explored, /beats|loses|matches|inconclusive|provisional/, 'no reading word for exploratory rows');
   assert.match(md, /\| latest \(3\) \|/);
+});
+
+test('O1b: the summary file holds aggregates, no reading word on exploratory rows and no reply text', () => {
+  const graded = [1, 2, 3].flatMap(seed => ['text15', 'chunk15', 'bridge', 'none15'].map((arm, i) => ({
+    key: `astra-v2-${seed}`, writer: 'astra', arm, accuracy: [0.4, 0.3, 0.1, 0][i], fabricated: 0, parseRate: 1, items: [], replies: { q1: 'secret' } })));
+  const out = summaryObject({ x1Commit: 'c', inputs: 'i', graded, errors: [{ key: 'k', arm: 'text3', error: 'secret' }] });
+  assert.ok(out.exploratory.length > 0 && out.exploratory.every(c => !('word' in c)), 'exploratory rows get no reading word');
+  assert.ok(out.comparisons.every(c => 'word' in c));
+  assert.deepEqual(out.comparisons.slice(COMPARISONS.length).map(c => [c.arm, c.against]), [['chunk15', 'text15'], ['bridge', 'chunk15']],
+    'a control comparison appears only when both its arms ran');
+  assert.deepEqual(out.failed, [{ key: 'k', arm: 'text3' }]);
+  assert.ok(!JSON.stringify(out).includes('secret'));
+  const dev = summaryObject({ x1Commit: 'c', inputs: 'i', graded, errors: [], dev: true });
+  assert.deepEqual([dev.comparisons, dev.exploratory], [[], []], 'the dev context is never compared');
+  assert.ok(CONTROLS.flat().every(arm => ARM_ORDER.includes(arm)), 'every control arm has its row in the table');
 });
 
 test('exportContexts renders records and keeps only the question fields the arms need', () => {

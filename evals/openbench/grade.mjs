@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { visibleText } from '../../src/text.mjs';
 import { TOKENS, loadX1 } from './export.mjs';
-import { ARM_ORDER, COMPARISONS, EXPLORATORY, asReply, coerce, compare, summarize, wellFormed } from './score.mjs';
+import { ARM_ORDER, COMPARISONS, CONTROLS, EXPLORATORY, asReply, coerce, compare, summarize, wellFormed } from './score.mjs';
 
 const BENCH = '.context-ledger/benchmarks/openbench';
 
@@ -120,6 +120,22 @@ export function tables(summary, comparisons, exploratory = []) {
   return lines.join('\n');
 }
 
+/**
+ * What `--summary` writes: aggregates only, no replies. The dev context has no comparisons, and the
+ * exploratory ones never carry a reading word (O1 review round 4).
+ */
+export function summaryObject({ x1Commit, inputs, graded, errors, dev = false }) {
+  const ran = new Set(graded.map(row => row.arm));
+  const controls = CONTROLS.filter(pair => pair.every(arm => ran.has(arm)));
+  return {
+    x1Commit, inputs, summary: summarize(graded),
+    comparisons: dev ? [] : [...compare(graded, COMPARISONS), ...compare(graded, controls)],
+    exploratory: dev ? [] : explore(graded),
+    perContext: graded.map(({ key, writer, arm, accuracy, fabricated, parseRate }) => ({ key, writer, arm, accuracy, fabricated, parseRate })),
+    failed: errors.map(({ key, arm }) => ({ key, arm })),
+  };
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     x1: { type: 'string' }, rows: { type: 'string' },
@@ -141,17 +157,11 @@ async function main() {
   });
   const { rows, stale } = current(all, fingerprint(bytes));
   const { graded, errors } = gradeRows(x1mod, inputs, rows, { dev: values.dev });
-  const summary = summarize(graded);
-  const comparisons = values.dev ? [] : compare(graded, COMPARISONS);
-  const exploratory = values.dev ? [] : explore(graded);
-  console.log(tables(summary, comparisons, exploratory));
+  const result = summaryObject({ x1Commit: inputs.x1Commit, inputs: fingerprint(bytes), graded, errors, dev: values.dev });
+  console.log(tables(result.summary, result.comparisons, result.exploratory));
   if (stale) console.log(`\n${stale} rows from another input were left out.`);
   if (errors.length) console.log(`\n${errors.length} rows failed: ${errors.map(e => visibleText(`${e.key}/${e.arm}`)).join(', ')}`);
-  if (values.summary) {
-    const perContext = graded.map(({ key, writer, arm, accuracy, fabricated, parseRate }) => ({ key, writer, arm, accuracy, fabricated, parseRate }));
-    writeFileSync(values.summary, JSON.stringify({ x1Commit: inputs.x1Commit, inputs: fingerprint(bytes), summary, comparisons,
-      exploratory, perContext, failed: errors.map(({ key, arm }) => ({ key, arm })) }, null, 1) + '\n');
-  }
+  if (values.summary) writeFileSync(values.summary, JSON.stringify(result, null, 1) + '\n');
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
