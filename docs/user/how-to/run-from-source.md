@@ -19,6 +19,15 @@ The browser takes files under 8 MiB. Import a larger one from a terminal. The co
 npm run --silent ledger -- import --provider claude path/to/session.jsonl
 ```
 
+To find a session without knowing its file, list the ones Claude Code and Codex keep on this machine, then import one by its ID:
+
+```sh
+npm run --silent ledger -- import --list
+npm run --silent ledger -- import --pick ID
+```
+
+The list shows the last 20 (`--limit 100` shows more, `--provider codex` only one agent's) from `~/.claude/projects` and `~/.codex`, or from `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set. It reads file names, sizes and dates only; a session is opened when you pick it. `import --latest` takes the session changed last, which is the one you are in when an agent is still working. Codex sessions marked `(compressed)` cannot be imported yet.
+
 While the server is running, search and export from a second terminal:
 
 ```sh

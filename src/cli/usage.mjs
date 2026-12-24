@@ -3,6 +3,7 @@
 
 export const usage = 'Usage: npm run ledger -- search [--provider claude|codex] [--project <slug>] [query]\n' +
   '       npm run ledger -- import --provider claude|codex <file.jsonl>\n' +
+  '       npm run ledger -- import --list [--limit <n>] | --pick <n or ID> | --latest [--provider claude|codex]\n' +
   '       npm run ledger -- handoff <session-id> [--sign <new-folder>]\n' +
   '       npm run ledger -- keygen\n' +
   '       npm run ledger -- verify <folder> [--fingerprint <fingerprint>]\n' +
