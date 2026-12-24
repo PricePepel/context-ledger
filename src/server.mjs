@@ -6,13 +6,13 @@ import { matchRoute, routeTable } from './server/routes.mjs';
 import { auth, setAuth, setTokenIdentity } from './server/state.mjs';
 import { createSwarm } from './swarm.mjs';
 import { staticFiles } from './static-files.mjs';
-import { ConflictError, InputError, openStore } from './store.mjs';
+import { ConflictError, InputError, openStore, serverBusyTimeoutMs } from './store.mjs';
 import { codeLifetimeMs, createAuth, newToken, sessionHeader, removeTokenFile, tokenFileFor, writeTokenFile } from './token.mjs';
 import { installedCommand, loginCommand, printWelcome, startLines } from './welcome.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const database = process.env.CONTEXT_LEDGER_DB ?? '.context-ledger/ledger.sqlite';
-const store = openStore(database);
+const store = openStore(database, { waitMs: serverBusyTimeoutMs });
 // Card S1: SWARM_URLS names local model servers; a bad value stops the start, like a bad database.
 let swarm;
 try {
