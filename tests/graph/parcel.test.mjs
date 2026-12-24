@@ -762,7 +762,7 @@ test('R1 review: an import that waits on a receive completes the excerpts it the
   try {
     raw.exec(`ATTACH '${source.path.replaceAll('\'', '\'\'')}' AS other; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;`);
     child = run(['import', '--provider', 'claude', file], b.env);
-    // The import parses the file, then waits for the lock (busy_timeout is 5 s).
+    // The import parses the file, then waits for the lock (busy_timeout is 30 s, card H27).
     await new Promise(resolve => setTimeout(resolve, 1500));
     raw.exec(`
       INSERT INTO messages (session_id, seq, line, role, text_json, key, author_json, recipient_json)
