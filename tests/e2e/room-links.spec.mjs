@@ -91,6 +91,15 @@ test('U14: a room link opened in a tab that already shows the library opens that
   await expect(status).toContainText(`Room ${second.slice(0, 12)}`);
   await expect(page.getByRole('region', { name: 'Party ali' })).toContainText('link second');
 
+  // A jump within the page, such as the skip link, names no room; Back shows it again.
+  await page.locator('.skip-link').focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(baseURL + '/#library');
+  await expect(page.locator('#room-view')).toBeHidden();
+  await expect(status).toHaveText('');
+  await page.goBack();
+  await expect(status).toContainText(`Room ${second.slice(0, 12)}`);
+
   // A cut-off link: no room stays on screen under an address that names none.
   await follow('#room=' + first.slice(0, 40));
   await expect(status).toHaveText('This room link is incomplete. Copy the whole link and open it again.');
@@ -135,6 +144,55 @@ test('U14: a room link shows the room below a long archive, whichever loads last
   await expect(items).toHaveCount(60);
   await expect(page.getByLabel('Search transcripts')).toBeInViewport();
   await expect(heading).not.toBeInViewport();
+
+  // So does a person who only scrolls, which leaves the focus on the room.
+  hold = { list: holding() };
+  await page.goto('about:blank');
+  await page.goto('/#room=' + id);
+  await expect(page.locator('#room-view')).toBeVisible();
+  await page.mouse.move(400, 300);
+  await page.mouse.wheel(0, -20_000);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await expect(heading).toBeFocused();
+  hold.list.open();
+  await expect(items).toHaveCount(60);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(heading).not.toBeInViewport();
+});
+
+test('U14: opening a room from the form takes the one on screen away, so a late choice cannot replace the new one', async ({ page, request, baseURL }, testInfo) => {
+  const pairs = [];
+  for (const label of ['form first', 'form second']) pairs.push(await publishPair(request, baseURL, `${label} #${testInfo.repeatEachIndex}`));
+  const [first, second] = [await roomIdOf(request, baseURL, pairs[0]), await roomIdOf(request, baseURL, pairs[1])];
+  const holding = () => { let open; const promise = new Promise(resolve => { open = resolve; }); return { promise, open }; };
+  const choice = holding();
+  const opening = holding();
+  await page.route(`**/api/rooms/${first}/decisions`, async route => { await choice.promise; await route.continue(); });
+  await page.route('**/api/rooms', async route => { await opening.promise; await route.continue(); });
+  await page.goto('/#room=' + first);
+  const buttons = page.locator('#room-proposals .choice-button');
+  const ali = page.getByRole('region', { name: 'Party ali' });
+  await expect(ali).toContainText('form first');
+  // A choice made in the first room is still on its way when the second one is asked for.
+  await buttons.first().click();
+  await page.locator('#room-graph-a').fill(pairs[1].ali.id);
+  await page.locator('#room-graph-b').fill(pairs[1].leo.id);
+  await page.getByRole('button', { name: 'Open room' }).click();
+  await expect(page.locator('#room-status')).toHaveText('Opening room…');
+  await expect(page.locator('#room-view')).toBeHidden();
+  await expect(buttons.first()).toBeHidden();
+  expect(page.url()).toBe(baseURL + '/');
+  opening.open();
+  await expect(ali).toContainText('form second');
+  const late = page.waitForResponse(`**/api/rooms/${first}/decisions`);
+  choice.open();
+  await (await late).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(ali).toContainText('form second');
+  await expect(page.locator('#room-status')).toContainText(`Room ${second.slice(0, 12)}`);
+  expect(page.url()).toBe(`${baseURL}/#room=${second}`);
+  // The new room takes choices as usual.
+  await expect(buttons.first()).toBeEnabled();
 });
 
 test('U14: a room link opened while signed out opens after signing in, once', async ({ browser, page: signedIn, request, baseURL }, testInfo) => {
@@ -168,6 +226,25 @@ test('U14: a room link opened while signed out opens after signing in, once', as
     await tab.goto(await mint());
     await expect(tab).toHaveURL(baseURL + '/');
   }
+
+  // A refusal that arrives after a sign-in in another tab keeps nothing: that sign-in is over.
+  await page.goto('about:blank');
+  await page.evaluate(() => {}); // The old page is gone before the storage is cleared.
+  await tab.evaluate(() => localStorage.clear());
+  let refuse;
+  const refused = new Promise(resolve => { refuse = resolve; });
+  await page.route('**/api/sessions?*', async route => { const response = await route.fetch(); await refused; await route.fulfill({ response }); });
+  await page.goto('/#room=' + id);
+  await expect(page.locator('#room-status')).toContainText('Sign in first');
+  await tab.goto(await mint());
+  await expect(tab).toHaveURL(`${baseURL}/#room=${id}`);
+  const late = page.waitForResponse('**/api/sessions?*');
+  refuse();
+  expect((await late).status()).toBe(401);
+  await expect(page.locator('#search-status')).toContainText('Sign in first');
+  expect(await tab.evaluate(() => localStorage.getItem('context-ledger-room'))).toBeNull();
+  await tab.goto(await mint());
+  await expect(tab).toHaveURL(baseURL + '/');
   await visitor.close();
   // A browser that opened no room link signs in to the library, as before.
   await signIn(signedIn, request);

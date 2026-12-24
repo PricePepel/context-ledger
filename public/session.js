@@ -61,17 +61,17 @@
     /** Card U14: the ID of the room this page's address names, or undefined without a whole one. */
     roomInAddress,
     /**
-     * Card U14: keeps the room this page's address names, if any, until the next sign-in. It
-     * is in this origin's storage because the sign-in link usually opens in a new tab.
+     * Card U14: keeps the room this page's address names, if any, until the next sign-in,
+     * given the headers of the request the ledger refused. It is in this origin's storage
+     * because the sign-in link usually opens in a new tab. A late 401 from before a sign-in
+     * keeps nothing: that sign-in has used the room already. Call it before forget.
      */
-    keepRoom() {
+    keepRoom(sentHeaders) {
       const id = roomInAddress();
-      if (id === undefined) return;
-      try {
-        localStorage.setItem(roomKey, id);
-      } catch {
-        // Without storage nobody can sign in either.
-      }
+      if (id === undefined) return Promise.resolve();
+      return locked(() => {
+        if (read() === sentHeaders?.[header]) localStorage.setItem(roomKey, id);
+      }).catch(() => {}); // Without storage nobody can sign in either.
     },
     /** The kept room ID, once, or undefined; checked again, since storage can hold anything. */
     takeRoom() {

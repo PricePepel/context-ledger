@@ -127,6 +127,7 @@ export function listenFailure({ code = 'unknown error', port, installed }) {
   if (code === 'EADDRINUSE') {
     return `Port ${port} is already in use. If that is your ledger, it is already running: run ${loginCommand(installed)} for a sign-in link. To start another one, set PORT to a free port.`;
   }
+  if (code === 'ERR_SOCKET_BAD_PORT') return 'PORT must be a whole number from 0 to 65535.';
   if (code === 'EACCES') return `The system does not allow port ${port}. Set PORT to another port.`;
   return `Cannot listen on 127.0.0.1:${port} (${code}).`;
 }

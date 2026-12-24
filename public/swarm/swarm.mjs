@@ -185,7 +185,7 @@ function row(label, value, extra = {}) {
   return el('div', { class: 'answer-row' }, el('span', { class: 'label', text: label }), el('span', { class: 'value', text: value, ...extra }));
 }
 
-// Card U14: why the combined answer differs from the truth, one line per agent.
+// Card U14: the answers to this question that were wrong or missing, one line per agent.
 const reasons = {
   'no answer': 'gave no answer',
   'left out': 'was left out: its quote did not pass the check',
@@ -193,16 +193,8 @@ const reasons = {
   'wrong minutes': 'gave the wrong minutes',
   'wrong service': 'named the wrong service',
 };
-const maxReasons = 10;
 const minuteCount = value => `${Math.abs(value)} ${Math.abs(value) === 1 ? 'minute' : 'minutes'}`;
 const effect = value => (value === 0 ? '' : ` (${minuteCount(value)} ${value < 0 ? 'missing' : 'added'})`);
-
-function differenceLines(differences) {
-  const lines = differences.slice(0, maxReasons).map(({ agent, reason, minutes }) => `Agent ${agent} ${reasons[reason] ?? 'differs'}${effect(minutes)}`);
-  const rest = differences.slice(maxReasons);
-  if (rest.length) lines.push(`${rest.length} more ${rest.length === 1 ? 'agent' : 'agents'}${effect(rest.reduce((sum, entry) => sum + entry.minutes, 0))}`);
-  return lines;
-}
 
 function renderAnswer(run) {
   if (!run.answer) {
@@ -223,8 +215,8 @@ function renderAnswer(run) {
     row('Truth from the generator', `${truth.totalDowntimeMinutes} minutes over ${truth.incidents} incidents: ${truth.services.join(', ') || 'none'}`),
     row('Combined answer matches the truth', verdict, { class: 'value match', 'data-match': String(match) }),
     ...(differences.length ? [el('div', { class: 'answer-row' },
-      el('span', { class: 'label', text: match ? 'Wrong answers that cancel out' : 'Why it differs' }),
-      el('ul', { class: 'value reasons' }, ...differenceLines(differences).map(text => el('li', { text }))))] : []),
+      el('span', { class: 'label', text: 'Wrong or missing answers' }),
+      el('ul', { class: 'value reasons' }, ...differences.map(({ agent, reason, minutes }) => el('li', { text: `Agent ${agent} ${reasons[reason]}${effect(minutes)}` }))))] : []),
   ));
 }
 

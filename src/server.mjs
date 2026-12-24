@@ -11,6 +11,12 @@ import { codeLifetimeMs, createAuth, newToken, sessionHeader, removeTokenFile, t
 import { installedCommand, listenFailure, loginCommand, printWelcome, startLines } from './welcome.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
+// Card U14: a port that is not one, or is taken or refused, is one line, not a stack trace.
+const refused = error => {
+  console.error(listenFailure({ code: error.code, port, installed: installedCommand(process.argv[1]) }));
+  process.exit(1);
+};
+if (!Number.isInteger(port) || port < 0 || port > 65535) refused({ code: 'ERR_SOCKET_BAD_PORT' });
 const database = process.env.CONTEXT_LEDGER_DB ?? '.context-ledger/ledger.sqlite';
 const store = openStore(database, { waitMs: serverBusyTimeoutMs });
 // Card S1: SWARM_URLS names local model servers; a bad value stops the start, like a bad database.
@@ -101,12 +107,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
-// Card U14: a port that is taken or refused is one line, not a stack trace. Only until the
-// server listens: a later error of the server is a fault and still stops it loudly.
-const refused = error => {
-  console.error(listenFailure({ code: error.code, port, installed: installedCommand(process.argv[1]) }));
-  process.exit(1);
-};
+// Only until the server listens: a later error of the server is a fault and still stops it loudly.
 server.once('error', refused);
 server.listen({ port, host: '127.0.0.1' }, async () => {
   server.off('error', refused);

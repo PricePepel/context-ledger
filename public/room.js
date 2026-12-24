@@ -29,33 +29,34 @@ function partyColumn(party) {
 const roomSection = document.querySelector('#room');
 const roomHeading = document.querySelector('#room-heading');
 
-// Card U14: the page shows the room its address names, when it loads and whenever the
-// address changes under it: a room link followed in this tab, or Back and Forward. The room
-// is far down the page, so a room link also takes the person there.
-function followAddress() {
-  const id = ledgerSession.roomInAddress();
-  if (id) {
-    // Another room leaves the screen at once, so no choice is made in a room the address no longer names.
-    if (id !== currentRoomId) closeRoom('', { keepAddress: true });
-    // The archive list and the room both make the page longer once they arrive, so go there
-    // again then, unless the person has moved on to something else on the page.
-    void Promise.allSettled([firstList, loadRoom(id)]).then(() => {
-      if (document.activeElement === roomHeading) roomSection.scrollIntoView();
-    });
-  } else if (location.hash.startsWith('#room=')) {
-    roomGeneration += 1;
-    closeRoom('This room link is incomplete. Copy the whole link and open it again.');
-  } else {
-    // An empty address names no room. Any other hash is a jump within the page, such as
-    // the skip link, and leaves the room open.
-    if (location.hash === '') {
-      roomGeneration += 1;
-      closeRoom('');
-    }
-    return;
+/** Takes the person to the room, and again once `loads` settle, since they make the page longer. */
+function goToRoom(loads) {
+  const generation = roomGeneration;
+  // A person who scrolls, clicks or types meanwhile is not pulled back.
+  const moved = new AbortController();
+  for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+    window.addEventListener(type, () => moved.abort(), { passive: true, signal: moved.signal });
   }
   roomHeading.focus({ preventScroll: true });
   roomSection.scrollIntoView();
+  void Promise.allSettled(loads).then(() => {
+    if (!moved.signal.aborted && generation === roomGeneration && document.activeElement === roomHeading) roomSection.scrollIntoView();
+    moved.abort();
+  });
+}
+
+// Card U14: the page shows the room its address names, and no other: when it loads and
+// whenever the address changes under it, by a room link followed in this tab, a jump within
+// the page, or Back and Forward. The room is far down the page, so a room link goes there.
+function followAddress() {
+  const id = ledgerSession.roomInAddress();
+  // Another room leaves the screen at once, so no choice is made in a room the address no longer names.
+  if (id && id !== currentRoomId) closeRoom('', { keepAddress: true });
+  if (id) return goToRoom([firstList, loadRoom(id)]);
+  const cut = location.hash.startsWith('#room=');
+  roomGeneration += 1;
+  closeRoom(cut ? 'This room link is incomplete. Copy the whole link and open it again.' : '');
+  if (cut) goToRoom([firstList]);
 }
 window.addEventListener('hashchange', followAddress);
 followAddress();

@@ -42,7 +42,7 @@ test('a simulated 100-agent run finishes, shows the answer and one agent’s pro
   const match = page.locator('#answer .match');
   await expect(match).toHaveText('No, 298 minutes short');
   await expect(match).toHaveAttribute('data-match', 'false');
-  await expect(page.locator('#answer .answer-row', { hasText: 'Why it differs' }).locator('li')).toHaveText([
+  await expect(page.locator('#answer .answer-row', { hasText: 'Wrong or missing answers' }).locator('li')).toHaveText([
     'Agent 66 named the wrong cause (134 minutes missing)', 'Agent 86 named the wrong cause (164 minutes missing)']);
 
   // An unverified agent: its quote is not in its report, and the page says so.
@@ -76,7 +76,7 @@ test('U14: the combined answer says how far off it is and why, for every kind of
     await expect(page.locator('body')).toHaveAttribute('data-run-state', 'done');
   };
   const match = page.locator('#answer .match');
-  const why = page.locator('#answer .answer-row', { hasText: 'Why it differs' });
+  const why = page.locator('#answer .answer-row', { hasText: 'Wrong or missing answers' });
 
   await show(run({}, {}, []));
   await expect(match).toHaveText('Yes');
@@ -89,16 +89,22 @@ test('U14: the combined answer says how far off it is and why, for every kind of
   await expect(why.locator('li')).toHaveText(['Agent 2 named the wrong cause (41 minutes added)', 'Agent 3 gave the wrong minutes (1 minute added)',
     'Agent 4 named the wrong service', 'Agent 5 was left out: its quote did not pass the check (1 minute missing)', 'Agent 6 gave no answer (9 minutes missing)']);
 
-  // The same total from other services is still a "No", and a long list is cut with its remainder counted.
+  // The same total from other services is still a "No", and a long list names every agent.
   await show(run({ services: ['search'] }, {}, Array.from({ length: 13 }, (_, index) => ({ agent: index + 1, reason: 'left out', minutes: -(index + 1) }))));
   await expect(match).toHaveText('No');
-  await expect(why.locator('li')).toHaveCount(11);
-  await expect(why.locator('li').last()).toHaveText('3 more agents (36 minutes missing)');
+  await expect(why.locator('li')).toHaveText(Array.from({ length: 13 }, (_, index) =>
+    `Agent ${index + 1} was left out: its quote did not pass the check (${index + 1} ${index ? 'minutes' : 'minute'} missing)`));
 
   // Errors that cancel out: the answer matches, and the page still does not hide them.
   await show(run({}, {}, [{ agent: 2, reason: 'wrong minutes', minutes: 5 }, { agent: 3, reason: 'wrong minutes', minutes: -5 }]));
   await expect(match).toHaveText('Yes');
-  await expect(page.locator('#answer .answer-row', { hasText: 'Wrong answers that cancel out' }).locator('li')).toHaveCount(2);
+  await expect(why.locator('li')).toHaveCount(2);
+
+  // One wrong service that another agent names too changes nothing: listed, and not called cancelled out.
+  await show(run({}, {}, [{ agent: 4, reason: 'wrong service', minutes: 0 }]));
+  await expect(match).toHaveText('Yes');
+  await expect(why.locator('li')).toHaveText(['Agent 4 named the wrong service']);
+  await expect(page.locator('#answer')).not.toContainText('cancel');
 });
 
 test('a run the ledger no longer keeps stops the page polling and frees the Run button', async ({ page }) => {

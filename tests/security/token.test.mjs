@@ -578,14 +578,14 @@ test('a token file that is a folder, a FIFO or too large is not read', async t =
 test('a second server on the same port fails to start and leaves the first one\'s token in place', async t => {
   const place = await temporary(t);
   const first = await place.start();
-  const child = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: String(first.port), CONTEXT_LEDGER_DB: place.database }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/server.mjs'], { env: { ...process.env, PORT: String(first.port), CONTEXT_LEDGER_DB: place.database }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.resume();
   let errors = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => { errors += chunk; });
-  const [code] = await once(child, 'exit');
-  // Card U14: from the listen error, one line that says what to do (its words: welcome.test.mjs) and no stack trace.
-  assert.deepEqual({ code, said: /^Port \d+ is already in use\./mu.test(errors), stack: /EADDRINUSE|^\s+at /mu.test(errors) }, { code: 1, said: true, stack: false });
+  const [code] = await once(child, 'close');
+  // Card U14: the listen error is this one line, with no stack trace after it.
+  assert.deepEqual({ code, errors }, { code: 1, errors: `Port ${first.port} is already in use. If that is your ledger, it is already running: run npm run ledger -- login for a sign-in link. To start another one, set PORT to a free port.\n` });
   assert.deepEqual(await readTokenFile(tokenFileFor(place.database, first.port)), { port: first.port, token: first.token });
   const searched = await cli(['search', 'vela'], { PORT: String(first.port), CONTEXT_LEDGER_DB: place.database });
   assert.deepEqual({ code: searched.code, stdout: searched.stdout }, { code: 0, stdout: '[]\n' });

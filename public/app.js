@@ -39,7 +39,7 @@ async function request(path, options = {}) {
   const headers = ledgerSession.headers(options.headers);
   const response = await fetch(path, { ...options, headers });
   if (response.status === 401) {
-    ledgerSession.keepRoom(); // Card U14: signing in then leads back to the room this address names.
+    await ledgerSession.keepRoom(headers); // Card U14: signing in then leads back to the room this address names.
     await ledgerSession.forget(headers);
   }
   const body = await response.json();
@@ -438,7 +438,7 @@ roomForm.addEventListener('submit', async (event) => {
   openingRoom = true;
   roomSubmit.disabled = true;
   const generation = ++roomGeneration;
-  roomStatus.textContent = 'Opening room…';
+  closeRoom('Opening room…'); // Card U14: no choice is made in the room the person is leaving.
   try {
     const { room } = await request('/api/rooms', {
       method: 'POST',

@@ -125,8 +125,8 @@ export function combine(agents, reports) {
       totalDowntimeMinutes: hits.reduce((sum, fact) => sum + fact.downtimeMinutes, 0), incidents: hits.length };
   };
   const used = agents.filter(agent => agent.verified);
-  // Card U14: the agents whose answer made the combined answer differ from the truth, why,
-  // and how many minutes each added or removed. The minutes add up to the two totals' gap.
+  // Card U14: the agents whose answer to this question was wrong or missing, why, and how
+  // many minutes each added or removed. The minutes add up to the gap between the two totals.
   const differences = reports.flatMap(({ id, truth }, index) => {
     const { answer, verified } = agents[index];
     const inTruth = truth.cause === target;
