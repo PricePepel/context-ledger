@@ -2,7 +2,6 @@
   "about": "Card F5: evals that named the browser before F5 and have no User's view section. This list only shrinks; remove a name once its eval has the section.",
   "pendingAbout": "Evals on pull requests open when F5 was written (2026-12-05) that name the browser and lack the section. A name here may have no eval file yet; once its file lands it is treated like the list above, and it is removed when it passes or its pull request closes.",
   "pending": [
-    "A6.md",
     "CR1.md"
   ],
   "evals": [
